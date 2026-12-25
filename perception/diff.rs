@@ -1,0 +1,335 @@
+//! Pure-Rust RGBA frame diffing (FNV-1a tile hashes), 9x8 dHash, and PNG encode/decode.
+
+use std::collections::HashMap;
+use std::io::Cursor;
+
+use png::{BitDepth, ColorType, Decoder, Encoder, Transformations};
+use serde::{Deserialize, Serialize};
+use vayu_core::{FrameRgba, Result, VayuError};
+
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TileRect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+fn expected_rgba_len(width: u32, height: u32) -> Result<usize> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| VayuError::InvalidArgs("frame dimensions overflow buffer size".into()))
+}
+
+#[inline]
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
+}
+
+/// Compute FNV-1a 64-bit hashes for each `tile x tile` region (clipped at frame edges).
+pub fn tile_hashes(frame: &FrameRgba, tile: u32) -> Vec<(TileRect, u64)> {
+    if tile == 0 || frame.width == 0 || frame.height == 0 {
+        return Vec::new();
+    }
+    let Ok(expected) = expected_rgba_len(frame.width, frame.height) else {
+        return Vec::new();
+    };
+    if frame.pixels.len() < expected {
+        return Vec::new();
+    }
+
+    let stride = (frame.width as usize) * 4;
+    let tiles_x = frame.width.div_ceil(tile) as usize;
+    let tiles_y = frame.height.div_ceil(tile) as usize;
+    let mut out = Vec::with_capacity(tiles_x.saturating_mul(tiles_y));
+
+    let mut ty = 0u32;
+    while ty < frame.height {
+        let th = (frame.height - ty).min(tile);
+        let mut tx = 0u32;
+        while tx < frame.width {
+            let tw = (frame.width - tx).min(tile);
+            let mut hash = FNV_OFFSET_BASIS;
+            let row_bytes = (tw as usize) * 4;
+            let x_byte = (tx as usize) * 4;
+            for row in 0..th {
+                let start = ((ty + row) as usize) * stride + x_byte;
+                if let Some(slice) = frame.pixels.get(start..start + row_bytes) {
+                    hash = fnv1a_update(hash, slice);
+                }
+            }
+            out.push((TileRect { x: tx, y: ty, w: tw, h: th }, hash));
+            tx = tx.saturating_add(tile);
+        }
+        ty = ty.saturating_add(tile);
+    }
+    out
+}
+
+/// Return tiles present in `curr` whose hash differs from `prev` (or whose rect is new).
+pub fn dirty_tiles(prev: &[(TileRect, u64)], curr: &[(TileRect, u64)]) -> Vec<TileRect> {
+    if prev.len() == curr.len() && prev.iter().zip(curr.iter()).all(|((pr, _), (cr, _))| pr == cr) {
+        return prev
+            .iter()
+            .zip(curr.iter())
+            .filter_map(|((_, ph), (cr, ch))| if ph != ch { Some(*cr) } else { None })
+            .collect();
+    }
+
+    let prev_map: HashMap<TileRect, u64> = prev.iter().copied().collect();
+    curr.iter()
+        .filter_map(|(rect, hash)| match prev_map.get(rect) {
+            Some(old) if old == hash => None,
+            _ => Some(*rect),
+        })
+        .collect()
+}
+
+/// Compute a 64-bit 9x8 grayscale horizontal difference hash (dHash).
+pub fn compute_dhash(frame: &FrameRgba) -> u64 {
+    if frame.width == 0 || frame.height == 0 {
+        return 0;
+    }
+    let Ok(expected) = expected_rgba_len(frame.width, frame.height) else {
+        return 0;
+    };
+    if frame.pixels.len() < expected {
+        return 0;
+    }
+
+    let w = frame.width as usize;
+    let h = frame.height as usize;
+    let mut grid = [[0u32; 9]; 8];
+
+    for (gy, row) in grid.iter_mut().enumerate() {
+        let y0 = (gy * h) / 8;
+        let y1 = (((gy + 1) * h) / 8).max(y0 + 1).min(h);
+        for (gx, cell) in row.iter_mut().enumerate() {
+            let x0 = (gx * w) / 9;
+            let x1 = (((gx + 1) * w) / 9).max(x0 + 1).min(w);
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1 {
+                let row_off = y * w * 4;
+                for x in x0..x1 {
+                    let i = row_off + x * 4;
+                    let r = frame.pixels[i] as u64;
+                    let g = frame.pixels[i + 1] as u64;
+                    let b = frame.pixels[i + 2] as u64;
+                    sum += (77 * r + 150 * g + 29 * b) >> 8;
+                    count += 1;
+                }
+            }
+            *cell = if count > 0 { (sum / count) as u32 } else { 0 };
+        }
+    }
+
+    let mut hash = 0u64;
+    for (gy, row) in grid.iter().enumerate() {
+        for gx in 0..8 {
+            if row[gx] > row[gx + 1] {
+                hash |= 1u64 << (gy * 8 + gx);
+            }
+        }
+    }
+    hash
+}
+
+/// Bitwise Hamming distance between two hashes.
+#[inline]
+pub fn hamming_distance(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
+/// Encode an RGBA8 `FrameRgba` into PNG bytes.
+pub fn encode_png(frame: &FrameRgba) -> Result<Vec<u8>> {
+    if frame.width == 0 || frame.height == 0 {
+        return Err(VayuError::InvalidArgs("frame width and height must be > 0".into()));
+    }
+    let expected = expected_rgba_len(frame.width, frame.height)?;
+    if frame.pixels.len() != expected {
+        return Err(VayuError::InvalidArgs(format!(
+            "frame pixel buffer length {} does not match {}x{}x4 ({})",
+            frame.pixels.len(),
+            frame.width,
+            frame.height,
+            expected
+        )));
+    }
+
+    let mut buf = Vec::new();
+    let mut encoder = Encoder::new(&mut buf, frame.width, frame.height);
+    encoder.set_color(ColorType::Rgba);
+    encoder.set_depth(BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|e| VayuError::Runtime(format!("png header write failed: {e}")))?;
+    writer
+        .write_image_data(&frame.pixels)
+        .map_err(|e| VayuError::Runtime(format!("png encode failed: {e}")))?;
+    drop(writer);
+    Ok(buf)
+}
+
+/// Decode PNG bytes into an RGBA8 `FrameRgba`.
+pub fn decode_png(bytes: &[u8]) -> Result<FrameRgba> {
+    let mut decoder = Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(Transformations::EXPAND | Transformations::STRIP_16);
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| VayuError::Runtime(format!("png decode header failed: {e}")))?;
+    let buf_len = reader
+        .output_buffer_size()
+        .ok_or_else(|| VayuError::Runtime("png output buffer size overflow".into()))?;
+    let mut raw = vec![0u8; buf_len];
+    let info = reader
+        .next_frame(&mut raw)
+        .map_err(|e| VayuError::Runtime(format!("png decode frame failed: {e}")))?;
+    let data = &raw[..info.buffer_size()];
+
+    let pixels = match info.color_type {
+        ColorType::Rgba => data.to_vec(),
+        ColorType::Rgb => data
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        ColorType::GrayscaleAlpha => data
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        other => {
+            return Err(VayuError::Runtime(format!(
+                "unsupported decoded png color type: {other:?}"
+            )));
+        }
+    };
+
+    Ok(FrameRgba {
+        width: info.width,
+        height: info.height,
+        pixels,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn solid_frame(width: u32, height: u32, rgba: [u8; 4]) -> FrameRgba {
+        let count = (width as usize) * (height as usize);
+        let mut pixels = Vec::with_capacity(count * 4);
+        for _ in 0..count {
+            pixels.extend_from_slice(&rgba);
+        }
+        FrameRgba {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    fn gradient_frame(width: u32, height: u32) -> FrameRgba {
+        let mut pixels = Vec::with_capacity((width as usize) * (height as usize) * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let v = (((x * 255) / width.max(1)) as u8).saturating_sub(((y * 16) / height.max(1)) as u8);
+                pixels.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        FrameRgba {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    #[test]
+    fn identical_and_changed_tile_diff() {
+        let a = solid_frame(8, 8, [10, 20, 30, 255]);
+        let mut b = a.clone();
+        let ha = tile_hashes(&a, 4);
+        assert_eq!(ha.len(), 4);
+        assert!(dirty_tiles(&ha, &ha).is_empty());
+
+        // Mutate one pixel in bottom-right tile (4,4).
+        let idx = ((5 * 8) + 6) * 4;
+        b.pixels[idx] = 250;
+        let hb = tile_hashes(&b, 4);
+        let changed = dirty_tiles(&ha, &hb);
+        assert_eq!(changed, vec![TileRect { x: 4, y: 4, w: 4, h: 4 }]);
+    }
+
+    #[test]
+    fn partial_edge_tiles_and_guards() {
+        let f = solid_frame(10, 7, [1, 2, 3, 255]);
+        let tiles = tile_hashes(&f, 4);
+        assert_eq!(tiles.len(), 6);
+        assert_eq!(tiles[2].0, TileRect { x: 8, y: 0, w: 2, h: 4 });
+        assert_eq!(tiles[5].0, TileRect { x: 8, y: 4, w: 2, h: 3 });
+
+        assert!(tile_hashes(&f, 0).is_empty());
+        let short = FrameRgba {
+            width: 4,
+            height: 4,
+            pixels: vec![0; 10],
+        };
+        assert!(tile_hashes(&short, 2).is_empty());
+        assert_eq!(compute_dhash(&short), 0);
+    }
+
+    #[test]
+    fn dirty_tiles_handles_resized_layout() {
+        let prev = tile_hashes(&solid_frame(4, 4, [0, 0, 0, 255]), 4);
+        let curr = tile_hashes(&solid_frame(8, 4, [0, 0, 0, 255]), 4);
+        let changed = dirty_tiles(&prev, &curr);
+        assert_eq!(changed, vec![TileRect { x: 4, y: 0, w: 4, h: 4 }]);
+    }
+
+    #[test]
+    fn dhash_stability_and_hamming() {
+        let g = gradient_frame(36, 16);
+        let h1 = compute_dhash(&g);
+        let h2 = compute_dhash(&g);
+        assert_eq!(h1, h2);
+        assert_eq!(hamming_distance(h1, h2), 0);
+
+        // Inverted horizontal gradient should differ across nearly all 64 bits.
+        let mut rev = g.clone();
+        for y in 0..g.height as usize {
+            for x in 0..g.width as usize {
+                let src = (y * g.width as usize + (g.width as usize - 1 - x)) * 4;
+                let dst = (y * g.width as usize + x) * 4;
+                rev.pixels[dst..dst + 4].copy_from_slice(&g.pixels[src..src + 4]);
+            }
+        }
+        let hr = compute_dhash(&rev);
+        assert!(hamming_distance(h1, hr) >= 56);
+    }
+
+    #[test]
+    fn png_roundtrip_and_invalid_bytes() {
+        let frame = gradient_frame(11, 9);
+        let bytes = encode_png(&frame).expect("encode_png failed");
+        let decoded = decode_png(&bytes).expect("decode_png failed");
+        assert_eq!(decoded.width, frame.width);
+        assert_eq!(decoded.height, frame.height);
+        assert_eq!(decoded.pixels, frame.pixels);
+
+        assert!(decode_png(b"not a png").is_err());
+        let bad = FrameRgba {
+            width: 2,
+            height: 2,
+            pixels: vec![0; 4],
+        };
+        assert!(encode_png(&bad).is_err());
+    }
+}
