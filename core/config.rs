@@ -1,4 +1,5 @@
-//! Unified XDG config loader (`~/.config/vayu/config.toml`) with `VAYU_*` env overrides.
+//! Unified XDG config loader (`~/.config/vayu/config.toml`) with full `omarchy-automation`
+//! schema parity and `VAYU_*` env overrides.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -130,14 +131,83 @@ impl Default for SwarmConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LeaseConfig {
+    pub ttl_sec: u64,
+    pub min_mem_mb: u64,
+}
+
+impl Default for LeaseConfig {
+    fn default() -> Self {
+        Self {
+            ttl_sec: 900,
+            min_mem_mb: 2048,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HudConfig {
+    pub emblem_size: u32,
+}
+
+impl Default for HudConfig {
+    fn default() -> Self {
+        Self { emblem_size: 56 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamConfig {
+    pub enabled: bool,
+    pub fps: f32,
+    pub max_keyframes: usize,
+    pub ttl_sec: u64,
+    pub max_memory_mb: u64,
+    pub post_turn_tail_sec: u64,
+    pub history_scale: String,
+    pub history_format: String,
+    pub history_quality: u8,
+    pub strip_grid: String,
+    pub min_diff_tiles: usize,
+}
+
+impl Default for StreamConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            fps: 2.0,
+            max_keyframes: 60,
+            ttl_sec: 30,
+            max_memory_mb: 16,
+            post_turn_tail_sec: 8,
+            history_scale: "960x540".into(),
+            history_format: "jpeg".into(),
+            history_quality: 78,
+            strip_grid: "2x2".into(),
+            min_diff_tiles: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VoiceConfig {
-    pub stt_provider: String,
-    pub stt_language: String,
     pub default_backend: String,
     pub fallback_backend: String,
+    pub model: String,
+    pub tools: String,
+    pub sandbox: String,
+    pub auto_approve: bool,
+    pub duplex: bool,
     pub earcon: bool,
+    pub audio_profile: String,
+    pub vad: String,
     pub vad_start_prob: f32,
     pub vad_end_prob: f32,
+    pub stt_provider: String,
+    pub stt_language: String,
     pub sarvam_stt_model: String,
     pub sarvam_stt_mode: String,
     pub sarvam_stt_language_code: String,
@@ -146,13 +216,20 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            stt_provider: "hex".into(),
-            stt_language: "auto".into(),
             default_backend: "omp".into(),
             fallback_backend: "omp".into(),
+            model: String::new(),
+            tools: "bash".into(),
+            sandbox: "false".into(),
+            auto_approve: false,
+            duplex: true,
             earcon: false,
+            audio_profile: String::new(),
+            vad: "auto".into(),
             vad_start_prob: 0.62,
             vad_end_prob: 0.35,
+            stt_provider: "hex".into(),
+            stt_language: "auto".into(),
             sarvam_stt_model: "saaras:v4".into(),
             sarvam_stt_mode: "codemix".into(),
             sarvam_stt_language_code: "unknown".into(),
@@ -184,6 +261,72 @@ impl Default for TtsConfig {
             sarvam_speaker: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OmpAgentConfig {
+    pub model: String,
+    pub thinking: String,
+    pub profile: String,
+    pub service_tier: String,
+    pub tools: String,
+    pub auto_approve: bool,
+    pub no_context_files: bool,
+    pub no_rules: bool,
+    pub no_skills: bool,
+    pub no_judge: bool,
+    pub no_spotlight: bool,
+    pub session_dir: String,
+    pub add_dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodexAgentConfig {
+    pub model: String,
+    pub effort: String,
+    pub service_tier: String,
+    pub approval_policy: String,
+    pub sandbox: String,
+    pub ephemeral: bool,
+    pub extra_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpencodeAgentConfig {
+    pub model: String,
+    pub effort: String,
+    pub mode: String,
+    pub auto_approve: bool,
+    pub cwd: String,
+    pub log_level: String,
+    pub extra_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClaudeAgentConfig {
+    pub model: String,
+    pub fallback_model: String,
+    pub effort: String,
+    pub bare: bool,
+    pub permission_mode: String,
+    pub tools: String,
+    pub allowed_tools: Vec<String>,
+    pub disallowed_tools: Vec<String>,
+    pub add_dirs: Vec<String>,
+    pub persist_sessions: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    pub omp: OmpAgentConfig,
+    pub codex: CodexAgentConfig,
+    pub opencode: OpencodeAgentConfig,
+    pub claude: ClaudeAgentConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,8 +362,12 @@ pub struct Config {
     pub observe: ObserveConfig,
     pub warm: WarmConfig,
     pub swarm: SwarmConfig,
+    pub lease: LeaseConfig,
+    pub hud: HudConfig,
+    pub stream: StreamConfig,
     pub voice: VoiceConfig,
     pub tts: TtsConfig,
+    pub agents: AgentsConfig,
     pub daemon: DaemonConfig,
     pub apps: BTreeMap<String, AppRule>,
 }
@@ -246,6 +393,10 @@ impl Config {
             .unwrap_or_default();
         cfg.apply_env();
         cfg
+    }
+
+    pub fn to_toml_string(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
     }
 
     fn apply_env(&mut self) {
@@ -299,21 +450,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_and_toml_parse() {
-        let parsed: Config = toml::from_str(
-            r#"
-[swarm]
-backend = "tmux"
-max_workers = 5
+    fn parses_full_oa_compatible_config() {
+        let raw = r#"
+[voice]
+default_backend = "omp"
+duplex = true
+vad = "auto"
+stt_provider = "hex"
+stt_language = "auto"
+
+[tts]
+provider = "sarvam"
+sarvam_model = "bulbul:v4-flash"
+sarvam_language_code = "te-IN"
+
 [warm]
-codex = "warm"
-"#,
-        )
-        .unwrap();
-        assert_eq!(parsed.swarm.backend, "tmux");
-        assert_eq!(parsed.swarm.max_workers, 5);
-        assert_eq!(parsed.warm.codex, WarmMode::Warm);
-        assert_eq!(parsed.warm.omp, WarmMode::Warm);
-        assert_eq!(parsed.tts.port, 8880);
+omp = "warm"
+codex = "lazy"
+
+[agents.claude]
+effort = "low"
+bare = true
+
+[lease]
+ttl_sec = 900
+min_mem_mb = 2048
+
+[hud]
+emblem_size = 56
+
+[stream]
+enabled = true
+fps = 2.0
+max_keyframes = 60
+"#;
+        let cfg: Config = toml::from_str(raw).unwrap();
+        assert_eq!(cfg.voice.duplex, true);
+        assert_eq!(cfg.tts.provider, "sarvam");
+        assert_eq!(cfg.warm.omp, WarmMode::Warm);
+        assert_eq!(cfg.agents.claude.effort, "low");
+        assert_eq!(cfg.lease.min_mem_mb, 2048);
+        assert_eq!(cfg.hud.emblem_size, 56);
+        assert_eq!(cfg.stream.fps, 2.0);
+    }
+
+    #[test]
+    fn roundtrips_default_config_toml() {
+        let cfg = Config::default();
+        let text = cfg.to_toml_string();
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.swarm.backend, "auto");
+        assert_eq!(parsed.voice.stt_provider, "hex");
     }
 }

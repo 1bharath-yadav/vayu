@@ -3,6 +3,7 @@
 mod audit;
 mod axi;
 mod commands;
+mod config_cmd;
 mod daemon;
 
 use std::path::PathBuf;
@@ -100,6 +101,15 @@ enum Commands {
         #[command(subcommand)]
         action: DaemonCmd,
     },
+    /// Inspect or initialize `~/.config/vayu/config.toml`
+    Config {
+        #[command(subcommand)]
+        action: ConfigCmd,
+    },
+    /// Inspect `[warm]` pool policies and live provider readiness
+    Warm,
+    /// Inspect `[stream]` live keyframe ring-buffer config
+    Stream,
     /// Install or repair agent session hooks (Claude Code, Codex, OpenCode)
     Setup {
         #[command(subcommand)]
@@ -110,6 +120,16 @@ enum Commands {
         /// Verify an existing SKILL.md matches CLI output (CI check)
         #[arg(long)]
         check: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    Path,
+    Show,
+    Init {
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -618,6 +638,13 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 }
             }
         },
+        Commands::Config { action } => match action {
+            ConfigCmd::Path => Ok((config_cmd::handle_config_path(), vec![])),
+            ConfigCmd::Show => Ok((config_cmd::handle_config_show(&cfg), vec![])),
+            ConfigCmd::Init { force } => Ok((config_cmd::handle_config_init(force)?, vec![])),
+        },
+        Commands::Warm => Ok((config_cmd::handle_warm_status(&cfg), vec![])),
+        Commands::Stream => Ok((config_cmd::handle_stream_status(&cfg), vec![])),
         Commands::Setup { action } => match action {
             SetupCmd::Hooks => {
                 let res = axi::install_all_hooks()?;

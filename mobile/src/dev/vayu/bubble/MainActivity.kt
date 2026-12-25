@@ -26,13 +26,21 @@ class MainActivity : Activity() {
         const val KEY_ENDPOINT = "endpoint"
         const val KEY_TOKEN = "token"
         const val KEY_RUNTIME = "selected_runtime"
+        const val KEY_STT = "stt_provider"
+        const val KEY_TTS = "tts_provider"
+        const val KEY_LANG = "voice_lang"
+        const val KEY_SARVAM_KEY = "sarvam_key"
         private const val REQ_OVERLAY = 1001
+        private const val REQ_AUDIO = 1002
     }
 
     private val io = Executors.newSingleThreadExecutor()
     private val messages = mutableListOf<ChatMessage>()
+    private var voiceEngine: VoiceEngine? = null
     private var endpointInput: EditText? = null
     private var tokenInput: EditText? = null
+    private var sarvamKeyInput: EditText? = null
+    private var voiceStatusText: TextView? = null
     private var composerInput: EditText? = null
     private var statusBadge: TextView? = null
     private var contentBox: LinearLayout? = null
@@ -44,6 +52,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        voiceEngine = VoiceEngine(this)
         window.statusBarColor = UiPalette.bg
         window.navigationBarColor = UiPalette.bg
         setContentView(buildRoot())
@@ -67,6 +76,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        voiceEngine?.shutdown()
+        voiceEngine = null
         io.shutdownNow()
         super.onDestroy()
     }
@@ -113,7 +124,7 @@ class MainActivity : Activity() {
             background = roundedBg(UiPalette.surface, dp(999).toFloat(), UiPalette.border, dp(1))
             setPadding(dp(3), dp(3), dp(3), dp(3))
         }
-        listOf("chat" to "Chat", "agents" to "Agents", "device" to "Device").forEach { (key, title) ->
+        listOf("chat" to "Chat", "voice" to "Voice", "agents" to "Agents", "device" to "Device").forEach { (key, title) ->
             val tv = makeLabel(title, 12f, UiPalette.muted, bold = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(10), dp(7), dp(10), dp(7))
@@ -184,8 +195,128 @@ class MainActivity : Activity() {
         box.removeAllViews()
         when (tab) {
             "chat" -> renderChatTab(box)
+            "voice" -> renderVoiceTab(box)
             "agents" -> renderAgentsTab(box)
             "device" -> renderDeviceTab(box)
+        }
+    }
+
+    private fun renderVoiceTab(box: LinearLayout) {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stt = prefs.getString(KEY_STT, "android") ?: "android"
+        val tts = prefs.getString(KEY_TTS, "android") ?: "android"
+        val lang = prefs.getString(KEY_LANG, "te-IN") ?: "te-IN"
+        val sarvamKey = prefs.getString(KEY_SARVAM_KEY, "") ?: ""
+
+        val cfgCard = makeCard(UiPalette.surface)
+        cfgCard.addView(makeLabel("Voice & Speech Providers", 16f, UiPalette.text, bold = true))
+        cfgCard.addView(makeStatRow("Android SpeechRecognizer", if (voiceEngine?.isSttAvailable() == true) "Available" else "Not installed", if (voiceEngine?.isSttAvailable() == true) UiPalette.green else UiPalette.muted))
+        cfgCard.addView(spacer(6))
+
+        cfgCard.addView(makeLabel("STT Provider", 11f, UiPalette.muted))
+        val sttRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        SpeechCatalog.sttProviders.forEachIndexed { i, p ->
+            sttRow.addView(makeButton(p, if (stt == p) UiPalette.green else UiPalette.surfaceAlt, if (stt == p) UiPalette.white else UiPalette.text, UiPalette.border) {
+                prefs.edit().putString(KEY_STT, p).apply()
+                selectTab("voice")
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i < 2) marginEnd = dp(6) })
+        }
+        cfgCard.addView(sttRow)
+        cfgCard.addView(spacer(8))
+
+        cfgCard.addView(makeLabel("TTS Provider", 11f, UiPalette.muted))
+        val ttsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        SpeechCatalog.ttsProviders.forEachIndexed { i, p ->
+            ttsRow.addView(makeButton(p, if (tts == p) UiPalette.green else UiPalette.surfaceAlt, if (tts == p) UiPalette.white else UiPalette.text, UiPalette.border) {
+                prefs.edit().putString(KEY_TTS, p).apply()
+                selectTab("voice")
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i < 2) marginEnd = dp(6) })
+        }
+        cfgCard.addView(ttsRow)
+        cfgCard.addView(spacer(8))
+
+        cfgCard.addView(makeLabel("Language", 11f, UiPalette.muted))
+        val langRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        SpeechCatalog.languages.forEachIndexed { i, l ->
+            langRow.addView(makeButton(l, if (lang == l) UiPalette.white else UiPalette.surfaceAlt, if (lang == l) UiPalette.ink else UiPalette.text, UiPalette.border) {
+                prefs.edit().putString(KEY_LANG, l).apply()
+                selectTab("voice")
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { if (i < SpeechCatalog.languages.lastIndex) marginEnd = dp(4) })
+        }
+        cfgCard.addView(langRow)
+        cfgCard.addView(spacer(8))
+
+        cfgCard.addView(makeLabel("Sarvam API Key (optional, for saaras:v4 / bulbul:v4-flash)", 11f, UiPalette.muted))
+        sarvamKeyInput = EditText(this).apply {
+            setText(sarvamKey)
+            setTextColor(UiPalette.text)
+            setHintTextColor(UiPalette.muted)
+            hint = "SARVAM_API_KEY"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            textSize = 13f
+            isSingleLine = true
+            background = roundedBg(UiPalette.bg, dp(10).toFloat(), UiPalette.border, dp(1))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        cfgCard.addView(sarvamKeyInput)
+        cfgCard.addView(spacer(8))
+
+        voiceStatusText = makeLabel("Select provider and tap Test Voice or Test Mic.", 12f, UiPalette.muted)
+        cfgCard.addView(voiceStatusText)
+        cfgCard.addView(spacer(8))
+
+        val testRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        testRow.addView(makeButton("Test Voice (TTS)", UiPalette.white, UiPalette.ink) {
+            val k = sarvamKeyInput?.text?.toString()?.trim().orEmpty()
+            prefs.edit().putString(KEY_SARVAM_KEY, k).apply()
+            val sample = if (lang == "te-IN") "నమస్కారం! వాయు మొబైల్ సిద్ధంగా ఉంది." else "Hello! Vayu mobile voice is ready."
+            if (tts == "sarvam") {
+                voiceEngine?.speakSarvam(sample, k, "bulbul:v4-flash", lang) { msg -> runOnUiThread { voiceStatusText?.text = msg } }
+            } else if (tts == "phonon") {
+                voiceStatusText?.text = "Desktop Phonon runs on host :8880 via Vayu daemon."
+            } else {
+                voiceEngine?.speakAndroid(sample, lang) { msg -> runOnUiThread { voiceStatusText?.text = msg } }
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        testRow.addView(makeButton("Test Mic (STT)", UiPalette.green, UiPalette.white) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+                return@makeButton
+            }
+            voiceEngine?.startListeningAndroid(
+                lang,
+                onResult = { heard -> runOnUiThread {
+                    voiceStatusText?.text = "Heard: $heard"
+                    handleUserPrompt(heard)
+                }},
+                onStatus = { msg -> runOnUiThread { voiceStatusText?.text = msg } },
+            )
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        cfgCard.addView(testRow)
+        box.addView(cfgCard)
+        box.addView(spacer(10))
+
+        box.addView(makeLabel("On-Device & Cloud Speech Models", 14f, UiPalette.text, bold = true))
+        box.addView(spacer(6))
+        SpeechCatalog.models.forEach { m ->
+            val card = makeCard(UiPalette.surface)
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(makeLabel(m.title, 14f, UiPalette.text, bold = true), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(makePillBadge(m.size, UiPalette.green, UiPalette.surfaceAlt))
+            }
+            card.addView(top)
+            card.addView(makeStatRow("Type", m.kind))
+            card.addView(makeStatRow("Languages", m.languages, UiPalette.muted))
+            card.addView(makeStatRow("Backend", m.backend, UiPalette.muted))
+            card.addView(makeLabel(m.note, 11f, UiPalette.muted))
+            card.addView(spacer(6))
+            card.addView(makeButton("Copy Setup Command", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
+                copyToClipboard(m.id, m.command)
+            })
+            box.addView(card)
+            box.addView(spacer(8))
         }
     }
 

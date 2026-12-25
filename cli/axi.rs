@@ -119,6 +119,9 @@ vayu swarm link <from> <to>             # Pulse HUD lightning animation
 vayu voice status                       # Probe hex/sarvam/phonon & models
 vayu voice filter "<text>"              # Indic/Unicode-safe TTS hygiene
 vayu safety rules | check --app X --cmd Y
+vayu config path | show | init [--force] # Full config.toml (oa-compatible)
+vayu warm                               # Warm-pool policy & readiness
+vayu stream                             # Ring-buffer stream settings
 vayu audit [--limit 20]                 # Recent gated actions
 vayu daemon start [--tcp 127.0.0.1:7878] | stop | status
 vayu hud status | listen | stop | show | hide | toggle
