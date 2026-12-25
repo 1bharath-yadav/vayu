@@ -5,6 +5,7 @@ mod axi;
 mod commands;
 mod config_cmd;
 mod daemon;
+mod extras;
 
 use std::path::PathBuf;
 
@@ -18,7 +19,7 @@ use vayu_perception::{
 };
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
-use vayu_voice::{probe_providers, strip_markdown_for_tts};
+use vayu_voice::{phonon_synthesize_pcm, probe_providers, stt_transcribe_file, strip_markdown_for_tts, tts_synthesize};
 
 #[derive(Parser)]
 #[command(
@@ -40,11 +41,29 @@ struct Cli {
 enum Commands {
     /// Compact live status dashboard (also printed with no arguments)
     Status,
+    /// Discover native Omarchy routes (via `oa commands` when installed)
+    Commands {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Run a native Omarchy route (via `oa run` when installed)
+    Run {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Control Wayscriber screen annotations (via `oa annotate` when installed)
+    Annotate {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// List open windows on the active platform backend
     Windows {
         /// Comma-separated fields to include (e.g. id,app,title,ws,focused)
         #[arg(long)]
         fields: Option<String>,
+        /// Maximum number of rows to return
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
     },
     /// Manage workspaces
     Workspace {
@@ -71,6 +90,24 @@ enum Commands {
         /// Use full OpenVINO/OmniParser icon+OCR pipeline via `oa` when installed
         #[arg(long)]
         deep: bool,
+        /// Filter elements by label/neighbor substring (case-insensitive)
+        #[arg(long)]
+        find: Option<String>,
+        /// Filter elements to cell `A1` or range `A1:C4`
+        #[arg(long)]
+        region: Option<String>,
+        /// Comma-separated element fields (e.g. id,label,cell,neighbor)
+        #[arg(long)]
+        fields: Option<String>,
+        /// Maximum elements to return
+        #[arg(long, default_value_t = 60)]
+        limit: usize,
+        /// Wait until text substring appears in OCR (bounded polling)
+        #[arg(long)]
+        wait_text: Option<String>,
+        /// Timeout in milliseconds for `--wait-text`
+        #[arg(long, default_value_t = 5000)]
+        timeout_ms: u64,
         /// Skip OCR grounding and return raw capture metadata only
         #[arg(long)]
         raw: bool,
@@ -95,8 +132,10 @@ enum Commands {
         #[command(subcommand)]
         action: SafetyCmd,
     },
-    /// Inspect recent gated action audit log entries
+    /// Inspect recent gated action audit log entries or compile a replay macro
     Audit {
+        #[command(subcommand)]
+        action: Option<AuditCmd>,
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
@@ -117,12 +156,29 @@ enum Commands {
     },
     /// Inspect `[warm]` pool policies and live provider readiness
     Warm,
-    /// Inspect `[stream]` live keyframe ring-buffer config
-    Stream,
-    /// Install or repair agent session hooks (Claude Code, Codex, OpenCode)
+    /// Inspect `[stream]` config or delegate `timeline`/`strip` to `oa stream`
+    Stream {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Install hooks, systemd unit, Hyprland snippet, inspect models, or check SKILL.md
     Setup {
         #[command(subcommand)]
-        action: SetupCmd,
+        action: Option<SetupCmd>,
+        #[arg(long)]
+        claude: bool,
+        #[arg(long)]
+        codex: bool,
+        #[arg(long)]
+        opencode: bool,
+        #[arg(long)]
+        systemd: bool,
+        #[arg(long)]
+        hypr: bool,
+        #[arg(long)]
+        models: bool,
+        #[arg(long)]
+        check: bool,
     },
     /// Print or verify the single-source-of-truth SKILL.md
     Skill {
@@ -152,7 +208,12 @@ enum WorkspaceCmd {
 enum WindowCmd {
     Focus { id: String },
     Close { id: String },
-    Move { id: String, workspace: String },
+    Move {
+        id: String,
+        workspace: String,
+        #[arg(long)]
+        follow: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -193,11 +254,32 @@ enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
+    Dblclick {
+        x: i32,
+        y: i32,
+        #[arg(long, default_value = "left")]
+        button: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    Paste {
+        text: String,
+        #[arg(long)]
+        yes: bool,
+    },
     Combo {
         /// Key chord like `ctrl+l` or `super+shift+h`
         chord: String,
         #[arg(long)]
         yes: bool,
+    },
+    Run {
+        /// Path to normalized JSON action array file
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Read JSON action array from stdin
+        #[arg(long)]
+        stdin: bool,
     },
 }
 
@@ -239,15 +321,22 @@ enum SwarmCmd {
     View {
         id: String,
         name: String,
+        #[arg(default_value = "")]
         title: String,
+        #[arg(default_value = "")]
         body: String,
+        #[arg(long)]
+        clear: bool,
     },
     Stop {
         id: String,
         #[arg(long)]
         force: bool,
     },
-    Server,
+    Server {
+        #[arg(long)]
+        ensure: bool,
+    },
     Link {
         from: String,
         to: String,
@@ -258,10 +347,17 @@ enum SwarmCmd {
 enum VoiceCmd {
     Status,
     Filter { text: String },
+    Stt { file: PathBuf },
+    Tts {
+        text: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
 enum SafetyCmd {
+    Status,
     Rules,
     Check {
         #[arg(long, default_value = "")]
@@ -272,6 +368,18 @@ enum SafetyCmd {
         cmd: String,
         #[arg(long, default_value = "")]
         text: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuditCmd {
+    Tail {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Compile {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -293,6 +401,11 @@ enum DaemonCmd {
     },
     Stop,
     Status,
+    Abort,
+    Interrupt,
+    Steer {
+        note: String,
+    },
     Call {
         method: String,
         #[arg(long, default_value = "{}")]
@@ -335,9 +448,27 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             let val = commands::home_status_payload(&cfg, backend.as_ref());
             Ok((val, vec![]))
         }
-        Commands::Windows { fields } => {
+        Commands::Commands { args } => {
+            let mut full = vec!["commands".to_string()];
+            full.extend(args);
+            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
+        }
+        Commands::Run { args } => {
+            let mut full = vec!["run".to_string()];
+            full.extend(args);
+            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
+        }
+        Commands::Annotate { args } => {
+            let mut full = vec!["annotate".to_string()];
+            full.extend(args);
+            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
+        }
+        Commands::Windows { fields, limit } => {
             let backend = default_backend();
-            let val = commands::windows_payload(backend.as_ref(), fields.as_deref())?;
+            let mut val = commands::windows_payload(backend.as_ref(), fields.as_deref())?;
+            if let Some(arr) = val.get_mut("windows").and_then(serde_json::Value::as_array_mut) {
+                arr.truncate(limit);
+            }
             let helps = vec!["Run `vayu window focus <id>` to focus a window".into()];
             Ok((val, helps))
         }
@@ -368,13 +499,16 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     backend.close_window(&id)?;
                     Ok((json!({ "ok": true, "closed": id }), vec![]))
                 }
-                WindowCmd::Move { id, workspace } => {
+                WindowCmd::Move { id, workspace, follow } => {
                     backend.move_window_to_workspace(&id, &workspace)?;
-                    Ok((json!({ "ok": true, "id": id, "workspace": workspace }), vec![]))
+                    if follow {
+                        let _ = backend.switch_workspace(&workspace);
+                    }
+                    Ok((json!({ "ok": true, "id": id, "workspace": workspace, "follow": follow }), vec![]))
                 }
             }
         }
-        Commands::Observe { target, cell, dhash, save, ascii, deep, raw } => {
+        Commands::Observe { target, cell, dhash, save, ascii, deep, find, region, fields, limit, wait_text, timeout_ms, raw } => {
             let t0 = std::time::Instant::now();
             if deep && target == "screen" && cell.is_none() {
                 let oa_out = std::process::Command::new("oa")
@@ -403,7 +537,51 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     "target must be 'screen' or 'window:<id>' (or pass --cell A1..H8)".into(),
                 ));
             };
-            let frame = backend.capture_frame(cap)?;
+
+            let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
+            let (frame, png_bytes, elements, ocr_note) = loop {
+                let frame = backend.capture_frame(cap.clone())?;
+                let png_bytes = encode_png(&frame)?;
+                let temp_png = if save.is_none() && !raw {
+                    let p = std::env::temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
+                    let _ = std::fs::write(&p, &png_bytes);
+                    Some(p)
+                } else {
+                    None
+                };
+                let ocr_path = if let Some(path) = save.as_ref() {
+                    std::fs::write(path, &png_bytes)?;
+                    Some(path.as_path())
+                } else {
+                    temp_png.as_deref()
+                };
+                let mut elements = Vec::new();
+                let mut ocr_note = None;
+                if !raw
+                    && let Some(p) = ocr_path
+                {
+                    match run_tesseract_ocr(p, frame.width, frame.height) {
+                        Ok(found) => elements = found,
+                        Err(e) => ocr_note = Some(e.to_string()),
+                    }
+                }
+                if let Some(p) = temp_png {
+                    let _ = std::fs::remove_file(p);
+                }
+                if let Some(needle) = wait_text.as_deref() {
+                    let needle_l = needle.to_lowercase();
+                    if elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
+                        break (frame, png_bytes, elements, ocr_note);
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                } else {
+                    break (frame, png_bytes, elements, ocr_note);
+                }
+            };
+
             let mut out = json!({
                 "width": frame.width,
                 "height": frame.height,
@@ -416,72 +594,61 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             if dhash {
                 out["dhash"] = json!(format!("{:016x}", compute_dhash(&frame)));
             }
-
-            let png_bytes = encode_png(&frame)?;
-            let temp_png = if save.is_none() && !raw {
-                let p = std::env::temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
-                let _ = std::fs::write(&p, &png_bytes);
-                Some(p)
-            } else {
-                None
-            };
-            let ocr_path = if let Some(path) = save.as_ref() {
-                std::fs::write(path, &png_bytes)?;
+            if let Some(path) = save.as_ref() {
                 out["saved"] = json!(path.display().to_string());
                 out["png_bytes"] = json!(png_bytes.len());
-                Some(path.as_path())
-            } else {
-                temp_png.as_deref()
-            };
-
-            let mut elements = Vec::new();
-            let mut ocr_note = None;
-            if !raw
-                && let Some(p) = ocr_path
-            {
-                match run_tesseract_ocr(p, frame.width, frame.height) {
-                    Ok(found) => elements = found,
-                    Err(e) => ocr_note = Some(e.to_string()),
-                }
-            }
-            if let Some(p) = temp_png {
-                let _ = std::fs::remove_file(p);
             }
 
-            let enriched = enrich_elements(&elements, frame.width, frame.height);
-            out["count"] = json!(enriched.len());
+            let mut enriched = enrich_elements(&elements, frame.width, frame.height);
+            if let Some(needle) = find.as_deref() {
+                let nl = needle.to_lowercase();
+                enriched.retain(|g| {
+                    g.label.to_lowercase().contains(&nl) || g.neighbor.to_lowercase().contains(&nl)
+                });
+            }
+            if let Some(reg) = region.as_deref() {
+                enriched.retain(|g| extras::cell_in_region(&g.cell, reg));
+            }
+            let total = enriched.len();
+            let filtered_elems: Vec<_> = elements
+                .iter()
+                .filter(|e| enriched.iter().any(|g| g.id == e.id))
+                .cloned()
+                .collect();
+
+            out["count"] = json!(total);
             out["provider"] = json!(if raw { "raw" } else { "tesseract-tsv" });
             if let Some(note) = ocr_note {
                 out["warning"] = json!(note);
             }
-            if !enriched.is_empty() {
-                let compact: Vec<_> = enriched
-                    .iter()
-                    .take(60)
+            if total > 0 {
+                let rows: Vec<_> = enriched
+                    .into_iter()
+                    .take(limit)
                     .map(|g| {
                         json!({
                             "id": g.id,
                             "kind": g.kind,
                             "label": g.label,
                             "cell": g.cell,
+                            "x": g.x,
+                            "y": g.y,
+                            "w": g.w,
+                            "h": g.h,
                             "neighbor": g.neighbor,
                         })
                     })
                     .collect();
-                out["elements"] = json!(compact);
+                let default_fields = fields.as_deref().unwrap_or("id,kind,label,cell,neighbor");
+                out["elements"] = json!(axi::project_fields(rows, Some(default_fields)));
             } else if !raw {
-                out["elements"] = json!("0 text elements detected");
+                out["elements"] = json!("0 matching text elements detected");
             }
             if ascii {
-                out["ascii"] = json!(render_ascii_map(&elements, frame.width, frame.height, 88, 26));
+                out["ascii"] = json!(render_ascii_map(&filtered_elems, frame.width, frame.height, 88, 26));
             }
-            out["latency_ms"] = json!(((t0.elapsed().as_secs_f64() * 10.0).round()) / 10.0);
-            let helps = if enriched.is_empty() {
-                vec!["Try `vayu observe --deep --ascii` for icon+OCR grounding via OpenVINO".into()]
-            } else {
-                vec!["Run `vayu observe --deep --ascii` for full icon+OCR grounding or `vayu observe --cell A1` to zoom".into()]
-            };
-            Ok((out, helps))
+            out["latency_ms"] = json!(((t0.elapsed().as_secs_f64() * 10000.0).round()) / 10.0);
+            Ok((out, vec!["Run `vayu observe --deep --ascii` for full icon+OCR grounding via OpenVINO".into()]))
         }
         Commands::Act { action } => {
             let backend = default_backend();
@@ -519,6 +686,20 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     backend.press_key(&key)?;
                     Ok((json!({ "ok": true, "key": key }), vec![]))
                 }
+                ActCmd::Dblclick { x, y, button, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "dblclick", "")?;
+                    }
+                    let btn = parse_button(&button)?;
+                    backend.click(x, y, btn, 2)?;
+                    Ok((json!({ "ok": true, "x": x, "y": y, "button": button, "clicks": 2 }), vec![]))
+                }
+                ActCmd::Paste { text, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "paste", &text)?;
+                    }
+                    Ok((extras::clipboard_paste(backend.as_ref(), &text)?, vec![]))
+                }
                 ActCmd::Combo { chord, yes } => {
                     if !yes {
                         commands::check_action_gate(&cfg, backend.as_ref(), "combo", &chord)?;
@@ -532,6 +713,19 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     let (key, mods) = parts.split_last().unwrap();
                     backend.key_combo(mods, key)?;
                     Ok((json!({ "ok": true, "chord": chord }), vec![]))
+                }
+                ActCmd::Run { file, stdin } => {
+                    let raw = if stdin {
+                        use std::io::Read;
+                        let mut buf = String::new();
+                        std::io::stdin().read_to_string(&mut buf)?;
+                        buf
+                    } else if let Some(path) = file {
+                        std::fs::read_to_string(path)?
+                    } else {
+                        return Err(VayuError::InvalidArgs("pass --file <macro.json> or --stdin".into()));
+                    };
+                    Ok((extras::run_batch_actions(&cfg, backend.as_ref(), &raw)?, vec![]))
                 }
             }
         }
@@ -595,7 +789,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     Ok((json!({ "ok": true, "id": id }), vec![]))
                 }
                 SwarmCmd::Keys { id, keys } => {
-                    mgr.send(&id, &keys)?;
+                    mgr.send_keys(&id, &keys)?;
                     Ok((json!({ "ok": true, "id": id, "keys": keys }), vec![]))
                 }
                 SwarmCmd::Wait { id, timeout } => {
@@ -605,19 +799,23 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         vec![],
                     ))
                 }
-                SwarmCmd::View { id, name, title, body } => {
-                    mgr.view(&id, &name, &title, &body)?;
-                    Ok((json!({ "ok": true, "id": id, "view": name }), vec![]))
+                SwarmCmd::View { id, name, title, body, clear } => {
+                    if clear {
+                        mgr.clear_view(&id, &name)?;
+                    } else {
+                        mgr.view(&id, &name, &title, &body)?;
+                    }
+                    Ok((json!({ "ok": true, "id": id, "view": name, "cleared": clear }), vec![]))
                 }
                 SwarmCmd::Stop { id, force } => {
                     mgr.stop(&id, true, force)?;
                     audit::record_audit("swarm_stop", &id, "ok");
                     Ok((json!({ "ok": true, "stopped": id }), vec![]))
                 }
-                SwarmCmd::Server => Ok((
-                    serde_json::to_value(mgr.server_status()).unwrap_or(json!({})),
-                    vec![],
-                )),
+                SwarmCmd::Server { ensure } => {
+                    let st = if ensure { mgr.ensure_herdr()? } else { mgr.server_status() };
+                    Ok((serde_json::to_value(st).unwrap_or(json!({})), vec![]))
+                }
                 SwarmCmd::Link { from, to } => {
                     let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
                     let resp = daemon::call_daemon("swarm_link", json!({ "from": from, "to": to }), tok)?;
@@ -634,22 +832,61 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 let cleaned = strip_markdown_for_tts(&text);
                 Ok((json!({ "speakable": !cleaned.is_empty(), "text": cleaned }), vec![]))
             }
+            VoiceCmd::Stt { file } => {
+                let transcript = stt_transcribe_file(&file, &cfg.voice)?;
+                Ok((json!({ "provider": "sarvam", "transcript": transcript }), vec![]))
+            }
+            VoiceCmd::Tts { text, out } => {
+                let bytes = if cfg.tts.provider.eq_ignore_ascii_case("sarvam") {
+                    tts_synthesize(&text, &cfg.tts)?
+                } else {
+                    phonon_synthesize_pcm(&text, &cfg.tts, std::time::Duration::from_secs(15))?
+                };
+                std::fs::write(&out, &bytes)?;
+                Ok((json!({ "provider": cfg.tts.provider, "bytes": bytes.len(), "saved": out.display().to_string() }), vec![]))
+            }
         },
         Commands::Safety { action } => match action {
+            SafetyCmd::Status => {
+                let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+                match daemon::call_daemon("safety_status", json!({}), tok) {
+                    Ok(resp) if resp.ok => Ok((resp.result.unwrap_or(json!({})), vec![])),
+                    _ => Ok((
+                        json!({
+                            "mode": cfg.gate.mode,
+                            "daemon": "stopped",
+                            "deny_apps": cfg.gate.deny_apps.len(),
+                            "patterns": cfg.gate.patterns.len(),
+                        }),
+                        vec![],
+                    )),
+                }
+            }
             SafetyCmd::Rules => Ok((serde_json::to_value(&cfg.gate).unwrap_or(json!({})), vec![])),
             SafetyCmd::Check { app, title, cmd, text } => {
                 let d = SafetyPolicy::new(cfg.gate.clone()).evaluate(&app, &title, &cmd, &text);
                 Ok((serde_json::to_value(d).unwrap_or(json!({})), vec![]))
             }
         },
-        Commands::Audit { limit } => {
-            let entries = audit::read_tail(limit)?;
-            if entries.is_empty() {
-                return Ok((json!({ "count": 0, "entries": "0 audit entries recorded" }), vec![]));
+        Commands::Audit { action, limit } => match action {
+            Some(AuditCmd::Compile { limit: l }) => Ok((extras::compile_audit_macro(l)?, vec![])),
+            Some(AuditCmd::Tail { limit: l }) => {
+                let entries = audit::read_tail(l)?;
+                if entries.is_empty() {
+                    Ok((json!({ "count": 0, "entries": "0 audit entries recorded" }), vec![]))
+                } else {
+                    Ok((json!({ "count": entries.len(), "entries": entries }), vec![]))
+                }
             }
-            let count = entries.len();
-            Ok((json!({ "count": count, "entries": entries }), vec![]))
-        }
+            None => {
+                let entries = audit::read_tail(limit)?;
+                if entries.is_empty() {
+                    Ok((json!({ "count": 0, "entries": "0 audit entries recorded" }), vec![]))
+                } else {
+                    Ok((json!({ "count": entries.len(), "entries": entries }), vec![]))
+                }
+            }
+        },
         Commands::Hud { action } => {
             let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
             let method = match action {
@@ -704,6 +941,21 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     )),
                 }
             }
+            DaemonCmd::Abort => {
+                let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+                let resp = daemon::call_daemon("abort", json!({}), tok)?;
+                Ok((resp.result.unwrap_or(json!({ "ok": resp.ok })), vec![]))
+            }
+            DaemonCmd::Interrupt => {
+                let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+                let resp = daemon::call_daemon("interrupt", json!({}), tok)?;
+                Ok((resp.result.unwrap_or(json!({ "ok": resp.ok })), vec![]))
+            }
+            DaemonCmd::Steer { note } => {
+                let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+                let resp = daemon::call_daemon("steer", json!({ "note": note }), tok)?;
+                Ok((resp.result.unwrap_or(json!({ "ok": resp.ok })), vec![]))
+            }
             DaemonCmd::Call { method, params } => {
                 let parsed: serde_json::Value = serde_json::from_str(&params)?;
                 let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
@@ -723,13 +975,49 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             ConfigCmd::Init { force } => Ok((config_cmd::handle_config_init(force)?, vec![])),
         },
         Commands::Warm => Ok((config_cmd::handle_warm_status(&cfg), vec![])),
-        Commands::Stream => Ok((config_cmd::handle_stream_status(&cfg), vec![])),
-        Commands::Setup { action } => match action {
-            SetupCmd::Hooks => {
-                let res = axi::install_all_hooks()?;
-                Ok((res, vec![]))
+        Commands::Stream { args } => {
+            if args.is_empty() || args[0] == "status" {
+                Ok((config_cmd::handle_stream_status(&cfg), vec![]))
+            } else {
+                let mut full = vec!["stream".to_string()];
+                full.extend(args);
+                Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
             }
-        },
+        }
+        Commands::Setup { action, claude, codex, opencode, systemd, hypr, models, check } => {
+            if matches!(action, Some(SetupCmd::Hooks)) {
+                return Ok((axi::install_all_hooks()?, vec![]));
+            }
+            let any_flag = claude || codex || opencode || systemd || hypr || models || check;
+            if !any_flag {
+                return Ok((axi::install_all_hooks()?, vec![]));
+            }
+            let cmd = axi::portable_bin_command();
+            let mut out = json!({});
+            if claude {
+                out["claude_code"] = json!(axi::install_claude_hook(&cmd)?);
+            }
+            if codex {
+                out["codex"] = json!(axi::install_codex_hook(&cmd)?);
+            }
+            if opencode {
+                out["opencode"] = json!(axi::install_opencode_plugin(&cmd)?);
+            }
+            if systemd {
+                out["systemd"] = extras::install_systemd_unit()?;
+            }
+            if hypr {
+                out["hypr"] = extras::install_hypr_snippet()?;
+            }
+            if models {
+                out["models"] = extras::probe_models();
+            }
+            if check {
+                let skill = std::path::Path::new("SKILL.md");
+                out["skill_in_sync"] = json!(axi::check_skill_file(skill)?);
+            }
+            Ok((out, vec![]))
+        }
         Commands::Skill { check } => {
             if let Some(path) = check {
                 let ok = axi::check_skill_file(&path)?;

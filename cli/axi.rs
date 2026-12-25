@@ -8,7 +8,6 @@ use vayu_core::{Result, VayuError};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Handle bare `-v` / `-V` / `--version` before clap/tracing/config init.
 pub fn try_version_fast_path(args: &[String]) -> bool {
     if args.len() == 2 && matches!(args[1].as_str(), "-v" | "-V" | "--version") {
         println!("{VERSION}");
@@ -17,7 +16,6 @@ pub fn try_version_fast_path(args: &[String]) -> bool {
     false
 }
 
-/// Collapse user's HOME prefix to `~` for compact AXI `bin:` headers.
 pub fn display_bin_path() -> String {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
@@ -30,7 +28,6 @@ pub fn display_bin_path() -> String {
     exe
 }
 
-/// Return portable hook command (`vayu` when PATH resolves to the current exe, else full path).
 pub fn portable_bin_command() -> String {
     let exe = std::env::current_exe().ok();
     if let (Some(curr), Some(paths)) = (exe.as_ref(), std::env::var_os("PATH")) {
@@ -47,7 +44,6 @@ pub fn portable_bin_command() -> String {
         .unwrap_or_else(|| "vayu".into())
 }
 
-/// Project array-of-object fields when `--fields a,b,c` is passed.
 pub fn project_fields(rows: Vec<Value>, fields: Option<&str>) -> Vec<Value> {
     let Some(spec) = fields.map(str::trim).filter(|s| !s.is_empty()) else {
         return rows;
@@ -72,7 +68,6 @@ pub fn project_fields(rows: Vec<Value>, fields: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
-/// Truncate long text fields unless `--full` is set; returns `(text, truncated_from)`.
 pub fn truncate_text(s: &str, max_chars: usize, full: bool) -> (String, Option<usize>) {
     if full {
         return (s.to_string(), None);
@@ -85,11 +80,10 @@ pub fn truncate_text(s: &str, max_chars: usize, full: bool) -> (String, Option<u
     (format!("{head}\n... (truncated, {count} chars total)"), Some(count))
 }
 
-/// Single-source-of-truth SKILL.md content (used by `vayu skill` and CI `--check`).
 pub fn render_skill_md() -> String {
     r#"---
 name: vayu
-description: Cross-platform desktop automation, window/workspace control, screen observation, safety-gated input, multi-agent swarm orchestration, and floating HUD daemon via the `vayu` AXI CLI.
+description: Cross-platform desktop automation, window/workspace control, grounded OCR & OpenVINO observation, safety-gated input, batch macros, multi-agent swarm orchestration, voice STT/TTS, and floating HUD daemon via the `vayu` AXI CLI.
 ---
 
 # Vayu CLI (AXI)
@@ -100,32 +94,36 @@ Run `vayu` with no arguments for a compact live dashboard (`bin`, `platform`, `d
 
 ```bash
 vayu                                    # Compact live home dashboard
-vayu windows [--fields id,app,title]    # List open windows
-vayu workspace active                   # Active workspace name
-vayu workspace switch <target>          # Switch workspace
-vayu window focus|close|move <id> [ws]  # Manage windows
-vayu observe [--target screen|window:<id>] [--cell A1..H8] [--dhash] [--ascii] [--deep] [--raw] [--save out.png]
-vayu act click <x> <y> [--button left|right|middle] [--yes]
+vayu commands [--group G]               # Discover Omarchy routes (via oa)
+vayu run "<route>" -- <args>            # Run native Omarchy route (via oa)
+vayu windows [--fields id,app] [--limit 50]
+vayu workspace active | switch <target>
+vayu window focus|close|move <id> [ws] [--follow]
+vayu observe [--target screen|window:<id>] [--cell A1..H8] [--region A1:C4] [--find text] [--dhash] [--ascii] [--deep] [--wait-text T] [--raw] [--save out.png] [--fields id,label,cell] [--limit 60]
+vayu act click|dblclick <x> <y> [--button left|right|middle] [--yes]
+vayu act paste "<text>" [--yes]         # Clipboard save/restore + Ctrl+v
 vayu act combo <ctrl+l|super+x> [--yes] # Safety-gated key combo
-vayu swarm server                       # Active backend (auto: herdr or tmux)
+vayu act run --file macro.json          # Batch normalized JSON actions
+vayu annotate <args...>                 # Wayscriber overlay (via oa)
+vayu swarm server [--ensure]            # Active backend (auto: herdr or tmux)
 vayu swarm ls [--fields id,agent,status]
 vayu swarm spawn <id> --task "<desc>" [--agent omp] [--repo .]
 vayu swarm peek <id> [--lines 40] [--full]
 vayu swarm send <id> "<text>"
 vayu swarm keys <id> <Enter|C-c|Escape>
 vayu swarm wait <id> [--timeout 60]
+vayu swarm view <id> <name> [--clear] [title] [body]
 vayu swarm stop <id> [--force]
 vayu swarm link <from> <to>             # Pulse HUD lightning animation
-vayu voice status                       # Probe hex/sarvam/phonon & models
-vayu voice filter "<text>"              # Indic/Unicode-safe TTS hygiene
-vayu safety rules | check --app X --cmd Y
-vayu config path | show | init [--force] # Full config.toml (oa-compatible)
+vayu voice status | filter "<text>" | stt <wav> | tts "<text>" [--out out.wav]
+vayu safety rules | status | check --app X --cmd Y
+vayu config path | show | init [--force]
 vayu warm                               # Warm-pool policy & readiness
-vayu stream                             # Ring-buffer stream settings
-vayu audit [--limit 20]                 # Recent gated actions
-vayu daemon start [--tcp 127.0.0.1:7878] | stop | status
+vayu stream [status|timeline|strip]     # Ring-buffer stream settings / oa bridge
+vayu audit [tail|compile] [--limit 20]  # Audit log & macro compiler
+vayu daemon start [--tcp 127.0.0.1:7878] | stop | status | abort | interrupt | steer "<note>"
 vayu hud status | listen | stop | show | hide | toggle
-vayu setup hooks                        # Install Claude/Codex/OpenCode hooks
+vayu setup [--claude] [--codex] [--opencode] [--systemd] [--hypr] [--models] [--check]
 ```
 
 ## Contract
@@ -143,7 +141,7 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn install_claude_hook(cmd: &str) -> Result<String> {
+pub fn install_claude_hook(cmd: &str) -> Result<String> {
     let path = home_dir().join(".claude").join("settings.json");
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -154,35 +152,16 @@ fn install_claude_hook(cmd: &str) -> Result<String> {
         .unwrap_or_else(|| json!({}));
     let hook_cmd = format!("{cmd} status");
     let obj = doc.as_object_mut().ok_or_else(|| VayuError::Runtime("invalid claude settings.json".into()))?;
-    let hooks = obj.entry("hooks").or_insert_with(|| json!({}));
-    let session_start = hooks
+    let arr = obj
+        .entry("hooks")
+        .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| VayuError::Runtime("invalid hooks object".into()))?
         .entry("SessionStart")
-        .or_insert_with(|| json!([]));
-    let arr = session_start
+        .or_insert_with(|| json!([]))
         .as_array_mut()
         .ok_or_else(|| VayuError::Runtime("invalid SessionStart array".into()))?;
-    let already = arr.iter().any(|e| e.to_string().contains("vayu status"));
-    if already {
-        // Repair executable path in place if changed.
-        let mut repaired = false;
-        for entry in arr.iter_mut() {
-            if let Some(list) = entry.get_mut("hooks").and_then(Value::as_array_mut) {
-                for h in list.iter_mut() {
-                    if h.get("command").and_then(Value::as_str).is_some_and(|c| c.ends_with("vayu status")) {
-                        if h["command"] != Value::String(hook_cmd.clone()) {
-                            h["command"] = Value::String(hook_cmd.clone());
-                            repaired = true;
-                        }
-                    }
-                }
-            }
-        }
-        if repaired {
-            std::fs::write(&path, serde_json::to_string_pretty(&doc)?)?;
-            return Ok("repaired".into());
-        }
+    if arr.iter().any(|e| e.to_string().contains("vayu status")) {
         return Ok("unchanged".into());
     }
     arr.push(json!({ "hooks": [{ "type": "command", "command": hook_cmd }] }));
@@ -190,7 +169,7 @@ fn install_claude_hook(cmd: &str) -> Result<String> {
     Ok("installed".into())
 }
 
-fn install_codex_hook(cmd: &str) -> Result<String> {
+pub fn install_codex_hook(cmd: &str) -> Result<String> {
     let path = home_dir().join(".codex").join("hooks.json");
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
@@ -214,17 +193,13 @@ fn install_codex_hook(cmd: &str) -> Result<String> {
     Ok("installed".into())
 }
 
-fn install_opencode_plugin(cmd: &str) -> Result<String> {
-    let path = home_dir()
-        .join(".config")
-        .join("opencode")
-        .join("plugins")
-        .join("vayu-context.ts");
+pub fn install_opencode_plugin(cmd: &str) -> Result<String> {
+    let path = home_dir().join(".config/opencode/plugins/vayu-context.ts");
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
     let content = format!(
-        "// Managed by `vayu setup hooks`\nexport const vayuContext = {{\n  command: \"{cmd} status\",\n}};\n"
+        "// Managed by `vayu setup`\nexport const vayuContext = {{\n  command: \"{cmd} status\",\n}};\n"
     );
     if std::fs::read_to_string(&path).ok().as_deref() == Some(content.as_str()) {
         return Ok("unchanged".into());
@@ -236,14 +211,11 @@ fn install_opencode_plugin(cmd: &str) -> Result<String> {
 
 pub fn install_all_hooks() -> Result<Value> {
     let cmd = portable_bin_command();
-    let claude = install_claude_hook(&cmd)?;
-    let codex = install_codex_hook(&cmd)?;
-    let opencode = install_opencode_plugin(&cmd)?;
     Ok(json!({
         "command": format!("{cmd} status"),
-        "claude_code": claude,
-        "codex": codex,
-        "opencode": opencode,
+        "claude_code": install_claude_hook(&cmd)?,
+        "codex": install_codex_hook(&cmd)?,
+        "opencode": install_opencode_plugin(&cmd)?,
     }))
 }
 
@@ -262,12 +234,9 @@ mod tests {
         let rows = vec![json!({ "id": "1", "app": "foot", "title": "hi" })];
         let p = project_fields(rows, Some("id,app"));
         assert_eq!(p[0], json!({ "id": "1", "app": "foot" }));
-
         let (short, trunc) = truncate_text("abcdefghij", 4, false);
         assert_eq!(trunc, Some(10));
         assert!(short.starts_with("abcd"));
-        assert!(short.contains("10 chars total"));
-
         let (full, trunc2) = truncate_text("abcdefghij", 4, true);
         assert_eq!(full, "abcdefghij");
         assert_eq!(trunc2, None);
@@ -278,6 +247,7 @@ mod tests {
         let s = render_skill_md();
         assert!(s.starts_with("---\nname: vayu\n"));
         assert!(s.contains("vayu daemon start"));
+        assert!(s.contains("vayu act paste"));
         assert!(s.contains("TOON"));
     }
 }

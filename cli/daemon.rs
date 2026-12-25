@@ -27,6 +27,8 @@ pub struct DaemonState {
     pub hub_seq: u64,
     pub session: String,
     pub ducked: bool,
+    pub aborted: bool,
+    pub steer_queue: Vec<String>,
     pub platform: Box<dyn PlatformBackend>,
     pub tx: broadcast::Sender<HudEvent>,
 }
@@ -42,6 +44,8 @@ impl DaemonState {
             hub_seq: 0,
             session: "default".into(),
             ducked: false,
+            aborted: false,
+            steer_queue: Vec::new(),
             platform: default_backend(),
             tx,
         }
@@ -223,6 +227,48 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             });
             RpcResponse::ok(&req.id, json!({ "from": from, "to": to }))
         }
+        "abort" => {
+            state.aborted = true;
+            let _ = state.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), "Aborted");
+            state.last_text = "Aborted".into();
+            state.hub_seq += 1;
+            state.emit_state();
+            let _ = state.tx.send(HudEvent::Audit { op: "abort".into(), ctx: "user".into() });
+            RpcResponse::ok(&req.id, json!({ "ok": true, "aborted": true }))
+        }
+        "interrupt" => {
+            state.aborted = false;
+            let _ = state.fsm.transition(vayu_core::VoiceState::Listening, Some(VoicePhase::Listening), "Interrupted");
+            state.last_text = "Interrupted".into();
+            state.hub_seq += 1;
+            state.emit_state();
+            RpcResponse::ok(&req.id, json!({ "ok": true, "interrupted": true }))
+        }
+        "steer" => {
+            let note = req
+                .params
+                .get("note")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if note.is_empty() {
+                return RpcResponse::err(&req.id, "invalid_args", "steer note is required", None);
+            }
+            state.steer_queue.push(note.clone());
+            let _ = state.tx.send(HudEvent::Audit { op: "steer".into(), ctx: note.clone() });
+            RpcResponse::ok(&req.id, json!({ "ok": true, "queued": state.steer_queue.len(), "note": note }))
+        }
+        "safety_status" => RpcResponse::ok(
+            &req.id,
+            json!({
+                "mode": state.cfg.gate.mode,
+                "aborted": state.aborted,
+                "steer_queued": state.steer_queue.len(),
+                "deny_apps": state.cfg.gate.deny_apps.len(),
+                "patterns": state.cfg.gate.patterns.len(),
+            }),
+        ),
         "windows" => match state.platform.list_windows() {
             Ok(list) => RpcResponse::ok(&req.id, json!({ "windows": list })),
             Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),

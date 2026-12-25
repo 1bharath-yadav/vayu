@@ -199,6 +199,31 @@ impl SwarmManager {
         self.registry.save()
     }
 
+    /// Sends raw key names (e.g. `Enter`, `Escape`, `C-c`) to a worker pane.
+    pub fn send_keys(&self, id: &str, keys: &str) -> Result<()> {
+        let worker = self
+            .registry
+            .get(id)
+            .ok_or_else(|| VayuError::NotFound(format!("worker '{id}'")))?;
+        let key_list: Vec<&str> = keys.split_whitespace().filter(|k| !k.is_empty()).collect();
+        if key_list.is_empty() {
+            return Err(VayuError::InvalidArgs("keys must not be empty".into()));
+        }
+        match worker.backend.as_str() {
+            "herdr" => herdr::send_text(&worker.target, &key_list.join(" ")),
+            "tmux" => tmux::send_keys(&worker.target, &key_list),
+            other => Err(VayuError::InvalidArgs(format!(
+                "unknown worker backend '{other}'"
+            ))),
+        }
+    }
+
+    /// Ensures the persistent Herdr server is running and returns live server status.
+    pub fn ensure_herdr(&self) -> Result<ServerStatus> {
+        herdr::ensure_server()?;
+        Ok(self.server_status())
+    }
+
     /// Stops a worker's backend target, optionally removing its worktree, and updates the registry.
     pub fn stop(&mut self, id: &str, remove_wt: bool, force: bool) -> Result<()> {
         let worker = self
