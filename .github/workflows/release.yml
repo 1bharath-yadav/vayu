@@ -163,10 +163,22 @@ jobs:
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build Android APK
+        env:
+          VAYU_ANDROID_KEYSTORE_B64: ${{ secrets.VAYU_ANDROID_KEYSTORE_B64 }}
+          VAYU_KEYSTORE_PASS: ${{ secrets.VAYU_KEYSTORE_PASS }}
+          VAYU_KEY_ALIAS: ${{ secrets.VAYU_KEY_ALIAS }}
         run: |
+          if [[ -n "$VAYU_ANDROID_KEYSTORE_B64" ]]; then
+            echo "$VAYU_ANDROID_KEYSTORE_B64" | base64 -d > /tmp/vayu-release.keystore
+            chmod 600 /tmp/vayu-release.keystore
+            export VAYU_ANDROID_KEYSTORE=/tmp/vayu-release.keystore
+          fi
           bash mobile/build.sh
           mkdir -p dist
           cp mobile/build/vayu-bubble.apk "dist/vayu-${{ steps.ver.outputs.version }}-android.apk"
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f /tmp/vayu-release.keystore
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
