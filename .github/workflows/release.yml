@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: backend-${{ matrix.arch }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui
+          key: ui-${{ matrix.arch }}
+      - name: Install Linux UI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev \
+            dpkg-dev
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == v* ]]; then
+            VER="${TAG#v}"
+          else
+            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build vayu CLI (release)
+        run: cargo build --release -p vayu-cli
+      - name: Build vayu-ui overlay (release)
+        run: cargo build --release --manifest-path ui/Cargo.toml
+      - name: Package tar.gz and .deb
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          ARCHIVE="vayu-${VER}-${{ matrix.target }}"
+          mkdir -p "dist/${ARCHIVE}"
+          cp target/release/vayu ui/target/release/vayu-ui README.md LICENSE "dist/${ARCHIVE}/"
+          chmod 755 "dist/${ARCHIVE}/vayu" "dist/${ARCHIVE}/vayu-ui"
+          tar -C dist -czf "dist/${ARCHIVE}.tar.gz" "${ARCHIVE}"
+
+          DEB_DIR="dist/deb-${{ matrix.deb_arch }}"
+          mkdir -p "${DEB_DIR}/DEBIAN" "${DEB_DIR}/usr/bin" "${DEB_DIR}/usr/share/doc/vayu"
+          cp target/release/vayu ui/target/release/vayu-ui "${DEB_DIR}/usr/bin/"
+          chmod 755 "${DEB_DIR}/usr/bin/vayu" "${DEB_DIR}/usr/bin/vayu-ui"
+          cp LICENSE "${DEB_DIR}/usr/share/doc/vayu/copyright"
+          cp README.md "${DEB_DIR}/usr/share/doc/vayu/README.md"
+          cat > "${DEB_DIR}/DEBIAN/control" <<EOF
+          Package: vayu
+          Version: ${VER}
+          Section: utils
+          Priority: optional
+          Architecture: ${{ matrix.deb_arch }}
+          Depends: libc6, libwayland-client0, libxkbcommon0, libx11-6
+          Maintainer: 1bharath-yadav <1bharath-yadav@users.noreply.github.com>
+          Description: Cross-platform Rust desktop automation CLI, daemon, and Rune overlay HUD
+          EOF
+          dpkg-deb --build --root-owner-group "${DEB_DIR}" "dist/vayu_${VER}_${{ matrix.deb_arch }}.deb"
+          rm -rf "dist/${ARCHIVE}" "${DEB_DIR}"
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+
+  build-windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: win-backend
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag.StartsWith("v")) {
+            $ver = $tag.Substring(1)
+          } else {
+            $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          }
+          "version=$ver" >> $env:GITHUB_OUTPUT
+      - name: Build vayu.exe (release)
+        run: cargo build --release -p vayu-cli
+      - name: Package Windows zip (CLI)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $dir = "dist/vayu-$ver-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target/release/vayu.exe, README.md, LICENSE -Destination $dir
+          Compress-Archive -Path "$dir/*" -DestinationPath "dist/vayu-$ver-x86_64-pc-windows-msvc.zip" -Force
+          Remove-Item -Recurse -Force $dir
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate checksums
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          b2sum * > B2SUMS.txt
+          ls -lh
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            Desktop release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay) and Windows (`x86_64` — `.zip`, `vayu.exe` CLI), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+
+            > Note: Android floating bubble APK (`mobile/`) is temporarily deferred from automated releases.
+          files: artifacts/*

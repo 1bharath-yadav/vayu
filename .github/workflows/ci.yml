@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  backend:
+    name: Backend tests & Windows cross-check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Enforce max file depth <= 3
+        run: |
+          bad=$(find . -not -path './.git*' -not -path './target*' -not -path './ui/target*' -not -path './mobile/build*' -type f | awk -F/ 'NF>4{print}')
+          if [ -n "$bad" ]; then
+            echo "Files exceed depth 3:"
+            echo "$bad"
+            exit 1
+          fi
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+      - name: Cross-check Windows target
+        run: cargo check --workspace --target x86_64-pc-windows-gnu
+
+  ui-linux:
+    name: Rune UI overlay check (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui
+      - name: Install Wayland/X11/Vulkan build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
+            libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev
+      - name: Check vayu-ui
+        run: cargo check --manifest-path ui/Cargo.toml
