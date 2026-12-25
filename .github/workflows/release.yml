@@ -131,9 +131,51 @@ jobs:
           name: windows-x86_64
           path: dist/*.zip
 
+  build-android:
+    name: Android APK (zero-Gradle)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-33 build-tools;34.0.0"
+      - name: Install Kotlin compiler
+        run: |
+          KVER="2.1.20"
+          curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KVER}/kotlin-compiler-${KVER}.zip" -o /tmp/kotlin.zip
+          sudo unzip -q /tmp/kotlin.zip -d /opt
+          sudo ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc
+          echo "KOTLIN_HOME=/opt/kotlinc" >> "$GITHUB_ENV"
+          rm -f /tmp/kotlin.zip
+          kotlinc -version
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == v* ]]; then
+            VER="${TAG#v}"
+          else
+            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build Android APK
+        run: |
+          bash mobile/build.sh
+          mkdir -p dist
+          cp mobile/build/vayu-bubble.apk "dist/vayu-${{ steps.ver.outputs.version }}-android.apk"
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows]
+    needs: [build-linux, build-windows, build-android]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -152,7 +194,5 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            Desktop release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay) and Windows (`x86_64` — `.zip`, `vayu.exe` CLI), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
-
-            > Note: Android floating bubble APK (`mobile/`) is temporarily deferred from automated releases.
+            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — ChatGPT-style UI, Voice tab with native STT/TTS + Sarvam AI + speech model catalog, Agent Runtimes, GPU Probe, and floating overlay bubble), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
