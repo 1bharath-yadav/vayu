@@ -203,6 +203,7 @@ enum DaemonCmd {
         #[arg(long)]
         tcp: Option<String>,
     },
+    Stop,
     Status,
     Call {
         method: String,
@@ -426,6 +427,10 @@ fn run(cli: Cli) -> Result<serde_json::Value> {
                     .map_err(|e| VayuError::Runtime(e.to_string()))?;
                 rt.block_on(daemon::run_daemon(cfg, tcp))?;
                 Ok(json!({ "ok": true, "stopped": true }))
+            }
+            DaemonCmd::Stop => {
+                let stopped = daemon::stop_daemon()?;
+                Ok(json!({ "ok": true, "stopped": stopped }))
             }
             DaemonCmd::Status => {
                 let sock = runtime_socket_path();

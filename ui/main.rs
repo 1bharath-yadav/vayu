@@ -11,7 +11,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rune::{AppSpec, Cx, El, Tx, WindowOptions, WindowSpec};
+use rune::{
+    App, AppSpec, Cx, El, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, Tx,
+    WindowOptions, WindowSpec,
+};
 use serde::Deserialize;
 use swarm_view::{LinkPulse, WorkerNode};
 
@@ -186,16 +189,39 @@ fn main() {
         spawn_event_listener(shared.clone());
     }
 
-    rune::run_windows(move |displays| {
-        displays
-            .iter()
-            .enumerate()
-            .map(|(i, display)| {
-                let state = AppState { shared: shared.clone(), now: 0.4 };
-                WindowSpec::new(format!("overlay-{i}"), make_spec())
-                    .state(state)
-                    .options(WindowOptions::overlay(display))
-            })
-            .collect::<Vec<_>>()
+    if is_headless {
+        rune::run_windows(move |displays| {
+            displays
+                .iter()
+                .enumerate()
+                .map(|(i, display)| {
+                    let state = AppState { shared: shared.clone(), now: 0.4 };
+                    WindowSpec::new(format!("overlay-{i}"), make_spec())
+                        .state(state)
+                        .options(WindowOptions::overlay(display))
+                })
+                .collect::<Vec<_>>()
+        });
+        return;
+    }
+
+    // Live desktop: true wlr-layer-shell overlay on Wayland, override-redirect on X11,
+    // WS_EX_NOACTIVATE topmost tool window on Windows (no tiling, no focus steal, no blur).
+    rune::run_windows_with(RunOptions { accessory: true }, move |_| {
+        let mut app = App::new(make_spec()).windowless();
+        let state = AppState { shared: shared.clone(), now: 0.0 };
+        let overlay = app.overlay(
+            OverlaySpec::new("Vayu HUD", (1100.0, 110.0), view)
+                .edge(ScreenEdge::Top)
+                .margin(10.0)
+                .options(OverlayOptions {
+                    input: OverlayInput::None,
+                    ..Default::default()
+                })
+                .poll(poll),
+            state,
+        );
+        overlay.show();
+        vec![WindowSpec::from_app("vayu-hud", app)]
     });
 }

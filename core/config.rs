@@ -119,7 +119,7 @@ pub struct SwarmConfig {
 impl Default for SwarmConfig {
     fn default() -> Self {
         Self {
-            backend: "herdr".into(),
+            backend: "auto".into(),
             default_agent: "omp".into(),
             worktree_tool: "auto".into(),
             max_workers: 3,

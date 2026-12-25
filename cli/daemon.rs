@@ -333,12 +333,24 @@ where
 }
 
 pub async fn run_daemon(cfg: Config, tcp_override: Option<String>) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let sock_path = runtime_socket_path();
+        if sock_path.exists() && std::os::unix::net::UnixStream::connect(&sock_path).is_ok() {
+            return Err(VayuError::Runtime(format!(
+                "daemon already running at {} (run `vayu daemon stop` first)",
+                sock_path.display()
+            )));
+        }
+    }
+
     let tcp_addr = tcp_override.unwrap_or_else(|| cfg.daemon.tcp_bind.clone());
     let shared = Arc::new(Mutex::new(DaemonState::new(cfg)));
+    let my_pid = std::process::id().to_string();
 
     let sdir = state_dir();
     let _ = std::fs::create_dir_all(&sdir);
-    let _ = std::fs::write(pid_file_path(), std::process::id().to_string());
+    let _ = std::fs::write(pid_file_path(), &my_pid);
 
     let tcp_task = if !tcp_addr.is_empty() {
         let listener = TcpListener::bind(&tcp_addr).await?;
@@ -397,9 +409,19 @@ pub async fn run_daemon(cfg: Config, tcp_override: Option<String>) -> Result<()>
             }
         });
 
-        let _ = tokio::signal::ctrl_c().await;
+        #[cfg(unix)]
+        {
+            let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = sigterm.recv() => {}
+            }
+        }
         unix_task.abort();
-        let _ = std::fs::remove_file(&sock_path);
+        let recorded = std::fs::read_to_string(pid_file_path()).unwrap_or_default();
+        if recorded.trim() == my_pid {
+            let _ = std::fs::remove_file(&sock_path);
+        }
     }
 
     #[cfg(not(unix))]
@@ -410,8 +432,42 @@ pub async fn run_daemon(cfg: Config, tcp_override: Option<String>) -> Result<()>
     if let Some(t) = tcp_task {
         t.abort();
     }
-    let _ = std::fs::remove_file(pid_file_path());
+    let recorded = std::fs::read_to_string(pid_file_path()).unwrap_or_default();
+    if recorded.trim() == my_pid {
+        let _ = std::fs::remove_file(pid_file_path());
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+pub fn stop_daemon() -> Result<bool> {
+    let pid_str = match std::fs::read_to_string(pid_file_path()) {
+        Ok(s) => s.trim().to_string(),
+        Err(_) => return Ok(false),
+    };
+    let pid: i32 = pid_str
+        .parse()
+        .map_err(|_| VayuError::Runtime(format!("invalid pid in {}", pid_file_path().display())))?;
+    let status = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()?;
+    if status.success() {
+        for _ in 0..20 {
+            if !runtime_socket_path().exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Ok(true)
+    } else {
+        let _ = std::fs::remove_file(pid_file_path());
+        Ok(false)
+    }
+}
+
+#[cfg(not(unix))]
+pub fn stop_daemon() -> Result<bool> {
+    Err(VayuError::Unsupported("daemon stop unsupported on this OS".into()))
 }
 
 #[cfg(unix)]
