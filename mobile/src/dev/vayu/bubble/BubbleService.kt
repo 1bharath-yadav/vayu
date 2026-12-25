@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -106,7 +105,7 @@ class BubbleService : Service() {
         }
         return builder
             .setContentTitle("Vayu Bubble Active")
-            .setContentText("Connected target: $endpoint")
+            .setContentText("Bridge: $endpoint")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -120,16 +119,50 @@ class BubbleService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        cardView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedBg(UiPalette.surface, dp(20).toFloat(), UiPalette.border, dp(1))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(10)
+            }
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        stateDotText = makeLabel("● Offline", 12f, UiPalette.muted, bold = true)
+        metaText = makeLabel("$runtimeId · $endpoint", 10f, UiPalette.muted, mono = true)
+        topRow.addView(stateDotText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(metaText)
+        cardView?.addView(topRow)
+
+        bodyText = makeLabel("Connecting...", 12f, UiPalette.text).apply { setPadding(0, dp(4), 0, dp(4)) }
+        cardView?.addView(bodyText)
+
+        workersText = makeLabel("", 10f, UiPalette.green, mono = true).apply { visibility = View.GONE }
+        cardView?.addView(workersText)
+        cardView?.addView(spacer(6))
+
+        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btns.addView(makeButton("Listen", UiPalette.green, UiPalette.white) { sendCommand("listen") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+        btns.addView(makeButton("Idle", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("stop") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+        btns.addView(makeButton("Hide", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("hide") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
+        btns.addView(makeButton("Open", UiPalette.white, UiPalette.ink) { openApp() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        cardView?.addView(btns)
+        root.addView(cardView)
+
         val bubbleFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
         }
         bubbleRing = TextView(this).apply {
             text = "V"
             gravity = Gravity.CENTER
-            textSize = 20f
+            textSize = 18f
             setTextColor(UiPalette.text)
-            background = roundedBg(UiPalette.surface, dp(999).toFloat(), UiPalette.slate, dp(3))
-            layoutParams = FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
+            background = roundedBg(UiPalette.surface, dp(999).toFloat(), UiPalette.border, dp(2))
+            layoutParams = FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
         }
         bubbleFrame.addView(bubbleRing)
 
@@ -137,8 +170,8 @@ class BubbleService : Service() {
             visibility = View.GONE
             gravity = Gravity.CENTER
             textSize = 10f
-            setTextColor(UiPalette.bg)
-            background = roundedBg(UiPalette.cyan, dp(999).toFloat())
+            setTextColor(UiPalette.ink)
+            background = roundedBg(UiPalette.white, dp(999).toFloat())
             layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), Gravity.TOP or Gravity.END)
         }
         bubbleFrame.addView(workerBadge)
@@ -179,42 +212,6 @@ class BubbleService : Service() {
         }
         root.addView(bubbleFrame)
 
-        cardView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = roundedBg(Color.parseColor("#E60F172A"), dp(16).toFloat(), UiPalette.border, dp(1))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            layoutParams = LinearLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(8)
-            }
-        }
-
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        stateDotText = makeLabel("● OFFLINE", 12f, UiPalette.slate, bold = true)
-        metaText = makeLabel("$runtimeId · $endpoint", 10f, UiPalette.muted, mono = true)
-        topRow.addView(stateDotText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        topRow.addView(metaText)
-        cardView?.addView(topRow)
-
-        bodyText = makeLabel("Connecting...", 12f, UiPalette.text)
-        bodyText?.setPadding(0, dp(4), 0, dp(4))
-        cardView?.addView(bodyText)
-
-        workersText = makeLabel("", 10f, UiPalette.cyan, mono = true).apply { visibility = View.GONE }
-        cardView?.addView(workersText)
-        cardView?.addView(spacer(6))
-
-        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btns.addView(makeButton("Listen", Color.parseColor("#0284C7")) { sendCommand("listen") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
-        btns.addView(makeButton("Stop", UiPalette.surfaceAlt, stroke = UiPalette.border) { sendCommand("stop") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
-        btns.addView(makeButton("Hide", UiPalette.surfaceAlt, stroke = UiPalette.border) { sendCommand("hide") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) })
-        btns.addView(makeButton("App", UiPalette.surfaceAlt, UiPalette.cyan, UiPalette.cyan) { openApp() })
-        cardView?.addView(btns)
-        root.addView(cardView)
-
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
@@ -230,7 +227,7 @@ class BubbleService : Service() {
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.END
             x = dp(20)
-            y = dp(64)
+            y = dp(76)
         }
         params = lp
         rootView = root
@@ -271,17 +268,17 @@ class BubbleService : Service() {
 
     private fun renderSnapshot(snap: DaemonSnapshot) {
         lastSnapshot = snap
-        val color = UiPalette.stateColor(snap.voice)
-        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(3))
+        val color = if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.border
+        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
         if (snap.workers.isNotEmpty()) {
             workerBadge?.visibility = View.VISIBLE
             workerBadge?.text = snap.workers.size.toString()
         } else {
             workerBadge?.visibility = View.GONE
         }
-        stateDotText?.text = "● ${snap.voice}"
-        stateDotText?.setTextColor(color)
-        metaText?.text = if (snap.online) "$runtimeId · ${snap.latencyMs}ms" else "$runtimeId · $endpoint"
+        stateDotText?.text = if (snap.online) "● ${snap.voice}" else "● Offline"
+        stateDotText?.setTextColor(if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.muted)
+        metaText?.text = if (snap.online) "$runtimeId · ${snap.latencyMs}ms" else "$runtimeId · offline"
         bodyText?.text = snap.text
         if (snap.workers.isNotEmpty()) {
             workersText?.visibility = View.VISIBLE

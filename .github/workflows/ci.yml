@@ -27,8 +27,12 @@ jobs:
             echo "$bad"
             exit 1
           fi
+      - name: Syntax check ops helper scripts
+        run: bash -n ops/*.sh mobile/build.sh
       - name: Run workspace unit tests
         run: cargo test --workspace
+      - name: Verify SKILL.md stays in sync with CLI
+        run: cargo run -q -p vayu-cli -- skill --check SKILL.md
       - name: Cross-check Windows target
         run: cargo check --workspace --target x86_64-pc-windows-gnu
 

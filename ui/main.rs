@@ -1,5 +1,6 @@
 //! Vayu desktop overlay built with `anomalyco/rune`.
-//! Headless verification: `cargo run --manifest-path ui/Cargo.toml -- --window overlay-0 --snap /tmp/vayu-hud.png --at 0.6`
+//! Live: true `zwlr_layer_shell_v1` click-through pill with dynamic `OverlayHandle::hide/show`.
+//! Headless: `vayu-ui --window overlay-0 --snap /tmp/vayu-hud.png --at 0.6 --size 1280x160`
 
 #![forbid(unsafe_code)]
 
@@ -10,10 +11,11 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rune::{
-    App, AppSpec, Cx, El, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, Tx,
-    WindowOptions, WindowSpec,
+    App, AppSpec, Cx, El, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions,
+    ScreenEdge, Tx, WindowOptions, WindowSpec,
 };
 use serde::Deserialize;
 use swarm_view::{LinkPulse, WorkerNode};
@@ -38,11 +40,11 @@ impl SharedHud {
             hidden: false,
             workers: vec![
                 WorkerNode { id: "arch-01".into(), agent: "omp".into(), status: "working".into() },
-                WorkerNode { id: "test-02".into(), agent: "omp".into(), status: "done".into() },
+                WorkerNode { id: "test-02".into(), agent: "codex".into(), status: "done".into() },
             ],
             pulses: vec![
                 LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 },
-                LinkPulse { from: "parent".into(), to: "test-02".into(), started_at: 0.2 },
+                LinkPulse { from: "parent".into(), to: "test-02".into(), started_at: 0.15 },
             ],
             clock: 0.4,
         }
@@ -96,7 +98,10 @@ fn socket_path() -> PathBuf {
 }
 
 #[cfg(unix)]
-fn spawn_event_listener(shared: Arc<Mutex<SharedHud>>) {
+fn spawn_event_listener(
+    shared: Arc<Mutex<SharedHud>>,
+    overlay_handle: Option<OverlayHandle<AppState>>,
+) {
     use std::os::unix::net::UnixStream;
     std::thread::spawn(move || loop {
         let sock = socket_path();
@@ -107,37 +112,53 @@ fn spawn_event_listener(shared: Arc<Mutex<SharedHud>>) {
                 let reader = BufReader::new(stream);
                 for line in reader.lines().map_while(|r| r.ok()) {
                     if let Ok(ev) = serde_json::from_str::<IncomingEvent>(line.trim()) {
-                        let mut st = shared.lock().unwrap();
-                        match ev {
-                            IncomingEvent::State { voice, text } => {
-                                st.voice = voice;
-                                if !text.is_empty() {
-                                    st.text = text;
+                        let mut hide_change = None;
+                        if let Ok(mut st) = shared.lock() {
+                            match ev {
+                                IncomingEvent::State { voice, text } => {
+                                    st.voice = voice;
+                                    if !text.is_empty() {
+                                        st.text = text;
+                                    }
                                 }
+                                IncomingEvent::Swarm { workers } => {
+                                    st.workers = workers;
+                                }
+                                IncomingEvent::SwarmLink { from, to } => {
+                                    let t = st.clock;
+                                    st.pulses.push(LinkPulse { from, to, started_at: t });
+                                    st.pulses.retain(|p| (t - p.started_at) < 2.2);
+                                }
+                                IncomingEvent::HudHidden { hide } => {
+                                    if st.hidden != hide {
+                                        st.hidden = hide;
+                                        hide_change = Some(hide);
+                                    }
+                                }
+                                IncomingEvent::Other => {}
                             }
-                            IncomingEvent::Swarm { workers } => {
-                                st.workers = workers;
+                        }
+                        if let Some(handle) = &overlay_handle {
+                            match hide_change {
+                                Some(true) => handle.hide(),
+                                Some(false) => handle.show(),
+                                None => handle.update(|_, tx| tx.animated()),
                             }
-                            IncomingEvent::SwarmLink { from, to } => {
-                                let t = st.clock;
-                                st.pulses.push(LinkPulse { from, to, started_at: t });
-                                st.pulses.retain(|p| (t - p.started_at) < 2.0);
-                            }
-                            IncomingEvent::HudHidden { hide } => {
-                                st.hidden = hide;
-                            }
-                            IncomingEvent::Other => {}
                         }
                     }
                 }
             }
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::thread::sleep(Duration::from_secs(2));
     });
 }
 
 #[cfg(not(unix))]
-fn spawn_event_listener(_shared: Arc<Mutex<SharedHud>>) {}
+fn spawn_event_listener(
+    _shared: Arc<Mutex<SharedHud>>,
+    _overlay_handle: Option<OverlayHandle<AppState>>,
+) {
+}
 
 fn view(state: &AppState, _: &mut Cx<AppState>) -> El {
     let snap = state.shared.lock().unwrap().clone();
@@ -151,11 +172,22 @@ fn view(state: &AppState, _: &mut Cx<AppState>) -> El {
     )
 }
 
-fn poll(state: &mut AppState, t: f64, _: &mut Tx) -> bool {
+fn poll(state: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     state.now = t;
-    if let Ok(mut st) = state.shared.lock() {
+    let active = if let Ok(mut st) = state.shared.lock() {
         st.clock = t;
-    }
+        st.pulses.retain(|p| (t - p.started_at) < 2.2);
+        !st.hidden
+            && (matches!(
+                st.voice.to_ascii_uppercase().as_str(),
+                "LISTENING" | "RECORDING" | "PROCESSING" | "SPEAKING"
+            ) || !st.pulses.is_empty())
+    } else {
+        false
+    };
+    // Smooth 30–60 fps while active/pulsing; calm low-CPU ~10 fps while idle.
+    let delay_ms = if active { 24 } else { 110 };
+    tx.wake_after(Duration::from_millis(delay_ms));
     true
 }
 
@@ -166,7 +198,7 @@ fn default_state() -> AppState {
 fn make_spec() -> AppSpec<AppState> {
     AppSpec {
         poll: Some(poll),
-        ..AppSpec::new("Vayu HUD", (1280.0, 220.0), default_state, view)
+        ..AppSpec::new("Vayu HUD", (1280.0, 160.0), default_state, view)
     }
 }
 
@@ -179,17 +211,8 @@ fn main() {
     });
     HEADLESS.store(is_headless, Ordering::Relaxed);
 
-    let initial = if is_headless {
-        SharedHud::demo()
-    } else {
-        SharedHud::live_default()
-    };
-    let shared = Arc::new(Mutex::new(initial));
-    if !is_headless {
-        spawn_event_listener(shared.clone());
-    }
-
     if is_headless {
+        let shared = Arc::new(Mutex::new(SharedHud::demo()));
         rune::run_windows(move |displays| {
             displays
                 .iter()
@@ -205,13 +228,12 @@ fn main() {
         return;
     }
 
-    // Live desktop: true wlr-layer-shell overlay on Wayland, override-redirect on X11,
-    // WS_EX_NOACTIVATE topmost tool window on Windows (no tiling, no focus steal, no blur).
+    let shared = Arc::new(Mutex::new(SharedHud::live_default()));
     rune::run_windows_with(RunOptions { accessory: true }, move |_| {
         let mut app = App::new(make_spec()).windowless();
         let state = AppState { shared: shared.clone(), now: 0.0 };
         let overlay = app.overlay(
-            OverlaySpec::new("Vayu HUD", (1100.0, 110.0), view)
+            OverlaySpec::new("Vayu HUD", (1120.0, 110.0), view)
                 .edge(ScreenEdge::Top)
                 .margin(10.0)
                 .options(OverlayOptions {
@@ -222,6 +244,7 @@ fn main() {
             state,
         );
         overlay.show();
+        spawn_event_listener(shared.clone(), Some(overlay));
         vec![WindowSpec::from_app("vayu-hud", app)]
     });
 }

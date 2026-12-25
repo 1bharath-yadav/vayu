@@ -14,29 +14,29 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
+/** Clean ChatGPT-inspired dark neutral design tokens (2025/2026 mobile style). */
 object UiPalette {
-    val bg = Color.parseColor("#080D18")
-    val surface = Color.parseColor("#0F172A")
-    val surfaceAlt = Color.parseColor("#162033")
-    val border = Color.parseColor("#263449")
-    val text = Color.parseColor("#F8FAFC")
-    val muted = Color.parseColor("#94A3B8")
-    val cyan = Color.parseColor("#38BDF8")
-    val green = Color.parseColor("#22C55E")
-    val amber = Color.parseColor("#F59E0B")
+    val bg = Color.parseColor("#212121")        // Main neutral charcoal canvas
+    val surface = Color.parseColor("#171717")   // Elevated composer / header / bubble core
+    val surfaceAlt = Color.parseColor("#2F2F2F")// User bubble / suggestion chips / secondary buttons
+    val border = Color.parseColor("#383838")    // Subtle hairline dividers
+    val text = Color.parseColor("#ECECF1")      // Primary crisp off-white
+    val muted = Color.parseColor("#9B9BA5")     // Metadata / placeholders
+    val green = Color.parseColor("#10A37F")     // ChatGPT brand / voice active accent
+    val mint = Color.parseColor("#36C9A7")      // Processing / subtle highlight
+    val amber = Color.parseColor("#EAB308")
     val red = Color.parseColor("#EF4444")
-    val rose = Color.parseColor("#F43F5E")
-    val violet = Color.parseColor("#A855F7")
-    val slate = Color.parseColor("#64748B")
+    val white = Color.parseColor("#FFFFFF")
+    val ink = Color.parseColor("#0D0D0D")
 
     fun stateColor(voice: String): Int = when (voice.uppercase()) {
-        "IDLE" -> cyan
+        "IDLE" -> text
         "LISTENING" -> green
         "RECORDING" -> red
-        "PROCESSING" -> amber
-        "SPEAKING" -> violet
-        "ERROR" -> rose
-        else -> slate
+        "PROCESSING" -> mint
+        "SPEAKING" -> white
+        "ERROR" -> red
+        else -> muted
     }
 }
 
@@ -51,14 +51,14 @@ fun roundedBg(fillColor: Int, radiusPx: Float, strokeColor: Int = Color.TRANSPAR
         if (strokePx > 0) setStroke(strokePx, strokeColor)
     }
 
-fun Context.makeCard(): LinearLayout = LinearLayout(this).apply {
+fun Context.makeCard(fill: Int = UiPalette.surface): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
-    background = roundedBg(UiPalette.surface, dp(16).toFloat(), UiPalette.border, dp(1))
+    background = roundedBg(fill, dp(18).toFloat(), UiPalette.border, dp(1))
     val pad = dp(14)
     setPadding(pad, pad, pad, pad)
 }
 
-fun Context.makeLabel(value: String, sizeSp: Float = 13f, color: Int = UiPalette.text, bold: Boolean = false, mono: Boolean = false): TextView =
+fun Context.makeLabel(value: String, sizeSp: Float = 14f, color: Int = UiPalette.text, bold: Boolean = false, mono: Boolean = false): TextView =
     TextView(this).apply {
         text = value
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
@@ -70,26 +70,38 @@ fun Context.makeLabel(value: String, sizeSp: Float = 13f, color: Int = UiPalette
         }
     }
 
-fun Context.makePillBadge(label: String, accent: Int): TextView = TextView(this).apply {
+fun Context.makePillBadge(label: String, accent: Int, fill: Int = UiPalette.surfaceAlt): TextView = TextView(this).apply {
     text = label
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
     setTextColor(accent)
     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    background = roundedBg(Color.argb(40, Color.red(accent), Color.green(accent), Color.blue(accent)), dp(999).toFloat(), accent, dp(1))
-    setPadding(dp(8), dp(3), dp(8), dp(3))
+    background = roundedBg(fill, dp(999).toFloat(), UiPalette.border, dp(1))
+    setPadding(dp(10), dp(4), dp(10), dp(4))
 }
 
-fun Context.makeButton(label: String, fill: Int, textColor: Int = UiPalette.text, stroke: Int = Color.TRANSPARENT, onClick: () -> Unit): Button =
+fun Context.makeButton(label: String, fill: Int, textColor: Int = UiPalette.text, stroke: Int = Color.TRANSPARENT, radiusDp: Int = 999, onClick: () -> Unit): Button =
     Button(this).apply {
         text = label
         isAllCaps = false
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextColor(textColor)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        background = roundedBg(fill, dp(10).toFloat(), stroke, if (stroke != Color.TRANSPARENT) dp(1) else 0)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        background = roundedBg(fill, dp(radiusDp).toFloat(), stroke, if (stroke != Color.TRANSPARENT) dp(1) else 0)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
         minHeight = 0
         minimumHeight = 0
+        setOnClickListener { onClick() }
+    }
+
+fun Context.makeCircleBtn(label: String, sizeDp: Int, fill: Int, textColor: Int, stroke: Int = Color.TRANSPARENT, onClick: () -> Unit): TextView =
+    TextView(this).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setTextColor(textColor)
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        background = roundedBg(fill, dp(999).toFloat(), stroke, if (stroke != Color.TRANSPARENT) dp(1) else 0)
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         setOnClickListener { onClick() }
     }
 
@@ -97,7 +109,7 @@ fun Context.makeStatRow(key: String, value: String, valueColor: Int = UiPalette.
     LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(3), 0, dp(3))
+        setPadding(0, dp(4), 0, dp(4))
         addView(makeLabel(key, 12f, UiPalette.muted), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(makeLabel(value, 12f, valueColor, bold = true), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
