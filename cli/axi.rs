@@ -104,7 +104,7 @@ vayu windows [--fields id,app,title]    # List open windows
 vayu workspace active                   # Active workspace name
 vayu workspace switch <target>          # Switch workspace
 vayu window focus|close|move <id> [ws]  # Manage windows
-vayu observe [--target screen|window:<id>] [--cell A1..H8] [--dhash] [--ascii] [--save out.png]
+vayu observe [--target screen|window:<id>] [--cell A1..H8] [--dhash] [--ascii] [--deep] [--raw] [--save out.png]
 vayu act click <x> <y> [--button left|right|middle] [--yes]
 vayu act combo <ctrl+l|super+x> [--yes] # Safety-gated key combo
 vayu swarm server                       # Active backend (auto: herdr or tmux)

@@ -12,7 +12,10 @@ use clap::{Parser, Subcommand};
 use serde_json::json;
 use vayu_core::config::{Config, runtime_socket_path};
 use vayu_core::{CaptureTarget, MouseButton, Result, SafetyPolicy, VayuError, emit_error};
-use vayu_perception::{cell_to_bounds, compute_dhash, encode_png, render_ascii_map};
+use vayu_perception::{
+    cell_to_bounds, compute_dhash, encode_png, enrich_elements, render_ascii_map,
+    run_tesseract_ocr,
+};
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
 use vayu_voice::{probe_providers, strip_markdown_for_tts};
@@ -53,7 +56,7 @@ enum Commands {
         #[command(subcommand)]
         action: WindowCmd,
     },
-    /// Capture screen/window with optional A1..H8 crop cell, dHash, ASCII map, or PNG save
+    /// Capture screen/window with grounded OCR, A1..H8 cell, dHash, ASCII map, or PNG save
     Observe {
         #[arg(long, default_value = "screen")]
         target: String,
@@ -65,6 +68,12 @@ enum Commands {
         save: Option<PathBuf>,
         #[arg(long)]
         ascii: bool,
+        /// Use full OpenVINO/OmniParser icon+OCR pipeline via `oa` when installed
+        #[arg(long)]
+        deep: bool,
+        /// Skip OCR grounding and return raw capture metadata only
+        #[arg(long)]
+        raw: bool,
     },
     /// Perform safety-gated desktop input actions
     Act {
@@ -365,7 +374,21 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 }
             }
         }
-        Commands::Observe { target, cell, dhash, save, ascii } => {
+        Commands::Observe { target, cell, dhash, save, ascii, deep, raw } => {
+            let t0 = std::time::Instant::now();
+            if deep && target == "screen" && cell.is_none() {
+                let oa_out = std::process::Command::new("oa")
+                    .args(["observe", "--no-daemon", "--json"])
+                    .args(if ascii { vec!["--ascii"] } else { vec![] })
+                    .output();
+                if let Ok(res) = oa_out
+                    && res.status.success()
+                    && let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&res.stdout)
+                {
+                    return Ok((parsed, vec!["Run `vayu act click <x> <y>` using grounded targets".into()]));
+                }
+            }
+
             let backend = default_backend();
             let cap = if let Some(c) = cell.as_deref() {
                 let (sw, sh) = backend.display_size()?;
@@ -393,16 +416,72 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             if dhash {
                 out["dhash"] = json!(format!("{:016x}", compute_dhash(&frame)));
             }
-            if let Some(path) = save {
-                let png_bytes = encode_png(&frame)?;
-                std::fs::write(&path, &png_bytes)?;
+
+            let png_bytes = encode_png(&frame)?;
+            let temp_png = if save.is_none() && !raw {
+                let p = std::env::temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
+                let _ = std::fs::write(&p, &png_bytes);
+                Some(p)
+            } else {
+                None
+            };
+            let ocr_path = if let Some(path) = save.as_ref() {
+                std::fs::write(path, &png_bytes)?;
                 out["saved"] = json!(path.display().to_string());
                 out["png_bytes"] = json!(png_bytes.len());
+                Some(path.as_path())
+            } else {
+                temp_png.as_deref()
+            };
+
+            let mut elements = Vec::new();
+            let mut ocr_note = None;
+            if !raw
+                && let Some(p) = ocr_path
+            {
+                match run_tesseract_ocr(p, frame.width, frame.height) {
+                    Ok(found) => elements = found,
+                    Err(e) => ocr_note = Some(e.to_string()),
+                }
+            }
+            if let Some(p) = temp_png {
+                let _ = std::fs::remove_file(p);
+            }
+
+            let enriched = enrich_elements(&elements, frame.width, frame.height);
+            out["count"] = json!(enriched.len());
+            out["provider"] = json!(if raw { "raw" } else { "tesseract-tsv" });
+            if let Some(note) = ocr_note {
+                out["warning"] = json!(note);
+            }
+            if !enriched.is_empty() {
+                let compact: Vec<_> = enriched
+                    .iter()
+                    .take(60)
+                    .map(|g| {
+                        json!({
+                            "id": g.id,
+                            "kind": g.kind,
+                            "label": g.label,
+                            "cell": g.cell,
+                            "neighbor": g.neighbor,
+                        })
+                    })
+                    .collect();
+                out["elements"] = json!(compact);
+            } else if !raw {
+                out["elements"] = json!("0 text elements detected");
             }
             if ascii {
-                out["ascii"] = json!(render_ascii_map(&[], frame.width, frame.height, 48, 16));
+                out["ascii"] = json!(render_ascii_map(&elements, frame.width, frame.height, 88, 26));
             }
-            Ok((out, vec![]))
+            out["latency_ms"] = json!(((t0.elapsed().as_secs_f64() * 10.0).round()) / 10.0);
+            let helps = if enriched.is_empty() {
+                vec!["Try `vayu observe --deep --ascii` for icon+OCR grounding via OpenVINO".into()]
+            } else {
+                vec!["Run `vayu observe --deep --ascii` for full icon+OCR grounding or `vayu observe --cell A1` to zoom".into()]
+            };
+            Ok((out, helps))
         }
         Commands::Act { action } => {
             let backend = default_backend();
@@ -691,12 +770,16 @@ fn main() {
                 std::process::exit(0);
             }
             let first = e.to_string().lines().next().unwrap_or("invalid arguments").replace("error: ", "");
-            emit_error(
-                &first,
-                "invalid_args",
-                Some("Run `vayu <subcommand> --help` for valid flags and usage."),
-                as_json_flag,
-            );
+            let sub = raw_args.get(1).map(String::as_str).unwrap_or("");
+            let hint = match sub {
+                "observe" => "valid flags for observe: --target, --cell, --dhash, --save, --ascii, --deep, --raw, --json",
+                "windows" => "valid flags for windows: --fields, --json",
+                "swarm" => "valid subcommands: ls, spawn, peek, send, keys, wait, view, stop, server, link",
+                "daemon" => "valid subcommands: start, stop, status, call",
+                "config" => "valid subcommands: path, show, init",
+                _ => "Run `vayu <subcommand> --help` for valid flags and usage.",
+            };
+            emit_error(&first, "invalid_args", Some(hint), as_json_flag);
             std::process::exit(2);
         }
     };
