@@ -17,6 +17,8 @@ use crate::sarvam::resolve_sarvam_api_key;
 pub struct VoiceProviderStatus {
     pub stt: String,
     pub tts: String,
+    pub hex_available: bool,
+    pub termux_api_available: bool,
     pub sarvam_key_set: bool,
     pub phonon_reachable: bool,
     pub models_dir_found: bool,
@@ -35,12 +37,21 @@ pub fn probe_tcp(host: &str, port: u16, timeout: Duration) -> bool {
     false
 }
 
-/// Check whether `hex` CLI is available on `PATH` without spawning a subprocess.
-pub fn is_hex_available() -> bool {
+fn has_binary(name: &str) -> bool {
     let Some(path_var) = std::env::var_os("PATH") else {
         return false;
     };
-    std::env::split_paths(&path_var).any(|dir| dir.join("hex").is_file())
+    std::env::split_paths(&path_var).any(|dir| dir.join(name).is_file())
+}
+
+/// Check whether `hex` CLI is available on `PATH` without spawning a subprocess.
+pub fn is_hex_available() -> bool {
+    has_binary("hex")
+}
+
+/// Check whether Termux:API speech helpers are available on `PATH`.
+pub fn is_termux_api_available() -> bool {
+    has_binary("termux-speech-to-text") || has_binary("termux-tts-speak")
 }
 
 fn find_models_dir() -> bool {
@@ -64,6 +75,8 @@ pub fn probe_providers(cfg: &Config) -> VoiceProviderStatus {
     VoiceProviderStatus {
         stt: cfg.voice.stt_provider.clone(),
         tts: cfg.tts.provider.clone(),
+        hex_available: is_hex_available(),
+        termux_api_available: is_termux_api_available(),
         sarvam_key_set: resolve_sarvam_api_key().is_some(),
         phonon_reachable: probe_tcp(&cfg.tts.host, cfg.tts.port, Duration::from_millis(250)),
         models_dir_found: find_models_dir(),
@@ -88,11 +101,11 @@ fn decode_chunked_body(body: &[u8]) -> Result<Vec<u8>> {
             break;
         }
         if pos + size > body.len() {
-            return Err(VayuError::Runtime("truncated chunk payload".into()));
+            return Err(VayuError::Runtime("truncated chunked payload".into()));
         }
         out.extend_from_slice(&body[pos..pos + size]);
         pos += size;
-        if body.get(pos..pos + 2) == Some(b"\r\n") {
+        if body[pos..].starts_with(b"\r\n") {
             pos += 2;
         }
     }
@@ -103,9 +116,10 @@ fn parse_http_response(raw: &[u8]) -> Result<Vec<u8>> {
     let sep = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
-        .ok_or_else(|| VayuError::Runtime("malformed HTTP response headers".into()))?;
-    let header_str = String::from_utf8_lossy(&raw[..sep]);
-    let mut lines = header_str.lines();
+        .ok_or_else(|| VayuError::Runtime("malformed HTTP response".into()))?;
+    let header_str = std::str::from_utf8(&raw[..sep])
+        .map_err(|_| VayuError::Runtime("invalid utf8 HTTP headers".into()))?;
+    let mut lines = header_str.split("\r\n");
     let status_line = lines.next().unwrap_or("");
     if status_line.split_whitespace().nth(1) != Some("200") {
         return Err(VayuError::Runtime(format!(
@@ -235,7 +249,6 @@ mod tests {
         assert_eq!(pcm, b"\x00\x00\x01\x00");
         handle.join().unwrap();
 
-        // Non-speakable input skips network entirely.
         let empty = phonon_synthesize_pcm("👍", &cfg, Duration::from_millis(100)).unwrap();
         assert!(empty.is_empty());
     }

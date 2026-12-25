@@ -190,8 +190,11 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum ConfigCmd {
+    /// Print path and existence of `~/.config/vayu/config.toml`
     Path,
+    /// Print effective config (redacting secrets)
     Show,
+    /// Create default `~/.config/vayu/config.toml`
     Init {
         #[arg(long)]
         force: bool,
@@ -200,14 +203,19 @@ enum ConfigCmd {
 
 #[derive(Subcommand)]
 enum WorkspaceCmd {
+    /// Print active workspace
     Active,
+    /// Switch to target workspace
     Switch { target: String },
 }
 
 #[derive(Subcommand)]
 enum WindowCmd {
+    /// Focus a window by ID
     Focus { id: String },
+    /// Close a window by ID
     Close { id: String },
+    /// Move a window to another workspace
     Move {
         id: String,
         workspace: String,
@@ -218,6 +226,7 @@ enum WindowCmd {
 
 #[derive(Subcommand)]
 enum ActCmd {
+    /// Click at screen coordinates
     Click {
         x: i32,
         y: i32,
@@ -228,6 +237,7 @@ enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Drag from (x1, y1) to (x2, y2)
     Drag {
         x1: i32,
         y1: i32,
@@ -236,6 +246,7 @@ enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Scroll wheel at (x, y)
     Scroll {
         x: i32,
         y: i32,
@@ -244,16 +255,19 @@ enum ActCmd {
         #[arg(long, default_value_t = -3)]
         dy: i32,
     },
+    /// Type literal text
     Type {
         text: String,
         #[arg(long)]
         yes: bool,
     },
+    /// Press a single key
     Press {
         key: String,
         #[arg(long)]
         yes: bool,
     },
+    /// Double-click at screen coordinates
     Dblclick {
         x: i32,
         y: i32,
@@ -262,22 +276,22 @@ enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Atomic clipboard paste with save/restore (Wayland/X11/Termux:API)
     Paste {
         text: String,
         #[arg(long)]
         yes: bool,
     },
+    /// Press a key chord (e.g. `ctrl+l` or `super+shift+h`)
     Combo {
-        /// Key chord like `ctrl+l` or `super+shift+h`
         chord: String,
         #[arg(long)]
         yes: bool,
     },
+    /// Run a normalized JSON batch macro (`--file` or `--stdin`)
     Run {
-        /// Path to normalized JSON action array file
         #[arg(long)]
         file: Option<PathBuf>,
-        /// Read JSON action array from stdin
         #[arg(long)]
         stdin: bool,
     },
@@ -285,10 +299,12 @@ enum ActCmd {
 
 #[derive(Subcommand)]
 enum SwarmCmd {
+    /// List registered workers and live stall flags
     Ls {
         #[arg(long)]
         fields: Option<String>,
     },
+    /// Create worktree and launch a worker pane
     Spawn {
         id: String,
         #[arg(long)]
@@ -298,6 +314,7 @@ enum SwarmCmd {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Read recent output from a worker pane
     Peek {
         id: String,
         #[arg(long, default_value_t = 40)]
@@ -305,19 +322,23 @@ enum SwarmCmd {
         #[arg(long)]
         full: bool,
     },
+    /// Send text prompt to a worker pane
     Send {
         id: String,
         text: String,
     },
+    /// Send raw key names (e.g. Enter, Escape, C-c)
     Keys {
         id: String,
         keys: String,
     },
+    /// Wait until worker finishes or stalls
     Wait {
         id: String,
         #[arg(long, default_value_t = 60)]
         timeout: u64,
     },
+    /// Set or clear a Herdr agent view grouping
     View {
         id: String,
         name: String,
@@ -328,15 +349,18 @@ enum SwarmCmd {
         #[arg(long)]
         clear: bool,
     },
+    /// Stop a worker pane and remove its worktree
     Stop {
         id: String,
         #[arg(long)]
         force: bool,
     },
+    /// Inspect or ensure persistent Herdr/tmux backend
     Server {
         #[arg(long)]
         ensure: bool,
     },
+    /// Emit a HUD lightning pulse between two swarm nodes
     Link {
         from: String,
         to: String,
@@ -345,20 +369,34 @@ enum SwarmCmd {
 
 #[derive(Subcommand)]
 enum VoiceCmd {
+    /// Probe hex, Termux:API, Sarvam AI, Phonon, and model readiness
     Status,
+    /// Strip markdown/URLs while preserving Indic/Unicode scripts
     Filter { text: String },
-    Stt { file: PathBuf },
+    /// Transcribe audio via Sarvam AI (or live mic via Termux:API when `--termux`)
+    Stt {
+        #[arg(default_value = "")]
+        file: String,
+        #[arg(long)]
+        termux: bool,
+    },
+    /// Synthesize speech via Sarvam AI, Phonon, or Termux:API
     Tts {
         text: String,
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
+        #[arg(long)]
+        termux: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum SafetyCmd {
+    /// Show live gate mode, abort flag, and steering queue count
     Status,
+    /// Dump active `[gate]` rules from config
     Rules,
+    /// Evaluate a candidate action against privacy/risk gates
     Check {
         #[arg(long, default_value = "")]
         app: String,
@@ -373,10 +411,12 @@ enum SafetyCmd {
 
 #[derive(Subcommand)]
 enum AuditCmd {
+    /// Show recent audit log entries
     Tail {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// Compile replayable allowed actions into `vayu act run` JSON
     Compile {
         #[arg(long, default_value_t = 20)]
         limit: usize,
@@ -385,27 +425,40 @@ enum AuditCmd {
 
 #[derive(Subcommand)]
 enum HudCmd {
+    /// Show current HUD/voice state snapshot
     Status,
+    /// Show floating HUD overlay
     Show,
+    /// Hide floating HUD overlay
     Hide,
+    /// Toggle floating HUD visibility
     Toggle,
+    /// Switch voice FSM to LISTENING
     Listen,
+    /// Reset voice FSM to IDLE
     Stop,
 }
 
 #[derive(Subcommand)]
 enum DaemonCmd {
+    /// Start unified Unix socket daemon (+ optional allowlisted TCP)
     Start {
         #[arg(long)]
         tcp: Option<String>,
     },
+    /// Stop running daemon cleanly (idempotent)
     Stop,
+    /// Check daemon liveness
     Status,
+    /// Abort active run and notify HUD
     Abort,
+    /// Interrupt current turn and resume listening
     Interrupt,
+    /// Queue a steering note for active/next turn
     Steer {
         note: String,
     },
+    /// Send a raw RPC method to the running daemon
     Call {
         method: String,
         #[arg(long, default_value = "{}")]
@@ -415,6 +468,7 @@ enum DaemonCmd {
 
 #[derive(Subcommand)]
 enum SetupCmd {
+    /// Install/repair Claude Code, Codex, and OpenCode session hooks
     Hooks,
 }
 
@@ -659,6 +713,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     }
                     let btn = parse_button(&button)?;
                     backend.click(x, y, btn, clicks)?;
+                    audit::record_audit_with_args("click", "", "ok", Some(json!({"op":"click","x":x,"y":y,"button":button,"clicks":clicks})));
                     Ok((json!({ "ok": true, "x": x, "y": y, "button": button, "clicks": clicks }), vec![]))
                 }
                 ActCmd::Drag { x1, y1, x2, y2, yes } => {
@@ -666,10 +721,12 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         commands::check_action_gate(&cfg, backend.as_ref(), "drag", "")?;
                     }
                     backend.drag(x1, y1, x2, y2)?;
+                    audit::record_audit_with_args("drag", "", "ok", Some(json!({"op":"drag","x1":x1,"y1":y1,"x2":x2,"y2":y2})));
                     Ok((json!({ "ok": true, "from": [x1, y1], "to": [x2, y2] }), vec![]))
                 }
                 ActCmd::Scroll { x, y, dx, dy } => {
                     backend.scroll(x, y, dx, dy)?;
+                    audit::record_audit_with_args("scroll", "", "ok", Some(json!({"op":"scroll","x":x,"y":y,"dx":dx,"dy":dy})));
                     Ok((json!({ "ok": true, "x": x, "y": y, "dx": dx, "dy": dy }), vec![]))
                 }
                 ActCmd::Type { text, yes } => {
@@ -677,6 +734,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         commands::check_action_gate(&cfg, backend.as_ref(), "type", &text)?;
                     }
                     backend.type_text(&text)?;
+                    audit::record_audit_with_args("type", "", "ok", Some(json!({"op":"type","text":text})));
                     Ok((json!({ "ok": true, "chars": text.chars().count() }), vec![]))
                 }
                 ActCmd::Press { key, yes } => {
@@ -684,6 +742,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         commands::check_action_gate(&cfg, backend.as_ref(), "press", &key)?;
                     }
                     backend.press_key(&key)?;
+                    audit::record_audit_with_args("press", "", "ok", Some(json!({"op":"press","key":key})));
                     Ok((json!({ "ok": true, "key": key }), vec![]))
                 }
                 ActCmd::Dblclick { x, y, button, yes } => {
@@ -692,13 +751,16 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     }
                     let btn = parse_button(&button)?;
                     backend.click(x, y, btn, 2)?;
+                    audit::record_audit_with_args("dblclick", "", "ok", Some(json!({"op":"dblclick","x":x,"y":y,"button":button})));
                     Ok((json!({ "ok": true, "x": x, "y": y, "button": button, "clicks": 2 }), vec![]))
                 }
                 ActCmd::Paste { text, yes } => {
                     if !yes {
                         commands::check_action_gate(&cfg, backend.as_ref(), "paste", &text)?;
                     }
-                    Ok((extras::clipboard_paste(backend.as_ref(), &text)?, vec![]))
+                    let res = extras::clipboard_paste(backend.as_ref(), &text)?;
+                    audit::record_audit_with_args("paste", "", "ok", Some(json!({"op":"paste","text":text})));
+                    Ok((res, vec![]))
                 }
                 ActCmd::Combo { chord, yes } => {
                     if !yes {
@@ -712,6 +774,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     }
                     let (key, mods) = parts.split_last().unwrap();
                     backend.key_combo(mods, key)?;
+                    audit::record_audit_with_args("combo", "", "ok", Some(json!({"op":"combo","chord":chord})));
                     Ok((json!({ "ok": true, "chord": chord }), vec![]))
                 }
                 ActCmd::Run { file, stdin } => {
@@ -832,18 +895,47 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 let cleaned = strip_markdown_for_tts(&text);
                 Ok((json!({ "speakable": !cleaned.is_empty(), "text": cleaned }), vec![]))
             }
-            VoiceCmd::Stt { file } => {
-                let transcript = stt_transcribe_file(&file, &cfg.voice)?;
-                Ok((json!({ "provider": "sarvam", "transcript": transcript }), vec![]))
-            }
-            VoiceCmd::Tts { text, out } => {
-                let bytes = if cfg.tts.provider.eq_ignore_ascii_case("sarvam") {
-                    tts_synthesize(&text, &cfg.tts)?
+            VoiceCmd::Stt { file, termux } => {
+                if termux || cfg.voice.stt_provider.eq_ignore_ascii_case("termux") {
+                    let out = std::process::Command::new("termux-speech-to-text")
+                        .output()
+                        .map_err(|e| VayuError::Unsupported(format!("termux-speech-to-text unavailable: {e}")))?;
+                    if !out.status.success() {
+                        return Err(VayuError::Runtime(String::from_utf8_lossy(&out.stderr).trim().into()));
+                    }
+                    let transcript = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    Ok((json!({ "provider": "termux-api", "transcript": transcript }), vec![]))
                 } else {
-                    phonon_synthesize_pcm(&text, &cfg.tts, std::time::Duration::from_secs(15))?
-                };
-                std::fs::write(&out, &bytes)?;
-                Ok((json!({ "provider": cfg.tts.provider, "bytes": bytes.len(), "saved": out.display().to_string() }), vec![]))
+                    if file.trim().is_empty() {
+                        return Err(VayuError::InvalidArgs("audio file path required (or pass --termux)".into()));
+                    }
+                    let transcript = stt_transcribe_file(std::path::Path::new(&file), &cfg.voice)?;
+                    Ok((json!({ "provider": "sarvam", "transcript": transcript }), vec![]))
+                }
+            }
+            VoiceCmd::Tts { text, out, termux } => {
+                if termux || cfg.tts.provider.eq_ignore_ascii_case("termux") {
+                    let cleaned = strip_markdown_for_tts(&text);
+                    let status = std::process::Command::new("termux-tts-speak")
+                        .arg(&cleaned)
+                        .status()
+                        .map_err(|e| VayuError::Unsupported(format!("termux-tts-speak unavailable: {e}")))?;
+                    if !status.success() {
+                        return Err(VayuError::Runtime("termux-tts-speak failed".into()));
+                    }
+                    Ok((json!({ "provider": "termux-api", "spoke": true, "chars": cleaned.chars().count() }), vec![]))
+                } else {
+                    let Some(out_path) = out else {
+                        return Err(VayuError::InvalidArgs("--out <file> required (or pass --termux)".into()));
+                    };
+                    let bytes = if cfg.tts.provider.eq_ignore_ascii_case("sarvam") {
+                        tts_synthesize(&text, &cfg.tts)?
+                    } else {
+                        phonon_synthesize_pcm(&text, &cfg.tts, std::time::Duration::from_secs(15))?
+                    };
+                    std::fs::write(&out_path, &bytes)?;
+                    Ok((json!({ "provider": cfg.tts.provider, "bytes": bytes.len(), "saved": out_path.display().to_string() }), vec![]))
+                }
             }
         },
         Commands::Safety { action } => match action {
@@ -1063,8 +1155,14 @@ fn main() {
                 "observe" => "valid flags for observe: --target, --cell, --dhash, --save, --ascii, --deep, --raw, --json",
                 "windows" => "valid flags for windows: --fields, --json",
                 "swarm" => "valid subcommands: ls, spawn, peek, send, keys, wait, view, stop, server, link",
-                "daemon" => "valid subcommands: start, stop, status, call",
+                "daemon" => "valid subcommands: start, stop, status, abort, interrupt, steer, call",
                 "config" => "valid subcommands: path, show, init",
+                "act" => "valid subcommands: click, dblclick, drag, scroll, type, paste, press, combo, run",
+                "voice" => "valid subcommands: status, filter, stt, tts",
+                "audit" => "valid subcommands: tail, compile",
+                "safety" => "valid subcommands: status, rules, check",
+                "hud" => "valid subcommands: status, show, hide, toggle, listen, stop",
+                "setup" => "valid flags: --claude, --codex, --opencode, --systemd, --hypr, --models, --check (or `hooks`)",
                 _ => "Run `vayu <subcommand> --help` for valid flags and usage.",
             };
             emit_error(&first, "invalid_args", Some(hint), as_json_flag);

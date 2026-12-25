@@ -1,14 +1,16 @@
-//! Additional `omarchy-automation` parity helpers: region filtering, clipboard paste,
-//! batch macro runner, audit macro compiler, systemd/Hyprland/model setup, and `oa` passthrough.
+//! Additional `omarchy-automation` parity helpers: region filtering, cross-platform
+//! clipboard paste (Wayland/X11/Termux:API), batch macro runner, replayable audit compiler,
+//! systemd/Hyprland/model setup, and `oa` passthrough.
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use vayu_core::{Config, MouseButton, Result, VayuError};
 use vayu_platform::PlatformBackend;
 
-use crate::audit::{read_tail, record_audit};
+use crate::audit::{read_tail, record_audit_with_args};
 use crate::commands::check_action_gate;
 
 /// Check whether a cell like `"B2"` lies inside a cell (`"B2"`) or range (`"A1:C4"`).
@@ -41,46 +43,83 @@ pub fn cell_in_region(cell: &str, region: &str) -> bool {
     }
 }
 
-/// Atomic Wayland clipboard paste with save/restore (`wl-paste` / `wl-copy` + `ctrl+v`).
-pub fn clipboard_paste(backend: &dyn PlatformBackend, text: &str) -> Result<Value> {
-    let prev = Command::new("wl-paste")
-        .arg("--no-newline")
+fn has_bin(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
+    })
+}
+
+fn run_clip_write(cmd: &str, args: &[&str], data: &[u8]) -> std::io::Result<bool> {
+    let mut child = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(data)?;
+    }
+    Ok(child.wait()?.success())
+}
+
+fn run_clip_read(cmd: &str, args: &[&str]) -> Option<Vec<u8>> {
+    Command::new(cmd)
+        .args(args)
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|o| o.stdout);
+        .map(|o| o.stdout)
+}
 
-    let mut copy = Command::new("wl-copy")
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| VayuError::Unsupported(format!("wl-copy unavailable: {e}")))?;
-    if let Some(mut stdin) = copy.stdin.take() {
-        use std::io::Write;
-        stdin.write_all(text.as_bytes())?;
-    }
-    let st = copy.wait()?;
-    if !st.success() {
-        return Err(VayuError::Runtime("wl-copy failed".into()));
+/// Atomic clipboard paste with save/restore across Wayland (`wl-copy`), X11 (`xclip`),
+/// and Android/Termux (`termux-clipboard-set`).
+pub fn clipboard_paste(backend: &dyn PlatformBackend, text: &str) -> Result<Value> {
+    let (provider, read_cmd, write_cmd): (&str, (&str, &[&str]), (&str, &[&str])) =
+        if has_bin("wl-copy") && has_bin("wl-paste") {
+            ("wayland", ("wl-paste", &["--no-newline"]), ("wl-copy", &[]))
+        } else if has_bin("xclip") {
+            (
+                "x11-xclip",
+                ("xclip", &["-o", "-selection", "clipboard"]),
+                ("xclip", &["-i", "-selection", "clipboard"]),
+            )
+        } else if has_bin("termux-clipboard-set") && has_bin("termux-clipboard-get") {
+            ("termux-api", ("termux-clipboard-get", &[]), ("termux-clipboard-set", &[]))
+        } else {
+            return Err(VayuError::Unsupported(
+                "no clipboard tool found (install wl-clipboard, xclip, or termux-api)".into(),
+            ));
+        };
+
+    let prev = run_clip_read(read_cmd.0, read_cmd.1);
+    let wrote = run_clip_write(write_cmd.0, write_cmd.1, text.as_bytes())
+        .map_err(|e| VayuError::Runtime(format!("clipboard write failed via {provider}: {e}")))?;
+    if !wrote {
+        return Err(VayuError::Runtime(format!("clipboard write exited non-zero ({provider})")));
     }
 
     let paste_res = backend.key_combo(&["ctrl"], "v");
     std::thread::sleep(std::time::Duration::from_millis(80));
-    if let Some(old) = prev
-        && let Ok(mut restore) = Command::new("wl-copy")
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-    {
-        if let Some(mut stdin) = restore.stdin.take() {
-            use std::io::Write;
-            let _ = stdin.write_all(&old);
-        }
-        let _ = restore.wait();
+    if let Some(old) = prev {
+        let _ = run_clip_write(write_cmd.0, write_cmd.1, &old);
     }
     paste_res?;
-    Ok(json!({ "ok": true, "pasted_chars": text.chars().count(), "clipboard_restored": true }))
+    Ok(json!({
+        "ok": true,
+        "provider": provider,
+        "pasted_chars": text.chars().count(),
+        "clipboard_restored": true,
+    }))
+}
+
+fn parse_mouse_button(raw: &str) -> Result<MouseButton> {
+    match raw.to_ascii_lowercase().as_str() {
+        "left" | "" => Ok(MouseButton::Left),
+        "right" => Ok(MouseButton::Right),
+        "middle" => Ok(MouseButton::Middle),
+        other => Err(VayuError::InvalidArgs(format!(
+            "unknown mouse button '{other}' (use left, right, or middle)"
+        ))),
+    }
 }
 
 /// Execute a normalized JSON array of gated desktop actions (`vayu act run`).
+/// Supports: `click`, `dblclick`, `drag`, `scroll`, `type`, `paste`, `press`, `combo`, `sleep`.
 pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: &str) -> Result<Value> {
     let ops: Vec<Value> = serde_json::from_str(raw_json)?;
     let mut done = 0usize;
@@ -98,8 +137,26 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
                 let y = step.get("y").and_then(Value::as_i64).ok_or_else(|| {
                     VayuError::InvalidArgs(format!("step {idx} missing integer y"))
                 })? as i32;
-                let clicks = if op == "dblclick" { 2 } else { 1 };
-                backend.click(x, y, MouseButton::Left, clicks)?;
+                let btn = parse_mouse_button(step.get("button").and_then(Value::as_str).unwrap_or("left"))?;
+                let clicks = if op == "dblclick" { 2 } else { step.get("clicks").and_then(Value::as_u64).unwrap_or(1) as u8 };
+                backend.click(x, y, btn, clicks)?;
+            }
+            "drag" => {
+                if !yes {
+                    check_action_gate(cfg, backend, "drag", "")?;
+                }
+                let x1 = step.get("x1").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing x1")))? as i32;
+                let y1 = step.get("y1").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing y1")))? as i32;
+                let x2 = step.get("x2").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing x2")))? as i32;
+                let y2 = step.get("y2").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing y2")))? as i32;
+                backend.drag(x1, y1, x2, y2)?;
+            }
+            "scroll" => {
+                let x = step.get("x").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing x")))? as i32;
+                let y = step.get("y").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing y")))? as i32;
+                let dx = step.get("dx").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let dy = step.get("dy").and_then(Value::as_i64).unwrap_or(-3) as i32;
+                backend.scroll(x, y, dx, dy)?;
             }
             "type" => {
                 let text = step.get("text").and_then(Value::as_str).unwrap_or("");
@@ -107,6 +164,13 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
                     check_action_gate(cfg, backend, "type", text)?;
                 }
                 backend.type_text(text)?;
+            }
+            "paste" => {
+                let text = step.get("text").and_then(Value::as_str).unwrap_or("");
+                if !yes {
+                    check_action_gate(cfg, backend, "paste", text)?;
+                }
+                clipboard_paste(backend, text)?;
             }
             "press" => {
                 let key = step.get("key").and_then(Value::as_str).unwrap_or("");
@@ -133,23 +197,30 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
             }
             other => {
                 return Err(VayuError::InvalidArgs(format!(
-                    "step {idx} unknown op '{other}' (use click, dblclick, type, press, combo, sleep)"
+                    "step {idx} unknown op '{other}' (use click, dblclick, drag, scroll, type, paste, press, combo, sleep)"
                 )));
             }
         }
-        record_audit(op, "batch", "ok");
+        record_audit_with_args(op, "batch", "ok", Some(step.clone()));
         done += 1;
     }
     Ok(json!({ "ok": true, "executed": done }))
 }
 
-/// Compile recent allowed audit entries into a replayable `vayu act run` macro array.
+/// Compile recent allowed audit entries into a replayable `vayu act run` macro JSON array.
 pub fn compile_audit_macro(limit: usize) -> Result<Value> {
     let entries = read_tail(limit)?;
     let steps: Vec<Value> = entries
         .into_iter()
         .filter(|e| e.outcome == "allow" || e.outcome == "ok")
-        .map(|e| json!({ "op": e.op, "note": e.target }))
+        .filter_map(|e| {
+            if let Some(Value::Object(mut map)) = e.args {
+                map.entry("op".to_string()).or_insert_with(|| Value::String(e.op));
+                Some(Value::Object(map))
+            } else {
+                None
+            }
+        })
         .collect();
     Ok(json!({ "count": steps.len(), "macro": steps }))
 }
@@ -211,8 +282,10 @@ pub fn probe_models() -> Value {
         if let Ok(rd) = std::fs::read_dir(&root) {
             for entry in rd.flatten() {
                 if let Some(name) = entry.file_name().to_str() {
+                    let kind = if entry.path().is_dir() { "dir" } else { "file" };
                     found.push(json!({
                         "name": name,
+                        "kind": kind,
                         "path": entry.path().display().to_string(),
                     }));
                 }
@@ -222,8 +295,7 @@ pub fn probe_models() -> Value {
     json!({ "count": found.len(), "models": found })
 }
 
-/// Clean passthrough to `omarchy-automation` (`oa`) for Omarchy-specific routes
-/// (`commands`, `run`, `annotate`, `stream timeline|strip`, `act handwrite|math|draw`).
+/// Clean passthrough to `omarchy-automation` (`oa`) for Omarchy-specific routes.
 pub fn passthrough_oa(args: &[String], as_json: bool) -> Result<Value> {
     let mut cmd = Command::new("oa");
     cmd.args(args);
@@ -263,5 +335,18 @@ mod tests {
         assert!(!cell_in_region("D5", "A1:C4"));
         assert!(cell_in_region("c4", "C4:A1"));
         assert!(!cell_in_region("Z9", "A1:H8"));
+    }
+
+    #[test]
+    fn batch_supports_drag_scroll_sleep_on_mock() {
+        let mock = vayu_platform::MockBackend::default();
+        let raw = r#"[
+            {"op":"click","x":10,"y":20,"yes":true},
+            {"op":"drag","x1":0,"y1":0,"x2":50,"y2":60,"yes":true},
+            {"op":"scroll","x":10,"y":20,"dx":0,"dy":-3},
+            {"op":"sleep","ms":1}
+        ]"#;
+        let res = run_batch_actions(&Config::default(), &mock, raw).unwrap();
+        assert_eq!(res["executed"], 4);
     }
 }
