@@ -6,7 +6,9 @@ Measured record of tested grounding, voice, and runtime approaches across **Andr
 
 | Experiment | Platform | Verdict | Measured Result | Why |
 | --- | :---: | :---: | --- | --- |
-| **Linux `grim -l 0` + skip `encode_png` on `--raw` + `NoCompression` temp PNG** | Linux | **Adopted** | `observe.raw_dhash`: **`1,985.8 → 84.4 ms`** (**23.5×**); `observe.default`: **`5,137.8 → 2,481.1 ms`** (**2.07×**); `observe.no_ax_ocr`: **`5,434.5 → 2,444.6 ms`** (**2.22×**) | Eliminated default zlib re-encoding on 8.3 MB RGBA frames and `grim` zlib compression |
+| **Linux `grim -l 0` + skip `encode_png` on `--raw` + `NoCompression` temp PNG** | Linux | **Adopted** | `observe.raw_dhash`: **`1,985.8 → 78.7 ms`** (**25.2×**); `observe.default`: **`5,137.8 → 2,627.6 ms`** (**1.96×**); `observe.no_ax_ocr`: **`5,434.5 → 2,602.3 ms`** (**2.09×**) | Eliminated default zlib re-encoding on 8.3 MB RGBA frames and `grim` zlib compression |
+| **Warm `oa` daemon on `vayu observe --deep`** | Linux | **Adopted** | `4,542–4,835 ms` (`--no-daemon`) → **`779.4 ms`** warm (**6.2×**) | Removed hardcoded `--no-daemon` in `build_oa_deep_args()`; cold run 1 is `4.39 s` |
+| **`OMP_THREAD_LIMIT=1` on `tesseract`** | Cross-platform | **Adopted** | Standalone `1920×1080`: `4.01 s` (16t, `sys 2.60 s`) → **`2.24 s`** (1t, `sys 0.12 s`, **1.8×**) | Eliminates OpenMP thread contention / 22× less kernel sys time |
 | **In-process `VayuAccessibilityService` (`127.0.0.1:7880/dump`)** | Android | **Adopted** | `/dump`: **`18.7–46.5 ms`**; `vayu observe`: **`p50 = 110.1 ms`** (`0` bytes PNG) | **24.7× faster** than `--no-ax` Tesseract (`2,725.2 ms`), exact pixel bounds on Views + Jetpack Compose |
 | **Root-bounds dimension inference (`[0,0][W,H]`)** | Android | **Adopted** | `vayu observe`: **`276.8 → 58.0 ms`** (**4.77×**) | Skips spawning `adb exec-out wm size` subprocess on Fast AX fast path |
 | **`uiautomator dump /dev/tty` subprocess** | Android | **Rejected** | **`2,530 ms`**, `33` bytes (empty/suppressed on HyperOS) | Slow subprocess spawn and unreliable across OEM ROMs; replaced by Fast AX `:7880` |

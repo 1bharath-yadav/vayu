@@ -339,15 +339,20 @@ mod tests {
     }
 
     #[test]
-    fn batch_supports_drag_scroll_sleep_on_mock() {
+    fn batch_supports_every_act_op_on_mock() {
         let mock = vayu_platform::MockBackend::default();
         let raw = r#"[
-            {"op":"click","x":10,"y":20,"yes":true},
+            {"op":"click","x":10,"y":20,"button":"left","yes":true},
+            {"op":"click","x":10,"y":20,"button":"right","yes":true},
+            {"op":"dblclick","x":15,"y":25,"button":"left","yes":true},
             {"op":"drag","x1":0,"y1":0,"x2":50,"y2":60,"yes":true},
-            {"op":"scroll","x":10,"y":20,"dx":0,"dy":-3},
+            {"op":"scroll","x":10,"y":20,"dx":2,"dy":-3},
+            {"op":"type","text":"hello world","yes":true},
+            {"op":"press","key":"Enter","yes":true},
+            {"op":"combo","chord":"ctrl+l","yes":true},
             {"op":"sleep","ms":1}
         ]"#;
         let res = run_batch_actions(&Config::default(), &mock, raw).unwrap();
-        assert_eq!(res["executed"], 4);
+        assert_eq!(res["executed"], 9);
     }
 }

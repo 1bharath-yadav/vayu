@@ -192,14 +192,14 @@ pub fn observe_next_hint() -> String {
     "Run `vayu setup --models` to inspect available OCR/VLM adapters on this platform".into()
 }
 
-/// Build arguments for `oa observe --no-daemon --json ...`, forwarding all matching selectors.
+/// Build arguments for `oa observe --json ...` (uses warm `oa` daemon when running).
 pub fn build_oa_deep_args(
     target: &str,
     ascii: bool,
     find: Option<&str>,
     region: Option<&str>,
 ) -> Vec<String> {
-    let mut args = vec!["observe".into(), "--no-daemon".into(), "--json".into()];
+    let mut args = vec!["observe".into(), "--json".into()];
     if let Some(addr) = target.strip_prefix("window:") {
         args.push("--window".into());
         args.push(addr.to_string());
@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(
             args,
             vec![
-                "observe", "--no-daemon", "--json",
+                "observe", "--json",
                 "--window", "0xabc",
                 "--ascii",
                 "--find", "Save",
