@@ -11,7 +11,7 @@ use vayu_core::env::{
 };
 use vayu_core::{Result, VayuError};
 
-use crate::layout::{UiElement, resolve_model_path};
+use crate::layout::UiElement;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PerceptionAdapterInfo {
@@ -72,10 +72,6 @@ fn has_any_gguf_in(roots: &[PathBuf]) -> bool {
 
 /// Probe which perception adapters and vision models are usable on the current host.
 pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
-    let has_oa = has_bin("oa");
-    let has_icon_det = resolve_model_path("icon_detect_v3").is_some()
-        || resolve_model_path("omniparser_v2_icon").is_some();
-    let has_siglip = resolve_model_path("siglip2_icon").is_some();
     let has_rapidocr = venv_has_module("rapidocr_onnxruntime");
     let has_tess = has_bin("tesseract");
     let has_mtmd = find_bin("llama-mtmd-cli").is_some();
@@ -111,26 +107,6 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
     };
 
     vec![
-        PerceptionAdapterInfo {
-            id: "oa-openvino".into(),
-            kind: "icon+ocr".into(),
-            available: cfg!(target_os = "linux") && has_oa && has_icon_det,
-            accelerator: if cfg!(target_os = "linux") {
-                "OpenVINO (GPU/CPU)"
-            } else {
-                "Linux desktop only"
-            }
-            .into(),
-            note: if cfg!(target_os = "linux") {
-                if has_oa && has_icon_det {
-                    format!("oa + icon_detect ready (siglip2: {})", if has_siglip { "yes" } else { "no" })
-                } else {
-                    "Requires `oa` + OpenVINO models (Linux desktop)".into()
-                }
-            } else {
-                "Not available on Android/Windows; use llama-mtmd-vlm or tesseract".into()
-            },
-        },
         PerceptionAdapterInfo {
             id: "llama-mtmd-vlm".into(),
             kind: "vlm+grounding".into(),
@@ -175,47 +151,15 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
     ]
 }
 
-/// Platform-appropriate next-step hint for `vayu observe` (never suggests OpenVINO on Android/Windows).
+/// Concise next-step hint for `vayu observe` (standalone, no external `oa` dependency).
 pub fn observe_next_hint() -> String {
-    if cfg!(target_os = "linux") && has_bin("oa") {
-        return "Run `vayu observe --deep --ascii` for icon+OCR grounding via OpenVINO".into();
-    }
     if find_bin("llama-mtmd-cli").is_some() && find_vlm_gguf_pair().is_some() {
-        return "Run `vayu observe --deep --ascii` for local VLM grounding via llama-mtmd-cli".into();
+        return "Use `vayu act click-text \"<label>\"` for 1-turn clicks or `--deep` for VLM".into();
     }
-    if cfg!(target_os = "android") {
-        if !has_bin("tesseract") {
-            return "Install `pkg install -y tesseract` for OCR labels, or add a VLM .gguf + mmproj for llama-mtmd-cli".into();
-        }
-        return "Run `vayu setup --models` to inspect llama.cpp VLM + OCR readiness on Android".into();
+    if cfg!(target_os = "android") && !has_bin("tesseract") {
+        return "Enable Fast AX in Vayu Device tab or `pkg install -y tesseract`".into();
     }
-    "Run `vayu setup --models` to inspect available OCR/VLM adapters on this platform".into()
-}
-
-/// Build arguments for `oa observe --json ...` (uses warm `oa` daemon when running).
-pub fn build_oa_deep_args(
-    target: &str,
-    ascii: bool,
-    find: Option<&str>,
-    region: Option<&str>,
-) -> Vec<String> {
-    let mut args = vec!["observe".into(), "--json".into()];
-    if let Some(addr) = target.strip_prefix("window:") {
-        args.push("--window".into());
-        args.push(addr.to_string());
-    }
-    if ascii {
-        args.push("--ascii".into());
-    }
-    if let Some(q) = find.filter(|s| !s.trim().is_empty()) {
-        args.push("--find".into());
-        args.push(q.to_string());
-    }
-    if let Some(r) = region.filter(|s| !s.trim().is_empty()) {
-        args.push("--region".into());
-        args.push(r.to_string());
-    }
-    args
+    "Use `vayu act click-text \"<label>\"` for 1-turn clicks, or `vayu act click <x> <y>`".into()
 }
 
 /// Parse JSON array emitted by the RapidOCR `uv`-venv helper: `[[x,y,w,h,text], ...]`.
@@ -368,21 +312,6 @@ print(json.dumps(out))
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn builds_oa_deep_args_with_window_find_region() {
-        let args = build_oa_deep_args("window:0xabc", true, Some("Save"), Some("A1:D4"));
-        assert_eq!(
-            args,
-            vec![
-                "observe", "--json",
-                "--window", "0xabc",
-                "--ascii",
-                "--find", "Save",
-                "--region", "A1:D4",
-            ]
-        );
-    }
 
     #[test]
     fn parses_rapidocr_json_boxes() {

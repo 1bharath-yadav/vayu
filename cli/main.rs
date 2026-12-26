@@ -15,9 +15,9 @@ use serde_json::json;
 use vayu_core::config::{Config, runtime_socket_path};
 use vayu_core::{CaptureTarget, MouseButton, Result, SafetyPolicy, VayuError, emit_error};
 use vayu_perception::{
-    build_oa_deep_args, cell_to_bounds, compute_dhash, encode_png, enrich_elements, is_ax_sparse,
-    merge_ax_and_vision, observe_next_hint, parse_accessibility_payload, render_ascii_map,
-    run_llama_mtmd_vlm, run_rapidocr_uv, run_tesseract_ocr,
+    cell_to_bounds, compute_dhash, encode_png, enrich_elements, is_ax_sparse, merge_ax_and_vision,
+    observe_next_hint, parse_accessibility_payload, render_ascii_map, run_llama_mtmd_vlm,
+    run_rapidocr_uv, run_tesseract_ocr,
 };
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
@@ -47,21 +47,6 @@ struct Cli {
 enum Commands {
     /// Compact live status dashboard (also printed with no arguments)
     Status,
-    /// Discover native Omarchy routes (via `oa commands` when installed)
-    Commands {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Run a native Omarchy route (via `oa run` when installed)
-    Run {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Control Wayscriber screen annotations (via `oa annotate` when installed)
-    Annotate {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
     /// List open windows on the active platform backend
     Windows {
         /// Comma-separated fields to include (e.g. id,app,title,ws,focused)
@@ -93,7 +78,7 @@ enum Commands {
         save: Option<PathBuf>,
         #[arg(long)]
         ascii: bool,
-        /// Use full OpenVINO/OmniParser icon+OCR pipeline via `oa` when installed
+        /// Run local VLM grounding (`llama-mtmd-cli` + `mmproj*.gguf`) when installed
         #[arg(long)]
         deep: bool,
         /// Filter elements by label/neighbor substring (case-insensitive)
@@ -173,11 +158,8 @@ enum Commands {
     },
     /// Inspect `[warm]` pool policies and live provider readiness
     Warm,
-    /// Inspect `[stream]` config or delegate `timeline`/`strip` to `oa stream`
-    Stream {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
+    /// Inspect `[stream]` ring-buffer settings (standalone)
+    Stream,
     /// Install hooks, systemd unit, Hyprland snippet, inspect models, or check SKILL.md
     Setup {
         #[command(subcommand)]
@@ -302,6 +284,14 @@ enum ActCmd {
     /// Press a key chord (e.g. `ctrl+l` or `super+shift+h`)
     Combo {
         chord: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Find a visible element by label (Fast AX / OCR) and click its center in one turn
+    ClickText {
+        text: String,
+        #[arg(long, default_value = "left")]
+        button: String,
         #[arg(long)]
         yes: bool,
     },
@@ -524,21 +514,6 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             let val = commands::home_status_payload(&cfg, backend.as_ref());
             Ok((val, vec![]))
         }
-        Commands::Commands { args } => {
-            let mut full = vec!["commands".to_string()];
-            full.extend(args);
-            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
-        }
-        Commands::Run { args } => {
-            let mut full = vec!["run".to_string()];
-            full.extend(args);
-            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
-        }
-        Commands::Annotate { args } => {
-            let mut full = vec!["annotate".to_string()];
-            full.extend(args);
-            Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
-        }
         Commands::Windows { fields, limit } => {
             let backend = default_backend();
             let mut val = commands::windows_payload(backend.as_ref(), fields.as_deref())?;
@@ -586,17 +561,6 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
         }
         Commands::Observe { target, cell, dhash, save, ascii, deep, find, region, fields, limit, wait_text, timeout_ms, raw, no_ax } => {
             let t0 = std::time::Instant::now();
-            if deep && cell.is_none() {
-                let oa_args = build_oa_deep_args(&target, ascii, find.as_deref(), region.as_deref());
-                let oa_out = std::process::Command::new("oa").args(&oa_args).output();
-                if let Ok(res) = oa_out
-                    && res.status.success()
-                    && let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&res.stdout)
-                {
-                    return Ok((parsed, vec!["Run `vayu act click <x> <y>` using grounded targets".into()]));
-                }
-            }
-
             let backend = default_backend();
             let cap = if let Some(c) = cell.as_deref() {
                 let (sw, sh) = backend.display_size()?;
@@ -908,6 +872,57 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     backend.key_combo(mods, key)?;
                     audit::record_audit_with_args("combo", "", "ok", Some(json!({"op":"combo","chord":chord})));
                     Ok((json!({ "ok": true, "chord": chord }), vec![]))
+                }
+                ActCmd::ClickText { text, button, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "click", &text)?;
+                    }
+                    let btn = parse_button(&button)?;
+                    let needle = text.trim().to_ascii_lowercase();
+                    if needle.is_empty() {
+                        return Err(VayuError::InvalidArgs("click-text query cannot be empty".into()));
+                    }
+                    let mut found_el = None;
+                    let mut used_provider = "none";
+                    if let Ok(Some((fmt, payload))) = backend.dump_accessibility_raw() {
+                        let ax = parse_accessibility_payload(&fmt, &payload);
+                        found_el = ax.into_iter().find(|e| e.label.to_ascii_lowercase().contains(&needle));
+                        if found_el.is_some() {
+                            used_provider = if fmt == "android-xml" { "ax-android" } else { "ax-win-uia" };
+                        }
+                    }
+                    if found_el.is_none() {
+                        let frame = backend.capture_frame(CaptureTarget::Screen)?;
+                        let png = encode_png(&frame)?;
+                        let tmp = vayu_core::config::writable_temp_dir().join(format!("vayu-ct-{}.png", std::process::id()));
+                        std::fs::write(&tmp, &png)?;
+                        let ocr = run_tesseract_ocr(&tmp, frame.width, frame.height)
+                            .or_else(|_| run_rapidocr_uv(&tmp))
+                            .unwrap_or_default();
+                        let _ = std::fs::remove_file(&tmp);
+                        found_el = ocr.into_iter().find(|e| e.label.to_ascii_lowercase().contains(&needle));
+                        if found_el.is_some() {
+                            used_provider = "ocr";
+                        }
+                    }
+                    let el = found_el.ok_or_else(|| {
+                        VayuError::NotFound(format!("no visible element matching '{text}'"))
+                    })?;
+                    let cx = el.x + (el.w as i32 / 2);
+                    let cy = el.y + (el.h as i32 / 2);
+                    backend.click(cx, cy, btn, 1)?;
+                    audit::record_audit_with_args("click_text", "", "ok", Some(json!({"text":text,"x":cx,"y":cy})));
+                    Ok((
+                        json!({
+                            "ok": true,
+                            "matched": el.label,
+                            "x": cx,
+                            "y": cy,
+                            "button": button,
+                            "provider": used_provider,
+                        }),
+                        vec![],
+                    ))
                 }
                 ActCmd::Run { file, stdin } => {
                     let raw = if stdin {
@@ -1233,15 +1248,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             ConfigCmd::Init { force } => Ok((config_cmd::handle_config_init(force)?, vec![])),
         },
         Commands::Warm => Ok((config_cmd::handle_warm_status(&cfg), vec![])),
-        Commands::Stream { args } => {
-            if args.is_empty() || args[0] == "status" {
-                Ok((config_cmd::handle_stream_status(&cfg), vec![]))
-            } else {
-                let mut full = vec!["stream".to_string()];
-                full.extend(args);
-                Ok((extras::passthrough_oa(&full, cli.json)?, vec![]))
-            }
-        }
+        Commands::Stream => Ok((config_cmd::handle_stream_status(&cfg), vec![])),
         Commands::Setup { action, claude, codex, opencode, systemd, hypr, models, check } => {
             if matches!(action, Some(SetupCmd::Hooks)) {
                 return Ok((axi::install_all_hooks()?, vec![]));

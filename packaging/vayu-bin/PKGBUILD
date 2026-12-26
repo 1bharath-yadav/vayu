@@ -1,0 +1,48 @@
+# Maintainer: 1bharath-yadav <1bharath-yadav@users.noreply.github.com>
+
+_pkgname=vayu
+pkgname="${_pkgname}-bin"
+pkgver=0.5.3 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
+pkgrel=1
+pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune overlay HUD"
+arch=('x86_64' 'aarch64')
+url="https://github.com/1bharath-yadav/vayu"
+license=('MIT')
+depends=(
+  'glibc'
+  'libgcc'
+)
+optdepends=(
+  'curl: Sarvam AI cloud STT/TTS support'
+  'grim: Wayland screen capture'
+  'herdr: agent-native swarm workspace backend'
+  'libxkbcommon: Rune overlay keyboard handling'
+  'tesseract: local OCR fallback'
+  'tmux: fallback swarm multiplexer backend'
+  'vulkan-icd-loader: Rune GPU-rendered overlay'
+  'wayland: Wayland layer-shell overlay and capture'
+  'wtype: Wayland text typing'
+  'xdotool: X11 fallback input automation'
+  'ydotool: Wayland pointer/keyboard input'
+)
+provides=("${_pkgname}")
+conflicts=("${_pkgname}")
+options=('!strip' '!debug')
+source_x86_64=(
+  "${_pkgname}-${pkgver}-x86_64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-x86_64-unknown-linux-gnu.tar.gz"
+)
+source_aarch64=(
+  "${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz"
+)
+b2sums_x86_64=('c7783538e8df2f68f991d367d0820861b145aac5076dec10d27862b4ed0320771d434207c2cfbe628d0743b1f0e460f1fd83b3e8c9c0d0e9abc6d68750791f35')
+b2sums_aarch64=('eb2be045ab72cd1d9274d8c6c150aa357a9b37309d4ffc9be82c818ece2cfe47abc9db653047fde787f2453ff129d21bec8131d418b1f375c09cb2a67d252446')
+
+package() {
+  local _arch_dir="${_pkgname}-${pkgver}-${CARCH}-unknown-linux-gnu"
+  install -Dm755 "$srcdir/${_arch_dir}/vayu" "$pkgdir/usr/bin/vayu"
+  install -Dm755 "$srcdir/${_arch_dir}/vayu-ui" "$pkgdir/usr/bin/vayu-ui"
+  install -Dm644 "$srcdir/${_arch_dir}/LICENSE" \
+    "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "$srcdir/${_arch_dir}/README.md" \
+    "$pkgdir/usr/share/doc/${pkgname}/README.md"
+}

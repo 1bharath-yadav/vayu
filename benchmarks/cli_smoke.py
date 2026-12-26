@@ -48,7 +48,7 @@ def main() -> int:
         ("config.path", ("--json", "config", "path"), None),
         ("config.show", ("--json", "config", "show"), None),
         ("warm", ("--json", "warm"), None),
-        ("stream.status", ("--json", "stream", "status"), None),
+        ("stream", ("--json", "stream"), None),
         ("safety.rules", ("--json", "safety", "rules"), None),
         ("safety.status", ("--json", "safety", "status"), None),
         ("safety.check", ("--json", "safety", "check", "--app", "foot", "--cmd", "ls"), None),

@@ -124,8 +124,9 @@ vayu                                    # Compact live home dashboard
 vayu status                             # Platform, daemon, and readiness summary
 vayu config path | show | init [--force]
 vayu warm                               # Warm-pool policy & readiness
-vayu stream [status|timeline|strip]     # Frame ring-buffer status
+vayu stream                             # Standalone frame ring-buffer config status
 vayu observe [--target screen|window:<id>] [--cell A1..H8] [--region A1:C4] [--find text] [--dhash] [--ascii] [--deep] [--wait-text T] [--raw] [--no-ax] [--save out.png] [--fields id,label,cell] [--limit 60]
+vayu act click-text "<label>" [--button left|right|middle] [--yes] # 1-turn find & click center
 vayu act click|dblclick <x> <y> [--button left|right|middle] [--yes]
 vayu act drag <x1> <y1> <x2> <y2> [--yes]
 vayu act scroll <x> <y> --dx N --dy N

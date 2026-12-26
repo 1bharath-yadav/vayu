@@ -18,12 +18,7 @@ Read root [`SKILL.md`](../../SKILL.md) first for cross-platform commands and con
 ## Linux-Only Commands & Capabilities
 
 ```bash
-# Native Omarchy desktop bridge (Hyprland / omarchy-automation `oa`)
-vayu commands [--group G]               # List native Omarchy CLI routes
-vayu run "<route>" -- <args>            # Invoke exact Omarchy route
-vayu annotate <args...>                 # Wayscriber live screen annotations
-
-# Window & workspace control (never invoke raw hyprctl)
+# Window & workspace control (standalone, never invoke raw hyprctl)
 vayu windows [--fields id,app] [--limit 50]
 vayu workspace active | switch <target>
 vayu window focus|close|move <id> [ws] [--follow]
@@ -46,7 +41,7 @@ vayu setup --systemd --hypr
 
 ## Linux Perception & Voice Stack
 
-- **Intel Iris Xe / CPU (preferred):** `vayu observe --deep --ascii` delegates to `oa-openvino` (`icon_detect_v3`, `omniparser_v2_icon`, `siglip2_icon`), falling back to `tesseract` / `rapidocr-uv` / `llama-mtmd-vlm`.
+- **Standalone perception:** `grim -l 0` (`~79 ms` `--raw --dhash`), `tesseract` (`OMP_THREAD_LIMIT=1`), `rapidocr-uv`, and `llama-mtmd-vlm` (`--deep`). `vayu` does not delegate to external `oa`.
 - **Voice:** `sherpa-onnx` primary (Kokoro-82M, Piper, Parakeet, Whisper int8), `silero-vad`, `openai-http` (Speaches/Phonon/LAN), `sarvam`, optional `whisper-cli` (`--provider whisper`). `hex` is removed.
 - **Desktop Overlay HUD:** `vayu-ui` (Rune `wlr-layer-shell` on Wayland, override-redirect on X11). Controlled via `vayu hud status|listen|stop|show|hide|toggle`.
 - **Agents:** `omp`, `codex`, `claude`, and `opencode` are all supported locally.

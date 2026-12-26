@@ -296,34 +296,6 @@ pub fn probe_models() -> Value {
     })
 }
 
-/// Clean passthrough to `omarchy-automation` (`oa`) for Omarchy-specific routes.
-pub fn passthrough_oa(args: &[String], as_json: bool) -> Result<Value> {
-    let mut cmd = Command::new("oa");
-    cmd.args(args);
-    if as_json && !args.iter().any(|a| a == "--json") {
-        cmd.arg("--json");
-    }
-    let out = cmd.output().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            VayuError::Unsupported(
-                "omarchy-automation (`oa`) not installed; this Omarchy route requires `oa`".into(),
-            )
-        } else {
-            VayuError::Io(e)
-        }
-    })?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let msg = if !stdout.trim().is_empty() { stdout.trim() } else { stderr.trim() };
-        return Err(VayuError::Runtime(msg.to_string()));
-    }
-    if let Ok(val) = serde_json::from_str::<Value>(stdout.trim()) {
-        Ok(val)
-    } else {
-        Ok(json!({ "output": stdout.trim() }))
-    }
-}
 
 #[cfg(test)]
 mod tests {

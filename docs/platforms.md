@@ -25,10 +25,9 @@ This page lists which `vayu` commands work natively on each platform, what requi
 | `vayu safety` / `audit` / `skill` / `setup` | Yes | Yes | Yes | Yes | Yes |
 | Desktop HUD (`vayu-ui`) | Yes (layer-shell) | Yes (X11) | Planned | Use Android APK | Use Android APK |
 | Android Bubble & Chat APK (`dev.vayu.bubble`) | — | — | — | Yes | Yes |
-| `vayu commands` / `run` / `annotate` (Wayscriber) | Yes (via `oa`) | — | — | — | — |
-| `oa act handwrite / math / draw` (canvas strokes) | Yes (via `oa`) | — | — | — | — |
+| `vayu act click-text "<label>"` (1-turn find & click) | Yes (`ocr`) | Yes (`ocr`) | Yes (`ax-win-uia` + `ocr`) | Yes (`Fast AX :7880`) | Yes (`Fast AX :7880` + `ocr`) |
 
-> **Note:** Android does not expose desktop window lists, workspace switching, or Wayscriber/canvas drawing (`commands`, `run`, `annotate`, `handwrite`, `math`, `draw`). Use `vayu observe` + `vayu act` (including `click`, `dblclick`, right-click long-press, `drag`, 2D `scroll`, multi-line `type`, `press`, `combo`, `paste`, and `run` batch macros) instead of `vayu windows` on Android.
+> **Note:** `vayu` is **standalone** (zero `oa` delegation). Android does not expose desktop window lists or workspace switching; use `vayu observe` + `vayu act` (including `click-text`, `click`, `dblclick`, right-click long-press, `drag`, 2D `scroll`, multi-line `type`, `press`, `combo`, `paste`, and `run` batch macros) instead.
 
 ---
 

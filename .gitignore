@@ -6,3 +6,7 @@
 *.keystore
 *.log
 .DS_Store
+/packaging/vayu-bin/src/
+/packaging/vayu-bin/pkg/
+/packaging/vayu-bin/*.tar.gz
+/packaging/vayu-bin/*.pkg.tar.zst
