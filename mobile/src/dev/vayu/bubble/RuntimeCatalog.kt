@@ -6,11 +6,11 @@ object RuntimeCatalog {
         RuntimeSpec(
             id = "omp",
             title = "Oh My Pi (omp)",
-            androidMode = "Termux glibc binary (no PRoot)",
-            remoteBridge = "omp --mode rpc  (Vayu bridge)",
+            androidMode = "Termux glibc binary (via glibc-repo)",
+            remoteBridge = "omp -p / omp --mode rpc",
             installCmd = "",
             launchCmd = "omp --mode rpc",
-            note = "Best fit on ARM64 Android: fast prebuilt glibc binary with RPC steering.",
+            note = "Needs glibc-repo + glibc-runner in Termux; fast prebuilt binary with RPC steering.",
         ),
         RuntimeSpec(
             id = "claude",
@@ -24,11 +24,11 @@ object RuntimeCatalog {
         RuntimeSpec(
             id = "codex",
             title = "OpenAI Codex CLI (codex)",
-            androidMode = "Bionic Termux binary",
-            remoteBridge = "codex via SSH / Tailscale + tmux",
+            androidMode = "Termux pkg install codex",
+            remoteBridge = "codex exec (via Vayu daemon)",
             installCmd = "",
             launchCmd = "codex",
-            note = "Prebuilt bionic package runs directly in Termux without PRoot.",
+            note = "Direct native package via `pkg install -y codex` (fallback: @aryanxispe/codex-termux).",
         ),
         RuntimeSpec(
             id = "opencode",

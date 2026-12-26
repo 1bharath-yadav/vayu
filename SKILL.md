@@ -38,7 +38,8 @@ vayu config path | show | init [--force]
 vayu warm                               # Warm-pool policy & readiness
 vayu stream [status|timeline|strip]     # Ring-buffer stream settings / oa bridge
 vayu audit [tail|compile] [--limit 20]  # Audit log & macro compiler
-vayu daemon start [--tcp 127.0.0.1:7878] | stop | status | abort | interrupt | steer "<note>"
+vayu daemon start [--tcp 127.0.0.1:7878] [--allow-prompt] | stop | status | abort | interrupt | steer "<note>"
+vayu ask "<prompt>" [--agent codex|omp|claude|opencode] [--timeout 120]
 vayu hud status | listen | stop | show | hide | toggle
 vayu setup [--claude] [--codex] [--opencode] [--systemd] [--hypr] [--models] [--check]
 ```

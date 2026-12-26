@@ -139,6 +139,25 @@ fn verify_token(cfg: &Config, provided: Option<&str>) -> bool {
     }
 }
 
+fn has_termux_stt() -> bool {
+    crate::agent::find_binary("termux-speech-to-text").is_some()
+}
+
+pub fn is_tcp_prompt_allowed(cfg: &Config) -> bool {
+    cfg.daemon.allow_tcp_prompt || !cfg.daemon.auth_token.is_empty()
+}
+
+fn preview_for_hud(text: &str) -> String {
+    let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = single.chars().count();
+    if count <= 160 {
+        single
+    } else {
+        let head: String = single.chars().take(157).collect();
+        format!("{head}...")
+    }
+}
+
 pub fn pid_file_path() -> PathBuf {
     state_dir().join("daemon.pid")
 }
@@ -154,11 +173,16 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
     }
 
     if is_tcp && !is_bubble_method_allowed(&req.method) {
+        let hint = if req.method == "prompt" {
+            "Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN."
+        } else {
+            "Desktop input and window RPCs are restricted to local Unix socket."
+        };
         return RpcResponse::err(
             &req.id,
             "forbidden_tcp",
             format!("method '{}' is not allowed over TCP", req.method),
-            Some("Desktop input and window RPCs are restricted to local Unix socket.".into()),
+            Some(hint.into()),
         );
     }
 
@@ -170,17 +194,30 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             RpcResponse::ok(&req.id, json!({ "workers": workers, "count": workers.len() }))
         }
         "listen" => {
+            let mic_ok = has_termux_stt();
+            let msg = if mic_ok {
+                "Listening via Termux mic..."
+            } else {
+                "No host mic STT active — send a prompt or use mobile Mic button"
+            };
             let res = state.fsm.transition(
                 vayu_core::VoiceState::Listening,
                 Some(VoicePhase::Listening),
-                "Listening...",
+                msg,
             );
             if res.is_ok() || state.fsm.state == vayu_core::VoiceState::Listening {
-                state.last_text = "Listening...".into();
+                state.last_text = msg.into();
                 state.hub_seq += 1;
                 state.emit_state();
             }
-            RpcResponse::ok(&req.id, state.snapshot_json())
+            let mut snap = state.snapshot_json();
+            snap["mic_available"] = json!(mic_ok);
+            snap["hint"] = json!(if mic_ok {
+                "Send {\"method\":\"listen\",\"params\":{\"mode\":\"voice_turn\"}} for a full mic->agent->TTS turn."
+            } else {
+                "Send {\"method\":\"prompt\",\"params\":{\"text\":\"...\"}} to talk to the configured agent directly."
+            });
+            RpcResponse::ok(&req.id, snap)
         }
         "stop" => {
             let _ = state
@@ -286,7 +323,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             &req.id,
             "unknown_method",
             format!("unknown RPC method '{other}'"),
-            Some("Available: ping, state, swarm, listen, stop, hide, show, toggle_hud, swarm_link, windows, safety_check".into()),
+            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, swarm_link, windows, safety_check".into()),
         ),
     }
 }
@@ -356,6 +393,25 @@ async fn handle_stream<R, W>(
             break;
         }
 
+        if req.method == "prompt" {
+            let resp = handle_prompt_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "listen"
+            && req.params.get("mode").and_then(Value::as_str) == Some("voice_turn")
+            && has_termux_stt()
+        {
+            let resp = handle_voice_turn_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
         let resp = {
             let mut st = state.lock().await;
             dispatch_rpc(&mut st, &req, is_tcp)
@@ -364,6 +420,181 @@ async fn handle_stream<R, W>(
             break;
         }
     }
+}
+
+async fn handle_prompt_rpc(
+    state: &Arc<Mutex<DaemonState>>,
+    req: &RpcRequest,
+    is_tcp: bool,
+) -> RpcResponse {
+    let (cfg, token_ok, tcp_ok) = {
+        let st = state.lock().await;
+        let tok = verify_token(&st.cfg, req.token.as_deref());
+        (st.cfg.clone(), tok, !is_tcp || is_tcp_prompt_allowed(&st.cfg))
+    };
+    if !token_ok {
+        return RpcResponse::err(
+            &req.id,
+            "unauthorized",
+            "missing or invalid bearer token",
+            Some("Pass matching daemon auth_token (VAYU_DAEMON_TOKEN).".into()),
+        );
+    }
+    if !tcp_ok {
+        return RpcResponse::err(
+            &req.id,
+            "forbidden_tcp",
+            "method 'prompt' is disabled over TCP by default",
+            Some("Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN.".into()),
+        );
+    }
+    let prompt_text = req
+        .params
+        .get("text")
+        .or_else(|| req.params.get("prompt"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if prompt_text.is_empty() {
+        return RpcResponse::err(&req.id, "invalid_args", "prompt text is required", None);
+    }
+    let agent_opt = req
+        .params
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(String::from);
+    let timeout_sec = req
+        .params
+        .get("timeout_sec")
+        .and_then(Value::as_u64)
+        .unwrap_or(120)
+        .clamp(5, 300);
+    let label = agent_opt
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&cfg.voice.default_backend)
+        .to_string();
+
+    {
+        let mut st = state.lock().await;
+        st.aborted = false;
+        let msg = format!("Thinking ({label})...");
+        let _ = st.fsm.transition(vayu_core::VoiceState::Processing, Some(VoicePhase::Thinking), &msg);
+        st.last_text = msg;
+        st.hub_seq += 1;
+        st.emit_state();
+    }
+
+    let started = std::time::Instant::now();
+    let cfg_run = cfg.clone();
+    let prompt_run = prompt_text.clone();
+    let agent_run = agent_opt.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::agent::run_agent_prompt(&cfg_run, agent_run.as_deref(), &prompt_run, timeout_sec)
+    })
+    .await;
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    match outcome {
+        Ok(Ok((resolved_agent, reply))) => {
+            let mut st = state.lock().await;
+            let preview = preview_for_hud(&reply);
+            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &preview);
+            st.last_text = preview.clone();
+            st.hub_seq += 1;
+            st.emit_state();
+            let mut snap = st.snapshot_json();
+            snap["agent"] = json!(resolved_agent);
+            snap["reply"] = json!(reply);
+            snap["latency_ms"] = json!(latency_ms);
+            RpcResponse::ok(&req.id, snap)
+        }
+        Ok(Err(e)) => {
+            let mut st = state.lock().await;
+            let err_msg = preview_for_hud(&e.to_string());
+            let _ = st.fsm.transition(vayu_core::VoiceState::Error, Some(VoicePhase::Error), &err_msg);
+            st.last_text = err_msg;
+            st.hub_seq += 1;
+            st.emit_state();
+            RpcResponse::err(&req.id, e.code(), e.to_string(), None)
+        }
+        Err(join_err) => {
+            let mut st = state.lock().await;
+            let err_msg = format!("agent worker panicked: {join_err}");
+            let _ = st.fsm.transition(vayu_core::VoiceState::Error, Some(VoicePhase::Error), &err_msg);
+            st.last_text = err_msg.clone();
+            st.hub_seq += 1;
+            st.emit_state();
+            RpcResponse::err(&req.id, "internal_error", err_msg, None)
+        }
+    }
+}
+
+async fn handle_voice_turn_rpc(
+    state: &Arc<Mutex<DaemonState>>,
+    req: &RpcRequest,
+    is_tcp: bool,
+) -> RpcResponse {
+    let (token_ok, tcp_ok) = {
+        let st = state.lock().await;
+        (verify_token(&st.cfg, req.token.as_deref()), !is_tcp || is_tcp_prompt_allowed(&st.cfg))
+    };
+    if !token_ok {
+        return RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None);
+    }
+    if !tcp_ok {
+        return RpcResponse::err(
+            &req.id,
+            "forbidden_tcp",
+            "voice_turn requires --allow-prompt or auth_token over TCP",
+            None,
+        );
+    }
+    {
+        let mut st = state.lock().await;
+        let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(VoicePhase::Listening), "Listening via Termux mic...");
+        st.last_text = "Listening via Termux mic...".into();
+        st.hub_seq += 1;
+        st.emit_state();
+    }
+    let stt_out = tokio::task::spawn_blocking(|| {
+        let out = std::process::Command::new("termux-speech-to-text").output()?;
+        Ok::<_, std::io::Error>(out)
+    })
+    .await;
+    let transcript = match stt_out {
+        Ok(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        Ok(Ok(out)) => {
+            return RpcResponse::err(&req.id, "internal_error", String::from_utf8_lossy(&out.stderr).trim().to_string(), None);
+        }
+        _ => return RpcResponse::err(&req.id, "internal_error", "termux-speech-to-text failed", None),
+    };
+    if transcript.is_empty() {
+        return RpcResponse::err(&req.id, "invalid_args", "no speech captured from mic", None);
+    }
+    let mut forwarded = req.clone();
+    forwarded.method = "prompt".into();
+    let mut params = forwarded.params.as_object().cloned().unwrap_or_default();
+    params.insert("text".into(), json!(transcript));
+    forwarded.params = Value::Object(params);
+    let mut resp = handle_prompt_rpc(state, &forwarded, is_tcp).await;
+    if resp.ok
+        && let Some(reply) = resp.result.as_ref().and_then(|v| v.get("reply")).and_then(Value::as_str).map(String::from)
+    {
+        if let Some(res) = resp.result.as_mut() {
+            res["transcript"] = json!(transcript);
+            res["mic_available"] = json!(true);
+        }
+        if crate::agent::find_binary("termux-tts-speak").is_some() {
+            let spoken = vayu_voice::strip_markdown_for_tts(&reply);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::process::Command::new("termux-tts-speak").arg(spoken).status();
+            })
+            .await;
+        }
+    }
+    resp
 }
 
 async fn write_json_line<W, T>(writer: &mut W, value: &T) -> std::io::Result<()>
@@ -378,7 +609,10 @@ where
     writer.flush().await
 }
 
-pub async fn run_daemon(cfg: Config, tcp_override: Option<String>) -> Result<()> {
+pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp_prompt: bool) -> Result<()> {
+    if allow_tcp_prompt {
+        cfg.daemon.allow_tcp_prompt = true;
+    }
     #[cfg(unix)]
     {
         let sock_path = runtime_socket_path();
@@ -600,5 +834,35 @@ mod tests {
             token: Some("secret-xyz".into()),
         };
         assert!(dispatch_rpc(&mut st, &good, false).ok);
+    }
+
+    #[test]
+    fn tcp_prompt_gate_requires_opt_in_or_token() {
+        let cfg = Config::default();
+        assert!(!is_tcp_prompt_allowed(&cfg));
+
+        let mut opt_in = Config::default();
+        opt_in.daemon.allow_tcp_prompt = true;
+        assert!(is_tcp_prompt_allowed(&opt_in));
+
+        let mut tokenized = Config::default();
+        tokenized.daemon.auth_token = "tok".into();
+        assert!(is_tcp_prompt_allowed(&tokenized));
+    }
+
+    #[test]
+    fn listen_reports_mic_availability_honestly() {
+        let mut st = DaemonState::new(Config::default());
+        let req = RpcRequest {
+            id: "l1".into(),
+            method: "listen".into(),
+            params: json!({}),
+            token: None,
+        };
+        let resp = dispatch_rpc(&mut st, &req, true);
+        assert!(resp.ok);
+        let res = resp.result.unwrap();
+        assert!(res.get("mic_available").is_some());
+        assert!(res.get("hint").is_some());
     }
 }

@@ -218,7 +218,7 @@ class MainActivity : Activity() {
             handleUserPrompt(next)
         })
         composerInput = EditText(this).apply {
-            hint = "Message Vayu (status, listen, stop, swarm, gpu)..."
+            hint = "Ask agent, or status / listen / swarm / gpu..."
             setHintTextColor(UiPalette.muted)
             setTextColor(UiPalette.text)
             textSize = 14f
@@ -472,7 +472,7 @@ class MainActivity : Activity() {
                 lang,
                 onResult = { heard -> runOnUiThread {
                     voiceStatusText?.text = "Heard: $heard"
-                    handleUserPrompt(heard)
+                    handleUserPrompt(heard, fromVoice = true)
                 }},
                 onStatus = { m -> runOnUiThread { voiceStatusText?.text = m } },
             )
@@ -760,9 +760,28 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleUserPrompt(raw: String) {
-        val lower = raw.trim().lowercase()
-        messages.add(ChatMessage(fromUser = true, text = raw.trim()))
+    private fun speakIfConfigured(text: String) {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tts = prefs.getString(KEY_TTS, "android") ?: "android"
+        val lang = prefs.getString(KEY_LANG, "te-IN") ?: "te-IN"
+        val sarvamKey = prefs.getString(KEY_SARVAM_KEY, "") ?: ""
+        val snippet = text.take(450)
+        when (tts) {
+            "sarvam" -> if (sarvamKey.isNotBlank()) {
+                voiceEngine?.speakSarvam(snippet, sarvamKey, "bulbul:v4-flash", lang) {}
+            }
+            "termux" -> if (TermuxBridge.isTermuxApiInstalled(this)) {
+                TermuxBridge.speakViaTermuxApi(this, snippet, lang)
+            }
+            "android" -> voiceEngine?.speakAndroid(snippet, lang) {}
+        }
+    }
+
+    private fun handleUserPrompt(raw: String, fromVoice: Boolean = false) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        val lower = trimmed.lowercase()
+        messages.add(ChatMessage(fromUser = true, text = trimmed))
         if (activeTab != "chat") selectTab("chat") else renderRefresh()
 
         if (lower == "gpu" || lower == "gpu check" || lower == "device") {
@@ -772,32 +791,98 @@ class MainActivity : Activity() {
             return
         }
 
-        val method = when {
-            lower.startsWith("listen") || lower == "voice" -> "listen"
-            lower.startsWith("stop") || lower == "idle" -> "stop"
-            lower.startsWith("hide") -> "hide"
-            lower.startsWith("show") -> "show"
-            lower.startsWith("swarm") -> "swarm"
-            lower.startsWith("ping") -> "ping"
-            else -> "state"
-        }
-        val (endpoint, token) = savePrefs()
-        io.execute {
-            val snap = DaemonClient.send(endpoint, method, token, "chat-$method")
-            runOnUiThread {
-                applySnapshot(snap)
-                val reply = if (!snap.online) {
-                    "${snap.text}\nRun `vayu daemon start --tcp 127.0.0.1:7878` on desktop and `adb reverse tcp:7878 tcp:7878`."
-                } else when (method) {
-                    "swarm" -> if (snap.workers.isEmpty()) "0 swarm workers active right now." else snap.workers.joinToString("\n") { "${it.id} (${it.agent}) — ${it.status}" }
-                    "hide" -> "Floating desktop HUD hidden."
-                    "show" -> "Floating desktop HUD visible."
-                    "listen" -> "Voice state switched to LISTENING."
-                    "stop" -> "Voice state reset to IDLE."
-                    else -> "${snap.text} (${snap.platform}, ${snap.workers.size} swarm workers)"
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val activeAgent = prefs.getString(KEY_RUNTIME, "omp") ?: "omp"
+        val stt = prefs.getString(KEY_STT, "android") ?: "android"
+        val lang = prefs.getString(KEY_LANG, "te-IN") ?: "te-IN"
+
+        // Mic capture routes directly through on-device SpeechRecognizer / Termux:API instead of faking a stub.
+        if (lower == "listen" || lower == "voice") {
+            if (stt == "android" && voiceEngine?.isSttAvailable() == true) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_AUDIO)
+                    messages.add(ChatMessage(false, "Grant microphone permission, then tap ◎ again.", "PERMISSION"))
+                    renderRefresh()
+                    return
                 }
-                messages.add(ChatMessage(false, reply, if (snap.online) "${snap.voice} · ${snap.latencyMs}ms" else "OFFLINE"))
+                val idx = messages.size
+                messages.add(ChatMessage(false, "Listening on device ($lang)...", "MIC"))
                 renderRefresh()
+                voiceEngine?.startListeningAndroid(
+                    lang,
+                    onResult = { heard -> runOnUiThread {
+                        if (idx < messages.size) messages.removeAt(idx)
+                        handleUserPrompt(heard, fromVoice = true)
+                    }},
+                    onStatus = { status -> runOnUiThread {
+                        if (idx < messages.size) {
+                            messages[idx] = ChatMessage(false, status, "MIC")
+                            renderRefresh()
+                        }
+                    }},
+                )
+                return
+            }
+            if (stt == "termux" && TermuxBridge.isTermuxApiInstalled(this)) {
+                TermuxBridge.listenViaTermuxApi(this)
+                messages.add(ChatMessage(false, "Launched termux-speech-to-text in Termux.", "TERMUX:API"))
+                renderRefresh()
+                return
+            }
+        }
+
+        val controlMethod = when {
+            lower == "status" -> "state"
+            lower == "stop" || lower == "idle" -> "stop"
+            lower == "hide" -> "hide"
+            lower == "show" -> "show"
+            lower == "swarm" -> "swarm"
+            lower == "ping" -> "ping"
+            lower == "listen" || lower == "voice" -> "listen"
+            else -> null
+        }
+
+        val (endpoint, token) = savePrefs()
+        if (controlMethod != null) {
+            io.execute {
+                val snap = DaemonClient.send(endpoint, controlMethod, token, "chat-$controlMethod")
+                runOnUiThread {
+                    applySnapshot(snap)
+                    val reply = if (!snap.online) {
+                        "${snap.text}\nStart daemon: `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` (and `adb reverse tcp:7878 tcp:7878` over USB)."
+                    } else when (controlMethod) {
+                        "swarm" -> if (snap.workers.isEmpty()) "0 swarm workers active right now." else snap.workers.joinToString("\n") { "${it.id} (${it.agent}) — ${it.status}" }
+                        "hide" -> "Floating desktop HUD hidden."
+                        "show" -> "Floating desktop HUD visible."
+                        "listen" -> snap.text
+                        "stop" -> "Voice state reset to IDLE."
+                        else -> "${snap.text} (${snap.platform}, ${snap.workers.size} swarm workers)"
+                    }
+                    messages.add(ChatMessage(false, reply, if (snap.online) "${snap.voice} · ${snap.latencyMs}ms" else "OFFLINE"))
+                    renderRefresh()
+                }
+            }
+            return
+        }
+
+        // Send natural prompts to the real configured agent via daemon `"prompt"` RPC.
+        val pendingIdx = messages.size
+        messages.add(ChatMessage(false, "Thinking ($activeAgent)...", "RUNNING"))
+        renderRefresh()
+        io.execute {
+            val res = DaemonClient.sendPrompt(endpoint, trimmed, activeAgent, token)
+            runOnUiThread {
+                if (res.snapshot.online) applySnapshot(res.snapshot)
+                val meta = if (res.ok) "${res.agent} · ${res.latencyMs}ms" else "ERROR"
+                if (pendingIdx < messages.size) {
+                    messages[pendingIdx] = ChatMessage(false, res.reply, meta)
+                } else {
+                    messages.add(ChatMessage(false, res.reply, meta))
+                }
+                renderRefresh()
+                if (res.ok && fromVoice) speakIfConfigured(res.reply)
             }
         }
     }

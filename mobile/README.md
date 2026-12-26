@@ -19,8 +19,15 @@ Zero-Gradle Kotlin companion app (`dev.vayu.bubble`) with a ChatGPT-style dark U
 ```bash
 bash mobile/build.sh --install
 adb reverse tcp:7878 tcp:7878
-vayu daemon start --tcp 127.0.0.1:7878
+vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt
 ```
+
+### Termux Native Binary (no `glibc-runner` needed)
+
+Releases ship a native Android Bionic build (`vayu-<ver>-aarch64-linux-android.tar.gz`) linked against Android API 26 (`r27c` NDK). The **Setup** tab auto-detects Termux and installs it directly into `~/.local/bin/vayu`.
+
+- `codex` installs via `pkg install -y codex` first (falls back to `@aryanxispe/codex-termux`).
+- `omp` enables `glibc-repo` before installing `glibc-runner`.
 
 ## Termux & Termux:API Fallbacks
 

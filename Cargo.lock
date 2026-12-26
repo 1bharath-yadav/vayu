@@ -595,7 +595,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vayu-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "serde",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "vayu-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -622,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "vayu-perception"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "png",
  "serde",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "vayu-platform"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "png",
  "serde",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "vayu-swarm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "vayu-voice"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",

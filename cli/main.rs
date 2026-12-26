@@ -1,5 +1,6 @@
 //! Vayu unified AXI CLI entrypoint (`vayu`).
 
+mod agent;
 mod audit;
 mod axi;
 mod commands;
@@ -143,6 +144,14 @@ enum Commands {
     Hud {
         #[command(subcommand)]
         action: HudCmd,
+    },
+    /// Send a prompt directly to an agent CLI (`codex`, `omp`, `claude`, `opencode`)
+    Ask {
+        prompt: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
     },
     /// Start, stop, or inspect the unified Vayu RPC daemon
     Daemon {
@@ -445,6 +454,9 @@ enum DaemonCmd {
     Start {
         #[arg(long)]
         tcp: Option<String>,
+        /// Allow `"prompt"` agent turns over TCP (also auto-enabled when auth_token is set)
+        #[arg(long)]
+        allow_prompt: bool,
     },
     /// Stop running daemon cleanly (idempotent)
     Stop,
@@ -997,11 +1009,23 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 Err(VayuError::Runtime(msg))
             }
         }
+        Commands::Ask { prompt, agent, timeout } => {
+            let t0 = std::time::Instant::now();
+            let (resolved_agent, reply) = agent::run_agent_prompt(&cfg, agent.as_deref(), &prompt, timeout)?;
+            Ok((
+                json!({
+                    "agent": resolved_agent,
+                    "reply": reply,
+                    "latency_ms": t0.elapsed().as_millis() as u64,
+                }),
+                vec![],
+            ))
+        }
         Commands::Daemon { action } => match action {
-            DaemonCmd::Start { tcp } => {
+            DaemonCmd::Start { tcp, allow_prompt } => {
                 let rt = tokio::runtime::Runtime::new()
                     .map_err(|e| VayuError::Runtime(e.to_string()))?;
-                rt.block_on(daemon::run_daemon(cfg, tcp))?;
+                rt.block_on(daemon::run_daemon(cfg, tcp, allow_prompt))?;
                 Ok((json!({ "ok": true, "stopped": true }), vec![]))
             }
             DaemonCmd::Stop => {
@@ -1155,7 +1179,8 @@ fn main() {
                 "observe" => "valid flags for observe: --target, --cell, --dhash, --save, --ascii, --deep, --raw, --json",
                 "windows" => "valid flags for windows: --fields, --json",
                 "swarm" => "valid subcommands: ls, spawn, peek, send, keys, wait, view, stop, server, link",
-                "daemon" => "valid subcommands: start, stop, status, abort, interrupt, steer, call",
+                "daemon" => "valid subcommands: start (--tcp, --allow-prompt), stop, status, abort, interrupt, steer, call",
+                "ask" => "usage: vayu ask \"<prompt>\" [--agent codex|omp|claude|opencode] [--timeout 120]",
                 "config" => "valid subcommands: path, show, init",
                 "act" => "valid subcommands: click, dblclick, drag, scroll, type, paste, press, combo, run",
                 "voice" => "valid subcommands: status, filter, stt, tts",

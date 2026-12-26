@@ -335,6 +335,7 @@ pub struct DaemonConfig {
     pub tcp_bind: String,
     pub auth_token: String,
     pub lease_ttl_sec: u64,
+    pub allow_tcp_prompt: bool,
 }
 
 impl Default for DaemonConfig {
@@ -343,6 +344,7 @@ impl Default for DaemonConfig {
             tcp_bind: String::new(),
             auth_token: String::new(),
             lease_ttl_sec: 900,
+            allow_tcp_prompt: false,
         }
     }
 }
@@ -425,6 +427,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("VAYU_DAEMON_TOKEN") {
             self.daemon.auth_token = v;
+        }
+        if let Ok(v) = std::env::var("VAYU_ALLOW_TCP_PROMPT") {
+            self.daemon.allow_tcp_prompt = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
         }
     }
 }

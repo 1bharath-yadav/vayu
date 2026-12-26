@@ -27,8 +27,12 @@ cargo test --workspace
 cargo check --workspace --target x86_64-pc-windows-gnu
 
 # Start the unified daemon (Unix socket + allowlisted loopback TCP for Android/Waydroid bubble)
+# Pass --allow-prompt (or set VAYU_DAEMON_TOKEN) so mobile Chat can execute real agent turns.
 adb reverse tcp:7878 tcp:7878
-cargo run -p vayu-cli -- daemon start --tcp 127.0.0.1:7878
+cargo run -p vayu-cli -- daemon start --tcp 127.0.0.1:7878 --allow-prompt
+
+# Run a direct headless agent turn (`codex`, `omp`, `claude`, or `opencode`)
+cargo run -p vayu-cli -- ask "Summarize this repo" --agent codex
 
 # Inspect windows / swarm / voice / safety rules in compact TOON format
 cargo run -p vayu-cli -- windows
@@ -47,6 +51,7 @@ bash mobile/build.sh --install
 
 - Local desktop RPC & event pub/sub run over `$XDG_RUNTIME_DIR/vayu.sock` (`0600`).
 - Optional TCP listener (`--tcp 127.0.0.1:7878`) is strictly restricted to the allowlisted bubble surface (`state`, `swarm`, `listen`, `stop`, `hide`, `show`, `ping`) — desktop input and window manipulation return `forbidden_tcp`.
+- Agent turns over TCP (`"prompt"` RPC) are disabled by default and enabled only with `--allow-prompt` (`[daemon].allow_tcp_prompt = true`) or a configured bearer token (`VAYU_DAEMON_TOKEN` / `[daemon].auth_token`).
 - Set `VAYU_DAEMON_TOKEN` or `[daemon].auth_token` in `~/.config/vayu/config.toml` to enforce constant-time bearer token authentication.
 
 See [docs/architecture.md](./docs/architecture.md) for design decisions, trade-offs, and platform notes.

@@ -7,6 +7,16 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 
+data class DaemonPromptResult(
+    val ok: Boolean,
+    val agent: String,
+    val reply: String,
+    val latencyMs: Long,
+    val error: String = "",
+    val hint: String = "",
+    val snapshot: DaemonSnapshot,
+)
+
 object DaemonClient {
     const val DEFAULT_ENDPOINT = "127.0.0.1:7878"
 
@@ -57,6 +67,96 @@ object DaemonClient {
             }
         } catch (e: Exception) {
             DaemonSnapshot.offline("Offline ($host:$port)")
+        }
+    }
+
+    fun sendPrompt(
+        endpoint: String,
+        text: String,
+        agent: String,
+        token: String,
+        timeoutMs: Int = 65_000,
+    ): DaemonPromptResult {
+        val parsed = parseHostPort(endpoint)
+            ?: return DaemonPromptResult(
+                ok = false,
+                agent = agent,
+                reply = "Invalid host:port",
+                latencyMs = -1L,
+                error = "Invalid host:port",
+                snapshot = DaemonSnapshot.offline("Invalid host:port"),
+            )
+        val (host, port) = parsed
+        val startNs = System.nanoTime()
+        return try {
+            Socket().use { sock ->
+                sock.connect(InetSocketAddress(host, port), 3000)
+                sock.soTimeout = timeoutMs
+                val params = JSONObject().apply {
+                    put("text", text)
+                    if (agent.isNotBlank()) put("agent", agent)
+                    put("timeout_sec", (timeoutMs / 1000).coerceIn(5, 300))
+                }
+                val payload = JSONObject().apply {
+                    put("id", "chat-p")
+                    put("method", "prompt")
+                    put("params", params)
+                    if (token.isNotBlank()) put("token", token.trim())
+                }
+                val writer = OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8)
+                writer.write(payload.toString())
+                writer.write("\n")
+                writer.flush()
+
+                val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                val line = reader.readLine()
+                    ?: return DaemonPromptResult(
+                        ok = false,
+                        agent = agent,
+                        reply = "Empty reply from daemon",
+                        latencyMs = -1L,
+                        error = "Empty reply",
+                        snapshot = DaemonSnapshot.offline("Empty reply"),
+                    )
+                val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
+                val root = JSONObject(line)
+                if (!root.optBoolean("ok", false)) {
+                    val errObj = root.optJSONObject("error")
+                    val msg = errObj?.optString("message").orEmpty().ifBlank { "RPC error" }
+                    val hint = errObj?.optString("help").orEmpty()
+                        .ifBlank { errObj?.optString("hint").orEmpty() }
+                    return DaemonPromptResult(
+                        ok = false,
+                        agent = agent,
+                        reply = if (hint.isNotBlank()) "$msg\n$hint" else msg,
+                        latencyMs = latencyMs,
+                        error = msg,
+                        hint = hint,
+                        snapshot = DaemonSnapshot.offline(msg),
+                    )
+                }
+                val res = root.optJSONObject("result") ?: JSONObject()
+                val resolvedAgent = res.optString("agent", agent).ifBlank { agent }
+                val replyText = res.optString("reply", res.optString("text", "OK"))
+                val snap = parseResponse(line, latencyMs)
+                DaemonPromptResult(
+                    ok = true,
+                    agent = resolvedAgent,
+                    reply = replyText,
+                    latencyMs = res.optLong("latency_ms", latencyMs),
+                    snapshot = snap,
+                )
+            }
+        } catch (e: Exception) {
+            val msg = "Offline ($host:$port): ${e.message ?: "connection failed"}"
+            DaemonPromptResult(
+                ok = false,
+                agent = agent,
+                reply = msg,
+                latencyMs = -1L,
+                error = msg,
+                snapshot = DaemonSnapshot.offline("Offline ($host:$port)"),
+            )
         }
     }
 

@@ -94,6 +94,53 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
 
+  build-termux:
+    name: Termux bionic (aarch64-linux-android)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: termux-aarch64-android
+      - name: Resolve version
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == v* ]]; then
+            VER="${TAG#v}"
+          else
+            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+      - name: Build vayu CLI for Android bionic (API 26)
+        env:
+          NDK_BIN: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin
+        run: |
+          export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
+          cargo build --release -p vayu-cli --target aarch64-linux-android
+          "${NDK_BIN}/llvm-strip" target/aarch64-linux-android/release/vayu
+          VER="${{ steps.ver.outputs.version }}"
+          ARCHIVE="vayu-${VER}-aarch64-linux-android"
+          mkdir -p "dist/${ARCHIVE}"
+          cp target/aarch64-linux-android/release/vayu README.md LICENSE "dist/${ARCHIVE}/"
+          chmod 755 "dist/${ARCHIVE}/vayu"
+          tar -C dist -czf "dist/${ARCHIVE}.tar.gz" "${ARCHIVE}"
+          rm -rf "dist/${ARCHIVE}"
+      - name: Upload Termux bionic artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-aarch64
+          path: dist/*.tar.gz
+
   build-windows:
     name: Windows (x86_64)
     runs-on: windows-latest
@@ -187,7 +234,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows, build-android]
+    needs: [build-linux, build-termux, build-windows, build-android]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -206,5 +253,5 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — ChatGPT-style UI, Voice tab with native STT/TTS + Sarvam AI + speech model catalog, Agent Runtimes, GPU Probe, and floating overlay bubble), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — live agent chat turns via `prompt` RPC, native STT/TTS + Sarvam AI + Termux:API, Agent Runtimes, GPU Probe, idempotent Setup tab, and floating overlay bubble), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
