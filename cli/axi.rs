@@ -90,6 +90,20 @@ description: Cross-platform desktop automation, window/workspace control, ground
 
 Run `vayu` with no arguments for a compact live dashboard (`bin`, `platform`, `daemon`, `windows`, `swarm`, `voice`, and next-step hints).
 
+## Autonomous Exploration (Unfamiliar Apps)
+
+When a task involves an unfamiliar app, dialog, or workflow, **explore and complete it end-to-end instead of stopping to ask "can I do X next?"**:
+1. Run `vayu observe --ascii` (or `--deep --ascii` / `--raw --save`) and `vayu commands` to map the current screen.
+2. Check which inference/perception adapters exist (`vayu setup --models`) and use the platform's own stack — never assume OpenVINO exists on Android or Windows.
+3. Try keyboard shortcuts first, then click/type/scroll using grounded element coordinates; verify state changes after each step (`--dhash`, `--wait-text`, or re-observe).
+4. Stop and ask the user **only** for destructive/irreversible actions, missing credentials/payments, or explicit safety-gate prompts.
+
+## Platform-Aware Inference & Adapters
+
+- **Linux (Intel Iris Xe / CPU):** `oa-openvino` (`--deep`), `rapidocr-uv`, `tesseract`, `llama-mtmd-vlm`.
+- **Windows:** `rapidocr-uv` (DirectML/CPU), `tesseract`, `llama-mtmd-vlm` (Vulkan/DirectML/CPU).
+- **Android / Termux:** `MediaProjection` (`127.0.0.1:7879`) or Shizuku `rish`, `tesseract`, and `llama.cpp` GGUF VLM (`llama-mtmd-cli` + `mmproj*.gguf`, Vulkan/OpenCL/NEON). No OpenVINO on Android.
+
 ## Keyboard Shortcuts First
 
 Prefer `vayu act combo <chord>` / `vayu act press <key>` over GUI observation and clicking wherever a standard shortcut applies:

@@ -6,8 +6,9 @@ pub mod layout;
 pub mod ocr;
 
 pub use adapters::{
-    PerceptionAdapterInfo, build_oa_deep_args, parse_rapidocr_json, probe_perception_adapters,
-    run_rapidocr_uv,
+    PerceptionAdapterInfo, build_oa_deep_args, find_vlm_gguf_pair, find_vlm_gguf_pair_in,
+    observe_next_hint, parse_rapidocr_json, parse_vlm_elements_json, probe_perception_adapters,
+    run_llama_mtmd_vlm, run_rapidocr_uv,
 };
 
 pub use diff::{

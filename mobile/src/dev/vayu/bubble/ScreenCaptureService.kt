@@ -197,7 +197,8 @@ class ScreenCaptureService : Service() {
     private fun startLoopbackServer() {
         serverExec.execute {
             try {
-                val ss = ServerSocket(LOOPBACK_PORT, 4, InetAddress.getLoopbackAddress())
+                // Bind IPv4 127.0.0.1 explicitly — getLoopbackAddress() can return ::1 (IPv6-only) on Android 17.
+                val ss = ServerSocket(LOOPBACK_PORT, 4, InetAddress.getByName("127.0.0.1"))
                 serverSocket = ss
                 android.util.Log.i("VayuCapture", "listening on 127.0.0.1:$LOOPBACK_PORT")
                 while (running && !ss.isClosed) {

@@ -42,14 +42,21 @@ This page lists which `vayu` commands work natively on each platform, what requi
   adb shell settings put global max_phantom_processes 2147483647
   ```
 
-### 2. Install `vayu` (native Android bionic via `mise`)
-- **mise docs:** <https://mise.jdx.dev/>
-- Releases include `vayu-<ver>-aarch64-linux-android.tar.gz` (no `glibc-runner` needed):
+### 2. Install / Update `vayu` (one-line idempotent installer)
+- Releases include native bionic `vayu-<ver>-aarch64-linux-android.tar.gz` (no `glibc-runner` needed):
   ```bash
-  pkg install -y mise
-  rm -rf ~/.cache/mise/github-1bharath-yadav-vayu ~/.cache/mise/github/*vayu*
-  MISE_USE_VERSIONS_HOST=0 mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'
+  # Install or update (curl or wget)
+  curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+  wget -qO- https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+
+  # With optional Android helpers (termux-api + tesseract + uv)
+  curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api --with-tesseract --with-uv
+
+  # Check version / force update
+  curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
+  curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --update
   ```
+- Under the hood this clears stale `mise-versions.jdx.dev` cache, passes `MISE_USE_VERSIONS_HOST=0`, and falls back to a SHA256-verified GitHub tarball in `~/.local/bin`.
 
 ### 3. Enable `vayu observe` on Android (3 options)
 
@@ -118,7 +125,8 @@ vayu voice status
 
 | Adapter / Model | Linux (Intel Iris Xe / CPU) | Windows (DirectML / CPU) | Android / Termux (ARM64) | Notes |
 | --- | :---: | :---: | :---: | --- |
-| **`oa-openvino`** (`icon_detect_v3`, `omniparser_v2_icon`, `siglip2_icon`) | **Yes** (`--deep`) | — | — | Desktop `oa` bridge; forwards `--window`, `--ascii`, `--find`, `--region`. |
+| **`oa-openvino`** (`icon_detect_v3`, `omniparser_v2_icon`, `siglip2_icon`) | **Yes** (`--deep`) | — | — | Linux desktop `oa` bridge only; not available on Android/Windows. |
+| **`llama-mtmd-vlm`** (`llama-mtmd-cli` + `mmproj*.gguf`) | Yes (`Vulkan/CPU`) | Yes (`Vulkan/DirectML/CPU`) | **Yes** (`Vulkan/OpenCL/NEON`) | Local VLM UI grounding fallback for `--deep` (e.g. `Qwen2.5-VL-3B` or `SmolVLM2-500M` GGUF + `mmproj`). |
 | **`rapidocr-uv`** (`rapidocr-onnxruntime`) | Yes (`uv` venv) | Yes (`uv` venv) | Experimental | Runs from `~/.local/share/vayu/venv` via `uv`. Better UI text than Tesseract. |
 | **`tesseract`** | Yes | Yes | **Yes** (`pkg install tesseract`) | Zero-ML default TSV OCR fallback. |
 | **`raw-grid`** (`dhash`, `A1..H8`, `dirty_tiles`) | Yes | Yes | **Yes** | Pure Rust, zero external tools. |
@@ -126,6 +134,19 @@ vayu voice status
 | **`sherpa-onnx`** (Moonshine, Whisper, Piper, Silero) | Yes (`uv` venv) | Yes (`uv` venv) | Yes (`termux-shared` / `uv`) | Best cross-platform offline speech toolkit. |
 | **`silero-vad`** (`silero_vad.onnx`) | Yes | Yes | Yes | Detected in `~/.local/share/vayu/models/` or `omarchy-automation/models/`. |
 | **`sarvam`** (`saaras:v4` / `bulbul:v4-flash`) | Yes | Yes | **Yes** | Best Telugu + English codemix with zero mobile RAM use. |
+
+### Local VLM Grounding on Android (`llama.cpp` — no OpenVINO needed)
+OpenVINO does **not** ship for Android/ARM64 Termux. Instead, `vayu observe --deep` falls back automatically to **`llama-mtmd-cli`** when you place a multimodal GGUF pair in `~/.local/share/vayu/models/`:
+```bash
+pkg install -y llama-cpp
+pkg install -y llama-cpp-backend-vulkan || true   # optional GPU offload
+mkdir -p ~/.local/share/vayu/models
+# Place a quantized VLM + matching mmproj file there, e.g.:
+#   SmolVLM2-500M-Instruct-Q4_K_M.gguf + mmproj-SmolVLM2-500M-f16.gguf   (low RAM)
+#   Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf + mmproj-Qwen2.5-VL-3B-f16.gguf   (best grounding)
+vayu setup --models     # confirms llama-mtmd-vlm: available = true
+vayu observe --deep --ascii
+```
 
 ### `uv` on Termux (important caveat)
 `uv` is not in Termux's default `pkg` repo and the standard `curl | sh` installer targets glibc Linux. The **Setup** tab installs `uv` cleanly using `pkg` → `pip` → `cargo install uv`, and always isolates Python packages (`sherpa-onnx`, `moonshine-tiny`, `rapidocr-onnxruntime`) inside `~/.local/share/vayu/venv` using `uv venv` / `uv pip install` (falling back to `python3 -m venv` when `uv` is not yet installed).

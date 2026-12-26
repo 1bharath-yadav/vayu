@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Idempotent Linux installer & updater for Vayu CLI + vayu-ui Rune overlay.
+# Prefers verified prebuilt release binaries (tar.gz / .deb / mise) over building from source.
+set -euo pipefail
+
+REPO="${VAYU_REPO:-1bharath-yadav/vayu}"
+BIN_DIR="${VAYU_BIN_DIR:-$HOME/.local/bin}"
+REQ_VER=""
+CHECK_ONLY=0
+FORCE_UPDATE=0
+METHOD="auto"   # auto | tarball | deb | mise
+
+usage() {
+  cat <<'EOF'
+Usage: install-linux.sh [options]
+
+Idempotent installer / updater for Vayu on Linux (x86_64, aarch64).
+Installs both `vayu` CLI and `vayu-ui` overlay when using tarball or .deb.
+
+Options:
+  --check                         Compare installed version against target/latest release
+  --update                        Force reinstall even if already at target version
+  --version <semver>              Install a specific version (e.g. 0.5.2)
+  --method <auto|tarball|deb|mise>
+                                  Install method (default: auto)
+  --bin-dir <dir>                 Install dir for tarball method (default: ~/.local/bin)
+  -h, --help                      Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --check) CHECK_ONLY=1; shift ;;
+    --update) FORCE_UPDATE=1; shift ;;
+    --version) REQ_VER="${2:-}"; [[ -n "$REQ_VER" ]] || { echo "error: --version requires a value" >&2; exit 2; }; shift 2 ;;
+    --version=*) REQ_VER="${1#*=}"; shift ;;
+    --method) METHOD="${2:-}"; shift 2 ;;
+    --method=*) METHOD="${1#*=}"; shift ;;
+    --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
+    --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
+  esac
+done
+
+case "$METHOD" in
+  auto|tarball|deb|mise) ;;
+  *) echo "error: invalid --method '$METHOD' (expected: auto, tarball, deb, mise)" >&2; exit 2 ;;
+esac
+
+case "$(uname -m)" in
+  x86_64|amd64)   ARCH="x86_64";  DEB_ARCH="amd64" ;;
+  aarch64|arm64)  ARCH="aarch64"; DEB_ARCH="arm64" ;;
+  *)
+    echo "error: unsupported Linux arch '$(uname -m)' (supported: x86_64, aarch64)" >&2
+    exit 1
+    ;;
+esac
+TARGET="${ARCH}-unknown-linux-gnu"
+
+resolve_latest_version() {
+  local eff tag
+  eff="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  tag="${eff##*/}"
+  if [[ "$tag" =~ ^v[0-9] ]]; then
+    echo "${tag#v}"
+    return
+  fi
+  curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
+    | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' \
+    | head -n1
+}
+
+installed_version() {
+  if command -v vayu >/dev/null 2>&1; then
+    vayu --version 2>/dev/null | head -n1 | awk '{print $NF}' | tr -d 'v' || true
+  elif [[ -x "${BIN_DIR}/vayu" ]]; then
+    "${BIN_DIR}/vayu" --version 2>/dev/null | head -n1 | awk '{print $NF}' | tr -d 'v' || true
+  fi
+}
+
+verify_sha256() {
+  local work="$1" asset="$2" base="$3" expected actual
+  if curl -fsSL "${base}/SHA256SUMS.txt" -o "${work}/SHA256SUMS.txt" 2>/dev/null; then
+    expected="$(awk -v f="$asset" '$2 == f || $2 == "*"f {print $1; exit}' "${work}/SHA256SUMS.txt")"
+    if [[ -n "$expected" ]]; then
+      actual="$(sha256sum "${work}/${asset}" | awk '{print $1}')"
+      [[ "$actual" == "$expected" ]] || { echo "error: checksum mismatch for ${asset}" >&2; exit 1; }
+      echo "SHA256 verified."
+    fi
+  fi
+}
+
+WORK_DIR=""
+cleanup() {
+  if [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
+    rm -rf "$WORK_DIR"
+  fi
+}
+trap cleanup EXIT
+
+install_via_tarball() {
+  local asset="vayu-${VER}-${TARGET}.tar.gz"
+  local base="https://github.com/${REPO}/releases/download/v${VER}"
+  mkdir -p "$BIN_DIR"
+  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vayu-linux.XXXXXX")"
+
+  echo "Downloading ${asset}..."
+  curl -fsSL "${base}/${asset}" -o "${WORK_DIR}/${asset}"
+  verify_sha256 "$WORK_DIR" "$asset" "$base"
+  tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
+  install -m 755 "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu" "${BIN_DIR}/vayu"
+  if [[ -f "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu-ui" ]]; then
+    install -m 755 "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu-ui" "${BIN_DIR}/vayu-ui"
+  fi
+  echo "Installed vayu ${VER} -> ${BIN_DIR}/"
+  case ":${PATH}:" in
+    *":${BIN_DIR}:"*) ;;
+    *) echo "hint: add 'export PATH=\"${BIN_DIR}:\$PATH\"' to your shell profile" ;;
+  esac
+}
+
+install_via_deb() {
+  command -v dpkg >/dev/null 2>&1 || { echo "error: dpkg not found (use --method tarball)" >&2; exit 1; }
+  local asset="vayu_${VER}_${DEB_ARCH}.deb"
+  local base="https://github.com/${REPO}/releases/download/v${VER}"
+  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vayu-deb.XXXXXX")"
+
+  echo "Downloading ${asset}..."
+  curl -fsSL "${base}/${asset}" -o "${WORK_DIR}/${asset}"
+  verify_sha256 "$WORK_DIR" "$asset" "$base"
+  if [[ "$(id -u)" -eq 0 ]]; then
+    dpkg -i "${WORK_DIR}/${asset}"
+  else
+    sudo dpkg -i "${WORK_DIR}/${asset}"
+  fi
+}
+
+install_via_mise() {
+  command -v mise >/dev/null 2>&1 || { echo "error: mise not found (use --method tarball)" >&2; exit 1; }
+  rm -rf "$HOME/.cache/mise/github-${REPO//\//-}" "$HOME/.cache/mise/github"/*vayu* 2>/dev/null || true
+  MISE_USE_VERSIONS_HOST=0 mise use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${VER}"
+}
+
+VER="${REQ_VER#v}"
+if [[ -z "$VER" ]]; then
+  VER="$(resolve_latest_version)"
+fi
+[[ -n "$VER" ]] || { echo "error: failed to resolve latest vayu release version from GitHub" >&2; exit 1; }
+
+CUR="$(installed_version || true)"
+if [[ "$CHECK_ONLY" -eq 1 ]]; then
+  echo "platform: linux (${TARGET})"
+  echo "installed: ${CUR:-none}"
+  echo "latest: ${VER}"
+  if [[ "$CUR" == "$VER" ]]; then
+    echo "status: up-to-date"
+  else
+    echo "status: update-available"
+  fi
+  exit 0
+fi
+
+if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
+  echo "vayu ${VER} is already installed (use --update to reinstall)."
+  exit 0
+fi
+
+if [[ "$METHOD" == "auto" ]]; then
+  EXISTING_PATH="$(command -v vayu 2>/dev/null || true)"
+  if command -v pacman >/dev/null 2>&1 && pacman -Q vayu-bin >/dev/null 2>&1; then
+    echo "vayu-bin is managed by pacman (installed: ${CUR:-unknown}, latest: ${VER})."
+    echo "Update via AUR/pacman, or pass --method tarball to install into ${BIN_DIR}."
+    exit 0
+  elif [[ "$EXISTING_PATH" == *"/.local/share/mise/"* ]]; then
+    METHOD="mise"
+  else
+    METHOD="tarball"
+  fi
+fi
+
+case "$METHOD" in
+  tarball) install_via_tarball ;;
+  deb)     install_via_deb ;;
+  mise)    install_via_mise ;;
+esac
+
+FINAL="$(installed_version || echo "$VER")"
+echo "status: ok"
+echo "vayu: ${FINAL}"
+echo "next: vayu setup --models"

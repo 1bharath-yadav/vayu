@@ -16,7 +16,7 @@ use vayu_core::config::{Config, runtime_socket_path};
 use vayu_core::{CaptureTarget, MouseButton, Result, SafetyPolicy, VayuError, emit_error};
 use vayu_perception::{
     build_oa_deep_args, cell_to_bounds, compute_dhash, encode_png, enrich_elements,
-    render_ascii_map, run_rapidocr_uv, run_tesseract_ocr,
+    observe_next_hint, render_ascii_map, run_llama_mtmd_vlm, run_rapidocr_uv, run_tesseract_ocr,
 };
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
@@ -608,7 +608,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             };
 
             let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
-            let (frame, png_bytes, elements, ocr_note) = loop {
+            let (frame, png_bytes, elements, ocr_note, provider) = loop {
                 let frame = backend.capture_frame(cap.clone())?;
                 let png_bytes = encode_png(&frame)?;
                 let temp_png = if save.is_none() && !raw {
@@ -626,15 +626,41 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 };
                 let mut elements = Vec::new();
                 let mut ocr_note = None;
+                let mut provider = if raw { "raw" } else { "none" };
                 if !raw
                     && let Some(p) = ocr_path
                 {
-                    match run_tesseract_ocr(p, frame.width, frame.height) {
-                        Ok(found) => elements = found,
-                        Err(e) => match run_rapidocr_uv(p) {
-                            Ok(found) => elements = found,
-                            Err(_) => ocr_note = Some(e.to_string()),
-                        },
+                    if deep {
+                        match run_llama_mtmd_vlm(p, frame.width, frame.height) {
+                            Ok(found) => {
+                                elements = found;
+                                provider = "llama-mtmd-vlm";
+                            }
+                            Err(vlm_err) => {
+                                ocr_note = Some(vlm_err.to_string());
+                            }
+                        }
+                    }
+                    if elements.is_empty() {
+                        match run_tesseract_ocr(p, frame.width, frame.height) {
+                            Ok(found) => {
+                                elements = found;
+                                provider = "tesseract-tsv";
+                                ocr_note = None;
+                            }
+                            Err(e) => match run_rapidocr_uv(p) {
+                                Ok(found) => {
+                                    elements = found;
+                                    provider = "rapidocr-uv";
+                                    ocr_note = None;
+                                }
+                                Err(_) => {
+                                    if ocr_note.is_none() {
+                                        ocr_note = Some(e.to_string());
+                                    }
+                                }
+                            },
+                        }
                     }
                 }
                 if let Some(p) = temp_png {
@@ -643,14 +669,14 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 if let Some(needle) = wait_text.as_deref() {
                     let needle_l = needle.to_lowercase();
                     if elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
-                        break (frame, png_bytes, elements, ocr_note);
+                        break (frame, png_bytes, elements, ocr_note, provider);
                     }
                     if std::time::Instant::now() >= deadline {
                         return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 } else {
-                    break (frame, png_bytes, elements, ocr_note);
+                    break (frame, png_bytes, elements, ocr_note, provider);
                 }
             };
 
@@ -689,7 +715,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 .collect();
 
             out["count"] = json!(total);
-            out["provider"] = json!(if raw { "raw" } else { "tesseract-tsv" });
+            out["provider"] = json!(provider);
             if let Some(note) = ocr_note {
                 out["warning"] = json!(note);
             }
@@ -720,7 +746,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 out["ascii"] = json!(render_ascii_map(&filtered_elems, frame.width, frame.height, 88, 26));
             }
             out["latency_ms"] = json!(((t0.elapsed().as_secs_f64() * 10000.0).round()) / 10.0);
-            Ok((out, vec!["Run `vayu observe --deep --ascii` for full icon+OCR grounding via OpenVINO".into()]))
+            Ok((out, vec![observe_next_hint()]))
         }
         Commands::Act { action } => {
             let backend = default_backend();

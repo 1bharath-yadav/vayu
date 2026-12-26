@@ -19,6 +19,31 @@ Every source file sits at most **3 levels deep** from the repository root (flat 
 
 ## Quick Start
 
+### Install / Update (any platform, idempotent)
+
+```bash
+# curl (auto-detects Termux / Linux / Windows Git Bash)
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+
+# wget
+wget -qO- https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+
+# Check for updates or force update (bypasses stale mise CDN cache)
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --update
+
+# Termux with optional helpers (termux-api + tesseract OCR + uv)
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api --with-tesseract --with-uv
+
+# Windows PowerShell (install / update)
+irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Update
+```
+
+Platform scripts: [ops/install-termux.sh](./ops/install-termux.sh), [ops/install-linux.sh](./ops/install-linux.sh), [ops/install-windows.ps1](./ops/install-windows.ps1).
+
+### Build From Source
+
 ```bash
 # Build & test the Rust backend workspace
 cargo test --workspace

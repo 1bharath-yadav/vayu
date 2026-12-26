@@ -61,21 +61,31 @@ impl AndroidBackend {
         cands.into_iter().find(|p| p.is_file())
     }
 
-    /// Fetch `/screen.png` or `/size` from Vayu app's MediaProjection loopback bridge (`127.0.0.1:7879`).
+    /// Fetch `/screen.png` or `/size` from Vayu app's MediaProjection loopback bridge (IPv4 or IPv6 `:7879`).
     fn fetch_capture_bridge(path: &str) -> Option<Vec<u8>> {
-        let addr: SocketAddr = CAPTURE_BRIDGE_ADDR.parse().ok()?;
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-        let req = format!("GET {path} HTTP/1.1\r\nHost: {CAPTURE_BRIDGE_ADDR}\r\nConnection: close\r\n\r\n");
-        stream.write_all(req.as_bytes()).ok()?;
-        let mut resp = Vec::new();
-        stream.read_to_end(&mut resp).ok()?;
-        let split = resp.windows(4).position(|w| w == b"\r\n\r\n")?;
-        let head = String::from_utf8_lossy(&resp[..split]);
-        if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
-            return None;
+        for host in [CAPTURE_BRIDGE_ADDR, "[::1]:7879"] {
+            let Ok(addr) = host.parse::<SocketAddr>() else { continue };
+            let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+            if stream.write_all(req.as_bytes()).is_err() {
+                continue;
+            }
+            let mut resp = Vec::new();
+            if stream.read_to_end(&mut resp).is_err() {
+                continue;
+            }
+            let Some(split) = resp.windows(4).position(|w| w == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&resp[..split]);
+            if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
+                return Some(resp[split + 4..].to_vec());
+            }
         }
-        Some(resp[split + 4..].to_vec())
+        None
     }
 
     /// Run a privileged Android shell command via Shizuku (`rish`), root (`su -c`), or direct `sh -c`.

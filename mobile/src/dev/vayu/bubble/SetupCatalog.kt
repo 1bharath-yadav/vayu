@@ -149,13 +149,13 @@ object SetupCatalog {
         SetupItem(
             id = "llama-cpp",
             group = "LLM & Tools",
-            title = "llama.cpp (Vulkan / NEON LLM)",
+            title = "llama.cpp (Vulkan / VLM + LLM)",
             badge = "BINARY",
             size = "~40 MB",
-            summary = "Prefers Termux pkg or prebuilt release; falls back to Vulkan cmake only if absent.",
+            summary = "Installs llama-cpp + Vulkan backend when available (`llama-mtmd-cli` for GGUF VLM).",
             recommended = false,
-            probeCmd = "command -v llama-cli >/dev/null 2>&1 || [ -x \"\$HOME/.local/bin/llama-cli\" ]",
-            installCmd = "if pkg install -y llama-cpp >/dev/null 2>&1; then echo 'installed llama-cpp pkg'; else pkg install -y git cmake ninja clang vulkan-loader vulkan-headers glslang && { [ -d \"\$HOME/.local/src/llama.cpp\" ] || git clone --depth 1 https://github.com/ggml-org/llama.cpp \"\$HOME/.local/src/llama.cpp\"; } && cmake -B \"\$HOME/.local/src/llama.cpp/build\" -S \"\$HOME/.local/src/llama.cpp\" -G Ninja -DGGML_VULKAN=ON && cmake --build \"\$HOME/.local/src/llama.cpp/build\" --target llama-cli -j && install -Dm755 \"\$HOME/.local/src/llama.cpp/build/bin/llama-cli\" \"\$HOME/.local/bin/llama-cli\"; fi",
+            probeCmd = "command -v llama-mtmd-cli >/dev/null 2>&1 || command -v llama-cli >/dev/null 2>&1 || [ -x \"\$HOME/.local/bin/llama-cli\" ]",
+            installCmd = "if pkg install -y llama-cpp >/dev/null 2>&1; then pkg install -y llama-cpp-backend-vulkan >/dev/null 2>&1 || true; echo 'installed llama-cpp pkg'; else pkg install -y git cmake ninja clang vulkan-loader vulkan-headers glslang && { [ -d \"\$HOME/.local/src/llama.cpp\" ] || git clone --depth 1 https://github.com/ggml-org/llama.cpp \"\$HOME/.local/src/llama.cpp\"; } && cmake -B \"\$HOME/.local/src/llama.cpp/build\" -S \"\$HOME/.local/src/llama.cpp\" -G Ninja -DGGML_VULKAN=ON && cmake --build \"\$HOME/.local/src/llama.cpp/build\" --target llama-cli llama-mtmd-cli -j && install -Dm755 \"\$HOME/.local/src/llama.cpp/build/bin/llama-cli\" \"\$HOME/.local/bin/llama-cli\" && { [ -x \"\$HOME/.local/src/llama.cpp/build/bin/llama-mtmd-cli\" ] && install -Dm755 \"\$HOME/.local/src/llama.cpp/build/bin/llama-mtmd-cli\" \"\$HOME/.local/bin/llama-mtmd-cli\" || true; }; fi",
         ),
     )
 
