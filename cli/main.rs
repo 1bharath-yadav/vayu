@@ -614,31 +614,48 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
 
             let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
             let (obs_w, obs_h, obs_bytes, obs_dhash, png_bytes, elements, ocr_note, provider) = loop {
-                // Stage 1: OS accessibility fast path (Android uiautomator / Windows UIA; never Linux AT-SPI).
-                let (ax_elements, ax_label) = if !raw && !no_ax {
+                // Stage 1: OS accessibility fast path (Android Fast AX :7880 / uiautomator / Windows UIA; never Linux AT-SPI).
+                let (ax_elements, ax_label, ax_root_dims) = if !raw && !no_ax {
                     match backend.dump_accessibility_raw() {
                         Ok(Some((fmt, payload))) => {
                             let parsed = parse_accessibility_payload(&fmt, &payload);
+                            let root_dims = if fmt == "android-xml" {
+                                payload
+                                    .find("bounds=\"[")
+                                    .and_then(|i| {
+                                        let r = &payload[i + 8..];
+                                        let end = r.find('"')?;
+                                        vayu_perception::parse_android_bounds(&r[..end])
+                                    })
+                                    .map(|(_, _, w, h)| (w, h))
+                                    .unwrap_or((0, 0))
+                            } else {
+                                (0, 0)
+                            };
                             let src = match fmt.as_str() {
                                 "android-xml" => "ax-android",
                                 "windows-uia-json" => "ax-win-uia",
                                 _ => "ax",
                             };
-                            (parsed, Some(src))
+                            (parsed, Some(src), root_dims)
                         }
-                        _ => (Vec::new(), None),
+                        _ => (Vec::new(), None, (0, 0)),
                     }
                 } else {
-                    (Vec::new(), None)
+                    (Vec::new(), None, (0, 0))
                 };
 
                 // Skip screenshot + OCR completely when AX is dense and caller didn't request pixels/deep.
                 if !raw && !deep && cell.is_none() && save.is_none() && !dhash && !ax_elements.is_empty() {
-                    let (sw, sh) = backend.display_size().unwrap_or_else(|_| {
-                        let mw = ax_elements.iter().map(|e| (e.x.max(0) as u32) + e.w).max().unwrap_or(1080);
-                        let mh = ax_elements.iter().map(|e| (e.y.max(0) as u32) + e.h).max().unwrap_or(2400);
-                        (mw, mh)
-                    });
+                    let (sw, sh) = if ax_root_dims.0 > 0 && ax_root_dims.1 > 0 {
+                        ax_root_dims
+                    } else {
+                        backend.display_size().unwrap_or_else(|_| {
+                            let mw = ax_elements.iter().map(|e| (e.x.max(0) as u32) + e.w).max().unwrap_or(1080);
+                            let mh = ax_elements.iter().map(|e| (e.y.max(0) as u32) + e.h).max().unwrap_or(2400);
+                            (mw, mh)
+                        })
+                    };
                     if !is_ax_sparse(&ax_elements, sw, sh) {
                         let prov = ax_label.unwrap_or("ax").to_string();
                         if let Some(needle) = wait_text.as_deref() {

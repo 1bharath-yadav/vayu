@@ -48,9 +48,8 @@ Pair Self-ADB from the **Vayu** Android app: **Device** tab → **Setup** (`List
 ## Perception & Voice Benchmarks (Verified Live, `aarch64`)
 
 - **Hybrid Accessibility + Vision (default on `vayu observe`):**
-  1. First tries the in-process **Vayu AccessibilityService** loopback bridge (`127.0.0.1:7880/dump`, **`< 30 ms`** — enable **Fast AX** in Vayu Device tab).
-  2. Falls back to `uiautomator dump` XML (`ax-android`) over Self-ADB/`rish`/`su` (~300–800 ms). When dense (native apps), skips `screencap -p` and OCR completely.
-  3. When sparse (WebViews, games, canvases) or any clickable node lacks a label, runs `tesseract` and fuses via asymmetric containment (`IoMin >= 0.75`) + `IoU >= 0.50` merge (`hybrid(ax-android+tesseract-tsv)`). Pass `--no-ax` to force pure vision.
+  1. First tries the in-process **Vayu AccessibilityService** loopback bridge (`127.0.0.1:7880/dump`, **`18.7–46.5 ms`** warm — enable **Fast AX** in Vayu Device tab; `uiautomator dump` removed after benchmarking `2,530 ms`/empty on HyperOS). When dense (native apps), skips `screencap -p` and OCR completely.
+  2. When Fast AX is off, sparse (WebViews, games, canvases), or any clickable node lacks a label, runs `tesseract` (`1.89 s`) and fuses via asymmetric containment (`IoMin >= 0.75`) + `IoU >= 0.50` merge (`hybrid(ax-android+tesseract-tsv)`). Pass `--no-ax` to force pure vision.
 - **OCR (`tesseract`, `~3 MB`):** **`1.32 s`** on `1220×2712` with exact pixel bboxes (`90–93%` conf).
 - **VLM (`llama-mtmd-cli` + `SmolVLM2-500M-Q8_0` + `mmproj`):** **`19–29 s`** (`--image-max-tokens 64`). Reads screen semantics well, **cannot ground coordinates** (loops `{"x":100,"y":100}`). Use `tesseract` for text coords.
 - **TTS (`sherpa-onnx` v1.13.8 + `vits-piper-en_US-lessac-medium-int8`):** **`2.08 s`** for `3.73 s` audio (**RTF 0.56**). **Pin `v1.13.8` on Termux** — `v2.0+` dropped built-in `espeak-ng` (`--vits-data-dir`).

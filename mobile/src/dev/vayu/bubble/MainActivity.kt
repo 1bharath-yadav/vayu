@@ -305,6 +305,13 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             }
             empty.addView(makeLabel("Vayu", 26f, UiPalette.text, bold = true).apply { gravity = Gravity.CENTER })
+            if (!lastSnapshot.online) {
+                empty.addView(spacer(10))
+                val connectBtn = makeButton("Connect", UiPalette.green, UiPalette.white) {
+                    connectDaemonInTermux()
+                }
+                empty.addView(connectBtn, LinearLayout.LayoutParams(dp(160), LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
             empty.addView(spacer(16))
             val r1 = makeSideBySide(
                 makeButton("Status", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { handleUserPrompt("status") },
@@ -686,7 +693,6 @@ class MainActivity : Activity() {
         InferenceCatalog.visionLayers.forEachIndexed { idx, layer ->
             val ready = when (layer.id) {
                 "fast-ax" -> VayuAccessibilityService.isRunning
-                "uiautomator" -> adbOk
                 "raw-grid" -> true
                 else -> layer.setupId != null && installedIds.contains(layer.setupId)
             }
@@ -1126,10 +1132,31 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun connectDaemonInTermux() {
+        val (endpoint, _) = savePrefs()
+        val port = DaemonClient.parseHostPort(endpoint)?.second ?: 7878
+        val cmd = """
+            export PATH="${'$'}HOME/.local/bin:${'$'}HOME/.local/share/mise/shims:${'$'}PREFIX/bin:${'$'}PATH"
+            pkill -x vayu 2>/dev/null || true
+            sleep 0.2
+            nohup vayu daemon start --tcp 127.0.0.1:$port --allow-prompt >"${'$'}{TMPDIR:-/data/data/com.termux/files/usr/tmp}/vayu-daemon.log" 2>&1 </dev/null &
+        """.trimIndent()
+        val ok = TermuxBridge.runScript(this, cmd, label = "Start Vayu daemon", background = true)
+        if (ok) {
+            Toast.makeText(this, "Starting Vayu daemon…", Toast.LENGTH_SHORT).show()
+            mainHandler.postDelayed({ refreshDaemonStatus() }, 1200L)
+            mainHandler.postDelayed({ refreshDaemonStatus() }, 2800L)
+        }
+    }
+
     private fun applySnapshot(snap: DaemonSnapshot) {
+        val wasOnline = lastSnapshot.online
         lastSnapshot = snap
         val color = if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.muted
         statusBadge?.text = if (snap.online) "● ${snap.voice}" else "● Offline"
         statusBadge?.setTextColor(if (snap.online && snap.voice == "LISTENING") UiPalette.green else color)
+        if (wasOnline != snap.online && activeTab == "chat" && messages.isEmpty()) {
+            renderRefresh()
+        }
     }
 }

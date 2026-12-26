@@ -11,7 +11,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
 | `vayu ask` (`codex`, `claude`, `opencode`, `omp`) | Yes | Yes | Yes | Yes (`omp` desktop-only) | Yes (`omp` desktop-only) |
 | `vayu daemon` `"prompt"` RPC (`--allow-prompt` / token) | Yes | Yes | Yes | Yes | Yes |
 | `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim`) | Yes (`grim`/`scrot`) | Yes (`gdi`) | No (OS blocked) | **Yes** (`screencap -p`) |
-| `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | No (OS blocked) | **Yes** (`ax-android` `uiautomator` + `tesseract` hybrid) |
+| `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | **Yes** (`Fast AX :7880`) | **Yes** (`Fast AX :7880` + `tesseract` hybrid) |
 | `vayu observe --deep` (VLM grounding fallback) | Yes (`oa-openvino` / `llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | No (OS blocked) | **Yes** (`llama-mtmd-vlm`, semantic only on 500M) |
 | `vayu act click / dblclick / drag` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input tap/swipe`; right-click = long-press) |
 | `vayu act scroll` (2D `dx`/`dy`) | Yes (`ydotool`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input swipe` horizontal + vertical) |

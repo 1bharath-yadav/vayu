@@ -93,8 +93,7 @@ object InferenceCatalog {
 
     /** Honest live Observe pipeline matching what `vayu observe` actually runs on Android. */
     val visionLayers: List<VisionLayerSpec> = listOf(
-        VisionLayerSpec("fast-ax", "Fast AX (:7880)", "In-process UI tree (<30 ms)", setupId = null),
-        VisionLayerSpec("uiautomator", "uiautomator dump", "Self-ADB / rish fallback", setupId = null),
+        VisionLayerSpec("fast-ax", "Fast AX (:7880)", "In-process UI tree (~19 ms)", setupId = null),
         VisionLayerSpec("tesseract", "Tesseract OCR", "Text bboxes (sparse / WebView)", setupId = "tesseract"),
         VisionLayerSpec("vlm", "VLM Grounding", "llama.cpp / Ollama", setupId = "llama-cpp", configurable = true),
         VisionLayerSpec("raw-grid", "Raw Grid", "dhash + A1..H8", alwaysOn = true),

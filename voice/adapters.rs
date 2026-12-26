@@ -156,7 +156,7 @@ pub fn transcribe_with_whisper_cli(wav_path: &Path, model_override: Option<&Path
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Locate a `sherpa-onnx` Whisper int8 model directory containing `tokens.txt`, `*encoder*.onnx`, `*decoder*.onnx`.
+/// Locate a `sherpa-onnx` Whisper model directory containing `*tokens.txt`, `*encoder*.onnx`, `*decoder*.onnx` (prefers `int8`).
 pub fn find_sherpa_whisper_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf, PathBuf)> {
     for root in roots {
         let Ok(rd) = std::fs::read_dir(root) else {
@@ -167,24 +167,33 @@ pub fn find_sherpa_whisper_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf
             if !dir.is_dir() {
                 continue;
             }
-            let tokens = dir.join("tokens.txt");
-            if !tokens.is_file() {
-                continue;
-            }
-            let (mut enc, mut dec) = (None, None);
+            let (mut enc, mut dec, mut tok): (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
+                (None, None, None);
+            let mut enc_is_int8 = false;
+            let mut dec_is_int8 = false;
             if let Ok(files) = std::fs::read_dir(&dir) {
                 for f in files.flatten() {
                     let p = f.path();
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-                    if name.ends_with(".onnx") && name.contains("encoder") {
-                        enc = Some(p);
+                    if name.ends_with("tokens.txt") {
+                        tok = Some(p);
+                    } else if name.ends_with(".onnx") && name.contains("encoder") {
+                        let i8 = name.contains("int8");
+                        if enc.is_none() || (i8 && !enc_is_int8) {
+                            enc = Some(p);
+                            enc_is_int8 = i8;
+                        }
                     } else if name.ends_with(".onnx") && name.contains("decoder") {
-                        dec = Some(p);
+                        let i8 = name.contains("int8");
+                        if dec.is_none() || (i8 && !dec_is_int8) {
+                            dec = Some(p);
+                            dec_is_int8 = i8;
+                        }
                     }
                 }
             }
-            if let (Some(e), Some(d)) = (enc, dec) {
-                return Some((e, d, tokens));
+            if let (Some(e), Some(d), Some(t)) = (enc, dec, tok) {
+                return Some((e, d, t));
             }
         }
     }
@@ -331,8 +340,10 @@ mod tests {
         std::fs::create_dir_all(tts_dir.join("espeak-ng-data")).unwrap();
         std::fs::create_dir_all(&stt_dir).unwrap();
         for p in [
-            stt_dir.join("tokens.txt"),
+            stt_dir.join("tiny-tokens.txt"),
+            stt_dir.join("tiny-encoder.onnx"),
             stt_dir.join("tiny-encoder.int8.onnx"),
+            stt_dir.join("tiny-decoder.onnx"),
             stt_dir.join("tiny-decoder.int8.onnx"),
             tts_dir.join("tokens.txt"),
             tts_dir.join("en_US-lessac-medium.onnx"),
@@ -342,7 +353,7 @@ mod tests {
         let (enc, dec, tok) = find_sherpa_whisper_dir_in(&[base.clone()]).unwrap();
         assert!(enc.ends_with("tiny-encoder.int8.onnx"));
         assert!(dec.ends_with("tiny-decoder.int8.onnx"));
-        assert!(tok.ends_with("tokens.txt"));
+        assert!(tok.ends_with("tiny-tokens.txt"));
         let (m, mtok, data) = find_sherpa_tts_dir_in(&[base.clone()]).unwrap();
         assert!(m.ends_with("en_US-lessac-medium.onnx"));
         assert!(mtok.ends_with("tokens.txt"));

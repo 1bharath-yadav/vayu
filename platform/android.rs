@@ -465,27 +465,9 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn dump_accessibility_raw(&self) -> Result<Option<(String, String)>> {
-        // 1. Sub-30 ms in-process AccessibilityService loopback bridge (when enabled in Vayu Device tab).
-        if let Some(xml) = Self::fetch_fast_ax_bridge() {
-            return Ok(Some(("android-xml".into(), xml)));
-        }
-        // 2. Fallback to adb/rish/su `uiautomator dump` subprocess (~300-800 ms).
-        let cmd = "uiautomator dump /dev/tty 2>/dev/null";
-        if let Ok(out) = Self::run_android_cmd(cmd) {
-            let text = String::from_utf8_lossy(&out);
-            if text.contains("<hierarchy") && text.contains("<node ") {
-                return Ok(Some(("android-xml".into(), text.into_owned())));
-            }
-        }
-        // Fallback when OEM uiautomator suppresses /dev/tty output.
-        let fallback = "uiautomator dump /data/local/tmp/vayu_ax.xml >/dev/null 2>&1 && cat /data/local/tmp/vayu_ax.xml && rm -f /data/local/tmp/vayu_ax.xml";
-        let out = Self::run_android_cmd(fallback)?;
-        let text = String::from_utf8_lossy(&out);
-        if text.contains("<hierarchy") {
-            Ok(Some(("android-xml".into(), text.into_owned())))
-        } else {
-            Ok(None)
-        }
+        // In-process VayuAccessibilityService loopback bridge (~19-46 ms).
+        // `uiautomator dump` was removed (2.5 s+ and empty on HyperOS/Android 17).
+        Ok(Self::fetch_fast_ax_bridge().map(|xml| ("android-xml".into(), xml)))
     }
 }
 
