@@ -675,7 +675,6 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
 
                 // Stage 2: Capture frame and run vision/OCR when AX is absent, sparse, or enrichment requested.
                 let frame = backend.capture_frame(cap.clone())?;
-                let png_bytes = encode_png(&frame)?;
                 let hash_val = dhash.then(|| format!("{:016x}", compute_dhash(&frame)));
                 let need_vision = !raw && (
                     deep
@@ -683,6 +682,11 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     || is_ax_sparse(&ax_elements, frame.width, frame.height)
                     || ax_elements.iter().any(|e| e.label.trim().is_empty())
                 );
+                let png_bytes = if save.is_some() || need_vision {
+                    encode_png(&frame)?
+                } else {
+                    Vec::new()
+                };
                 let temp_png = if save.is_none() && need_vision {
                     let p = vayu_core::config::writable_temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
                     let _ = std::fs::write(&p, &png_bytes);

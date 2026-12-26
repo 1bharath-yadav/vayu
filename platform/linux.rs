@@ -61,11 +61,11 @@ fn s(v: impl ToString) -> String {
     v.to_string()
 }
 
-/// Build `grim` CLI arguments outputting PNG to stdout (`-`).
+/// Build `grim` CLI arguments outputting fast uncompressed PNG (`-l 0`) to stdout (`-`).
 pub fn build_grim_args(region: Option<(i32, i32, u32, u32)>) -> Vec<String> {
     match region {
-        Some((x, y, w, h)) => vec!["-g".into(), format!("{x},{y} {w}x{h}"), "-".into()],
-        None => vec!["-".into()],
+        Some((x, y, w, h)) => vec!["-l".into(), "0".into(), "-g".into(), format!("{x},{y} {w}x{h}"), "-".into()],
+        None => vec!["-l".into(), "0".into(), "-".into()],
     }
 }
 
@@ -318,8 +318,8 @@ mod tests {
 
     #[test]
     fn builds_capture_and_input_args() {
-        assert_eq!(build_grim_args(None), vec!["-"]);
-        assert_eq!(build_grim_args(Some((10, 20, 300, 200))), vec!["-g", "10,20 300x200", "-"]);
+        assert_eq!(build_grim_args(None), vec!["-l", "0", "-"]);
+        assert_eq!(build_grim_args(Some((10, 20, 300, 200))), vec!["-l", "0", "-g", "10,20 300x200", "-"]);
         assert_eq!(build_scrot_args(Some((1, 2, 3, 4)), "/tmp/a.png"), vec!["-o", "-a", "1,2,3,4", "/tmp/a.png"]);
         assert_eq!(build_xdotool_click_args(100, 200, MouseButton::Right, 2), vec!["mousemove", "100", "200", "click", "--repeat", "2", "3"]);
         assert_eq!(build_ydotool_move_args(5, 9), vec!["mousemove", "--absolute", "-x", "5", "-y", "9"]);

@@ -6,7 +6,8 @@ Measured record of tested grounding, voice, and runtime approaches across **Andr
 
 | Experiment | Platform | Verdict | Measured Result | Why |
 | --- | :---: | :---: | --- | --- |
-| **In-process `VayuAccessibilityService` (`127.0.0.1:7880/dump`)** | Android | **Adopted** | `/dump`: **`18.7–46.5 ms`**; `vayu observe`: **`58.0–107.3 ms`** (`0` bytes PNG) | ~32.5× faster than Tesseract OCR (`1,887.8 ms`), exact pixel bounds on Views + Jetpack Compose |
+| **Linux `grim -l 0` + skip `encode_png` on `--raw` + `NoCompression` temp PNG** | Linux | **Adopted** | `observe.raw_dhash`: **`1,985.8 → 84.4 ms`** (**23.5×**); `observe.default`: **`5,137.8 → 2,481.1 ms`** (**2.07×**); `observe.no_ax_ocr`: **`5,434.5 → 2,444.6 ms`** (**2.22×**) | Eliminated default zlib re-encoding on 8.3 MB RGBA frames and `grim` zlib compression |
+| **In-process `VayuAccessibilityService` (`127.0.0.1:7880/dump`)** | Android | **Adopted** | `/dump`: **`18.7–46.5 ms`**; `vayu observe`: **`p50 = 110.1 ms`** (`0` bytes PNG) | **24.7× faster** than `--no-ax` Tesseract (`2,725.2 ms`), exact pixel bounds on Views + Jetpack Compose |
 | **Root-bounds dimension inference (`[0,0][W,H]`)** | Android | **Adopted** | `vayu observe`: **`276.8 → 58.0 ms`** (**4.77×**) | Skips spawning `adb exec-out wm size` subprocess on Fast AX fast path |
 | **`uiautomator dump /dev/tty` subprocess** | Android | **Rejected** | **`2,530 ms`**, `33` bytes (empty/suppressed on HyperOS) | Slow subprocess spawn and unreliable across OEM ROMs; replaced by Fast AX `:7880` |
 | **Tesseract OCR (`eng` TSV)** | Android | **Adopted (fallback)** | `1,320–1,887.8 ms` (`1220×2712`), noisy status-bar glyphs, misses icons | Useful only as sparse/WebView/canvas fallback via `--no-ax` or hybrid merge |
@@ -18,3 +19,11 @@ Measured record of tested grounding, voice, and runtime approaches across **Andr
 | **`hex` as cross-platform default** | Cross-platform | **Rejected (removed)** | Linux-desktop-only & heavy | Replaced with `sherpa-onnx` + `openai-http` + `sarvam` + `termux-api` |
 | **`omp` on native Android Termux** | Android | **Rejected** | Fails (`Unsupported platform: android-arm64`), `glibc-runner` absent | Use `codex` (`pkg install -y codex`) or `claude` (`claude-code-termux`) |
 | **Linux AT-SPI accessibility** | Linux | **Forbidden** | — | Omarchy rule: Linux strictly uses `grim` + OpenVINO + RapidOCR (`oa`) |
+
+## Recommended Stack by Platform (from Measured Data)
+
+| Platform | Observer (Speed / Accuracy) | OCR / Vision Models | Voice Stack | Agent CLI |
+| --- | --- | --- | --- | --- |
+| **Linux (`i5-13500H` + Iris Xe)** | `grim -l 0` (`84.4 ms` `--raw --dhash`); `oa-openvino` (`--deep`) | OpenVINO `ch_PP-OCRv4` + YOLOv9-E (`oa`); fallback `tesseract-tsv` (`2.44 s`) | `sherpa-onnx` v1.13.8 + `silero-vad` (or `sarvam` for Indic) | `omp`, `codex`, `claude`, `opencode` |
+| **Android / Termux (`aarch64`)** | **`Fast AX :7880`** (`110.1 ms` p50, `0` bytes PNG, default) | `tesseract` (`2.73 s`, sparse/WebView fallback only); `SmolVLM2-500M` semantic-only (`19–29 s`) | `sherpa-onnx` v1.13.8 (`piper-en-int8` `4.30 s`, `whisper-tiny-int8` `1.92 s`) + `silero-vad` + `sarvam` | `codex`, `claude` (`omp` unsupported) |
+| **Windows (`x86_64`, pending live run)** | `ax-win-uia` (cached foreground UIA) + GDI `BitBlt` | `tesseract` / `rapidocr-uv` (DirectML/CPU) / `llama-mtmd-vlm` | `sherpa-onnx` + `silero-vad` + `sarvam` | `codex`, `claude`, `opencode`, `omp` |

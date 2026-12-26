@@ -169,6 +169,7 @@ pub fn encode_png(frame: &FrameRgba) -> Result<Vec<u8>> {
     let mut encoder = Encoder::new(&mut buf, frame.width, frame.height);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
+    encoder.set_compression(png::Compression::NoCompression);
     let mut writer = encoder
         .write_header()
         .map_err(|e| VayuError::Runtime(format!("png header write failed: {e}")))?;

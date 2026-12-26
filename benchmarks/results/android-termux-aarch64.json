@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "timestamp": "2026-12-26T11:58:00+00:00",
+  "tier": "all",
+  "vayu_version": "0.5.3",
+  "vayu_bin": "/data/data/com.termux/files/home/.local/bin/vayu",
+  "git": {
+    "commit": "3681463",
+    "branch": "main",
+    "dirty": false
+  },
+  "env": {
+    "os": "Android",
+    "release": "23122PCD1I-Android17",
+    "machine": "aarch64",
+    "python": "3.14.11",
+    "android": true
+  },
+  "benchmarks": [
+    { "name": "cli.version", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 21.49, "p95_ms": 37.61, "min_ms": 21.49, "max_ms": 37.61, "meta": {} },
+    { "name": "cli.status", "ok": true, "ok_count": 3, "runs": 3, "p50_ms": 47.11, "p95_ms": 47.88, "min_ms": 47.11, "max_ms": 47.88, "meta": {} },
+    { "name": "cli.config_show", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 32.21, "p95_ms": 41.73, "min_ms": 32.21, "max_ms": 41.73, "meta": {} },
+    { "name": "cli.voice_filter", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 32.13, "p95_ms": 41.67, "min_ms": 32.13, "max_ms": 41.67, "meta": {} },
+    { "name": "cli.safety_check", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 32.01, "p95_ms": 41.51, "min_ms": 32.01, "max_ms": 41.51, "meta": {} },
+    { "name": "observe.default", "ok": true, "ok_count": 5, "runs": 5, "p50_ms": 110.12, "p95_ms": 111.22, "min_ms": 110.12, "max_ms": 111.22, "meta": { "provider": "ax-android", "capture_method": "self-adb", "count": 15, "bytes": 0 } },
+    { "name": "observe.raw_dhash", "ok": true, "ok_count": 5, "runs": 5, "p50_ms": 1153.72, "p95_ms": 1178.03, "min_ms": 1153.72, "max_ms": 1178.03, "meta": { "provider": "raw", "capture_method": "self-adb", "count": 0, "bytes": 13234560 } },
+    { "name": "observe.no_ax_ocr", "ok": true, "ok_count": 3, "runs": 3, "p50_ms": 2725.18, "p95_ms": 2736.26, "min_ms": 2725.18, "max_ms": 2736.26, "meta": { "provider": "tesseract-tsv", "capture_method": "self-adb", "count": 99, "bytes": 13234560 } },
+    { "name": "voice.status", "ok": true, "ok_count": 3, "runs": 3, "p50_ms": 207.11, "p95_ms": 221.41, "min_ms": 207.11, "max_ms": 221.41, "meta": {} },
+    { "name": "voice.sherpa_tts", "ok": true, "ok_count": 2, "runs": 2, "p50_ms": 4303.13, "p95_ms": 4309.54, "min_ms": 4303.13, "max_ms": 4309.54, "meta": { "provider": "sherpa-onnx", "bytes": 70188 } },
+    { "name": "voice.sherpa_stt", "ok": true, "ok_count": 2, "runs": 2, "p50_ms": 1915.71, "p95_ms": 1930.72, "min_ms": 1915.71, "max_ms": 1930.72, "meta": { "provider": "sherpa-onnx" } },
+    { "name": "daemon.ping", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 2.59, "p95_ms": 3.46, "min_ms": 2.59, "max_ms": 3.46, "meta": {} },
+    { "name": "daemon.state", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 2.35, "p95_ms": 2.46, "min_ms": 2.35, "max_ms": 2.46, "meta": { "turns": 0 } },
+    { "name": "daemon.get_history", "ok": true, "ok_count": 6, "runs": 6, "p50_ms": 1.86, "p95_ms": 2.09, "min_ms": 1.86, "max_ms": 2.09, "meta": { "turns": 0 } }
+  ]
+}
