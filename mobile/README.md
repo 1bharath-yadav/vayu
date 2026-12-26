@@ -35,6 +35,8 @@ mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-andro
 - `claude` installs via `curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash`.
 - `omp` enables `glibc-repo` before installing `glibc-runner`.
 
+See [../docs/platforms.md](../docs/platforms.md) for the full feature matrix, Shizuku (`rish`) / root setup for `vayu observe` & `vayu act`, and avoiding port `7878` collisions with `adb reverse`.
+
 ## Termux & Termux:API Fallbacks
 
 1. Enable external commands once inside Termux:

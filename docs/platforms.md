@@ -1,0 +1,99 @@
+# Platform Support & Feature Matrix
+
+This page lists which `vayu` commands work natively on each platform, what requires extra permissions (like Shizuku or root on Android), and links to set them up.
+
+## Feature Matrix
+
+| Command / Feature | Linux (Hyprland) | Linux (Wayland/X11) | Windows | Android / Termux (unprivileged) | Android / Termux (Shizuku `rish` or root `su`) |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| `vayu status` / `config` / `warm` / `stream status` | Yes | Yes | Yes | Yes | Yes |
+| `vayu daemon start` (Unix socket + TCP) | Yes | Yes | TCP | Yes (`$TMPDIR/vayu.sock`) | Yes (`$TMPDIR/vayu.sock`) |
+| `vayu ask` (`codex`, `omp`, `claude`, `opencode`) | Yes | Yes | Yes | Yes | Yes |
+| `vayu daemon` `"prompt"` RPC (`--allow-prompt` / token) | Yes | Yes | Yes | Yes | Yes |
+| `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim`) | Yes (`grim`/`scrot`) | Yes (GDI) | No (OS blocked) | **Yes** (`screencap -p`) |
+| `vayu observe --ascii` (OCR grounding) | Yes (`tesseract`) | Yes (`tesseract`) | Yes (`tesseract`) | No (OS blocked) | **Yes** (with `tesseract`) |
+| `vayu act click/drag/scroll/type/press/combo` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input` cmd) |
+| `vayu act paste` (clipboard) | Yes (`wl-copy`) | Yes (`xclip`) | Partial | Yes (`termux-api`) | Yes (`termux-api`) |
+| `vayu windows` / `workspace` / `window` | Yes (IPC) | Yes (`wmctrl`) | Yes (Win32) | No | No |
+| `vayu swarm` (`herdr` / `tmux` + git worktrees) | Yes | Yes | No | Yes (`tmux`) | Yes (`tmux`) |
+| `vayu voice` (Sarvam / Phonon / Termux:API) | Yes | Yes | Partial | Yes (`termux-api`/Sarvam) | Yes (`termux-api`/Sarvam) |
+| `vayu safety` / `audit` / `skill` / `setup` | Yes | Yes | Yes | Yes | Yes |
+| Desktop HUD (`vayu-ui`) | Yes (layer-shell) | Yes (X11) | Planned | Use Android APK | Use Android APK |
+| Android Bubble & Chat APK (`dev.vayu.bubble`) | — | — | — | Yes | Yes |
+| `vayu commands` / `run` / `annotate` / `--deep` | Yes (via `oa`) | — | — | — | — |
+
+> **Note:** Android does not expose desktop window lists or workspace switching to Termux, even with Shizuku or root. Use `vayu observe` + `vayu act` instead of `vayu windows` on Android.
+
+---
+
+## Android / Termux Setup Links
+
+### 1. Termux & Termux:API
+- **Termux:** <https://github.com/termux/termux-app/releases> (use GitHub/F-Droid builds, not Play Store)
+- **Termux:API:** <https://github.com/termux/termux-api/releases>
+- Inside Termux:
+  ```bash
+  pkg install -y termux-api
+  echo 'allow-external-apps=true' >> ~/.termux/termux.properties
+  termux-reload-settings
+  ```
+- Optional Android 12+ background-kill fix (run from PC over ADB):
+  ```bash
+  adb shell settings put global max_phantom_processes 2147483647
+  ```
+
+### 2. Install `vayu` (native Android bionic via `mise`)
+- **mise docs:** <https://mise.jdx.dev/>
+- Releases include `vayu-<ver>-aarch64-linux-android.tar.gz` (no `glibc-runner` needed):
+  ```bash
+  pkg install -y mise
+  mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'
+  ```
+
+### 3. Enable `vayu observe` & `vayu act` via Shizuku (no root)
+- **Shizuku guide:** <https://shizuku.rikka.app/guide/setup/>
+- **Shizuku releases:** <https://github.com/RikkaApps/Shizuku/releases>
+- Steps:
+  1. Install and start **Shizuku** (Wireless debugging on Android 11+, or `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`).
+  2. In Shizuku app → **Use Shizuku in terminal apps** → export `rish` and `rish_shizuku.dex` into Termux (e.g. `$PREFIX/bin/rish`, `chmod +x`).
+  3. Install Tesseract for OCR text grounding:
+     ```bash
+     pkg install -y tesseract
+     ```
+  4. Verify:
+     ```bash
+     rish -c "wm size"
+     vayu observe --raw --dhash
+     vayu observe --ascii
+     ```
+  - On rooted devices with `su` on `PATH`, `vayu` falls back to `su -c` automatically when `rish` is not present.
+
+### 4. Agent CLIs in Termux
+- **Codex:** `pkg install -y codex` (fallback: `npm i -g @aryanxispe/codex-termux`)
+- **Claude Code:** <https://github.com/gtbuchanan/claude-code-termux>
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash
+  ```
+- **Oh My Pi (`omp`):**
+  ```bash
+  pkg install -y glibc-repo && pkg update -y && pkg install -y glibc-runner nodejs-lts git && npm i -g omp-termux
+  ```
+
+### 5. Desktop Daemon vs. Local Termux Daemon (Port `7878`)
+Pick **one** per port so they don't collide:
+
+- **Option A — Run daemon on your PC, connect phone over USB:**
+  ```bash
+  # On PC
+  adb reverse tcp:7878 tcp:7878
+  vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt
+  ```
+- **Option B — Run daemon directly inside Termux on your phone:**
+  ```bash
+  # Remove any active adb reverse holding port 7878 on the phone (from PC if needed):
+  adb reverse --remove tcp:7878
+
+  # In Termux (v0.5.0 workaround: pass XDG_RUNTIME_DIR="$TMPDIR"; fixed natively on main / v0.5.1+)
+  XDG_RUNTIME_DIR="$TMPDIR" vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt
+  ```
+  (Or bind another port like `--tcp 127.0.0.1:7879` and update the endpoint in the app's **Device** tab.)

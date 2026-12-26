@@ -54,7 +54,7 @@ bash mobile/build.sh --install
 - Agent turns over TCP (`"prompt"` RPC) are disabled by default and enabled only with `--allow-prompt` (`[daemon].allow_tcp_prompt = true`) or a configured bearer token (`VAYU_DAEMON_TOKEN` / `[daemon].auth_token`).
 - Set `VAYU_DAEMON_TOKEN` or `[daemon].auth_token` in `~/.config/vayu/config.toml` to enforce constant-time bearer token authentication.
 
-See [docs/architecture.md](./docs/architecture.md) for design decisions, trade-offs, and platform notes.
+See [docs/architecture.md](./docs/architecture.md) for design decisions and [docs/platforms.md](./docs/platforms.md) for the full cross-platform feature matrix and Shizuku/Termux setup links.
 
 ## Acknowledgements
 
