@@ -50,7 +50,14 @@ This page lists which `vayu` commands work natively on each platform, what requi
   mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'
   ```
 
-### 3. Enable `vayu observe` & `vayu act` via Shizuku (no root)
+### 3. Enable `vayu observe` on Android (3 options)
+
+**Option A — Built-in Android Screen Capture permission (`MediaProjection`, easiest, no root/Shizuku):**
+1. Open the **Vayu** app → **Device** tab → tap **Allow Screen**.
+2. Approve the standard Android screen-recording prompt (**Start now** / **Entire screen**).
+3. `ScreenCaptureService` runs a loopback-only PNG server on `127.0.0.1:7879` — `vayu observe` reads it automatically (add `pkg install -y tesseract` for OCR labels).
+
+**Option B — Shizuku (no root; also enables `vayu act` taps/swipes):**
 - **Shizuku guide:** <https://shizuku.rikka.app/guide/setup/>
 - **Shizuku releases:** <https://github.com/RikkaApps/Shizuku/releases>
 - Steps:

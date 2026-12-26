@@ -2,8 +2,14 @@
 //! and bubble RPC method allowlist.
 
 use crate::PlatformBackend;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
 use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
+
+const CAPTURE_BRIDGE_ADDR: &str = "127.0.0.1:7879";
 
 /// RPC methods permitted from the Android floating bubble surface.
 pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
@@ -36,36 +42,100 @@ impl AndroidBackend {
         false
     }
 
-    /// Run a privileged Android shell command via direct exec, Shizuku `rish`, or `su -c`.
+    fn find_rish() -> Option<PathBuf> {
+        let mut cands = Vec::new();
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                cands.push(dir.join("rish"));
+            }
+        }
+        if let Some(prefix) = std::env::var_os("PREFIX") {
+            cands.push(PathBuf::from(prefix).join("bin/rish"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let h = PathBuf::from(home);
+            cands.push(h.join("rish"));
+            cands.push(h.join(".local/bin/rish"));
+            cands.push(h.join("bin/rish"));
+        }
+        cands.into_iter().find(|p| p.is_file())
+    }
+
+    /// Fetch `/screen.png` or `/size` from Vayu app's MediaProjection loopback bridge (`127.0.0.1:7879`).
+    fn fetch_capture_bridge(path: &str) -> Option<Vec<u8>> {
+        let addr: SocketAddr = CAPTURE_BRIDGE_ADDR.parse().ok()?;
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let req = format!("GET {path} HTTP/1.1\r\nHost: {CAPTURE_BRIDGE_ADDR}\r\nConnection: close\r\n\r\n");
+        stream.write_all(req.as_bytes()).ok()?;
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).ok()?;
+        let split = resp.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&resp[..split]);
+        if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+            return None;
+        }
+        Some(resp[split + 4..].to_vec())
+    }
+
+    /// Run a privileged Android shell command via Shizuku (`rish`), root (`su -c`), or direct `sh -c`.
     fn run_android_cmd(shell_cmd: &str) -> Result<Vec<u8>> {
         let mut last_err = String::new();
-        for (bin, args) in [
-            ("sh", vec!["-c", shell_cmd]),
-            ("rish", vec!["-c", shell_cmd]),
-            ("su", vec!["-c", shell_cmd]),
-        ] {
-            if !Self::has_tool(bin) {
-                continue;
-            }
-            match Command::new(bin).args(&args).output() {
+        // 1. Prefer Shizuku rish (works with wireless debugging / no root).
+        if let Some(rish) = Self::find_rish() {
+            match Command::new(&rish)
+                .env("RISH_APPLICATION_ID", "com.termux")
+                .args(["-c", shell_cmd])
+                .output()
+            {
                 Ok(out) if out.status.success() && !out.stdout.is_empty() => return Ok(out.stdout),
                 Ok(out) if out.status.success() => return Ok(Vec::new()),
                 Ok(out) => {
                     let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    if !msg.is_empty() {
-                        last_err = format!("{bin}: {msg}");
+                    last_err = format!("rish: {}", if msg.is_empty() { out.status.to_string() } else { msg });
+                }
+                Err(e) => last_err = format!("rish: {e}"),
+            }
+        }
+        // 2. Try root `su -c` (skipping Termux stub output cleanly).
+        if Self::has_tool("su") {
+            match Command::new("su").args(["-c", shell_cmd]).output() {
+                Ok(out) if out.status.success() && !out.stdout.is_empty() => return Ok(out.stdout),
+                Ok(out) if out.status.success() => return Ok(Vec::new()),
+                Ok(out) => {
+                    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !msg.is_empty() && !msg.contains("does not supply tools for rooting") {
+                        last_err = format!("su: {msg}");
                     }
                 }
-                Err(e) => last_err = format!("{bin}: {e}"),
+                Err(e) => last_err = format!("su: {e}"),
+            }
+        }
+        // 3. Direct shell (works inside `adb shell`).
+        if Self::has_tool("sh") {
+            match Command::new("sh").args(["-c", shell_cmd]).output() {
+                Ok(out) if out.status.success() && !out.stdout.is_empty() => return Ok(out.stdout),
+                Ok(out) if out.status.success() => return Ok(Vec::new()),
+                Ok(out) => {
+                    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !msg.is_empty() && last_err.is_empty() {
+                        last_err = format!("sh: {msg}");
+                    }
+                }
+                Err(e) => {
+                    if last_err.is_empty() {
+                        last_err = format!("sh: {e}");
+                    }
+                }
             }
         }
         let detail = if last_err.is_empty() {
-            "unprivileged Termux cannot capture/inject Android UI directly".into()
+            "no MediaProjection bridge (:7879), rish, or root available".into()
         } else {
             last_err
         };
         Err(VayuError::Unsupported(format!(
-            "android `{shell_cmd}` blocked ({detail}); enable Shizuku (`rish`), root (`su`), or observe via desktop `vayu daemon`"
+            "android `{shell_cmd}` blocked ({detail}); tap 'Allow Screen' in Vayu app (MediaProjection, no root), export Shizuku `rish` to $PREFIX/bin/, or connect desktop `vayu daemon`"
         )))
     }
 
@@ -174,10 +244,14 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba> {
-        let png_bytes = Self::run_android_cmd("screencap -p")?;
+        let png_bytes = if let Some(bytes) = Self::fetch_capture_bridge("/screen.png") {
+            bytes
+        } else {
+            Self::run_android_cmd("screencap -p")?
+        };
         if !png_bytes.starts_with(b"\x89PNG") {
             return Err(VayuError::Unsupported(
-                "screencap returned non-PNG output (Android blocks screen capture from unprivileged Termux; use Shizuku `rish`, root `su`, or desktop `vayu`)"
+                "screen capture returned non-PNG output (tap 'Allow Screen' in Vayu app for MediaProjection, export Shizuku `rish` to $PREFIX/bin/, or connect desktop `vayu`)"
                     .into(),
             ));
         }
@@ -232,6 +306,11 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn display_size(&self) -> Result<(u32, u32)> {
+        if let Some(out) = Self::fetch_capture_bridge("/size")
+            && let Some(sz) = Self::parse_wm_size(&String::from_utf8_lossy(&out))
+        {
+            return Ok(sz);
+        }
         let out = Self::run_android_cmd("wm size")?;
         let text = String::from_utf8_lossy(&out);
         Self::parse_wm_size(&text)

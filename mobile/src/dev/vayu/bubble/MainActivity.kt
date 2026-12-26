@@ -3,6 +3,7 @@ package dev.vayu.bubble
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +38,7 @@ class MainActivity : Activity() {
         const val KEY_GPU_PREF = "gpu_backend_pref"
         private const val REQ_OVERLAY = 1001
         private const val REQ_AUDIO = 1002
+        private const val REQ_SCREEN_CAPTURE = 1003
         private const val TRANSCRIPT_WAIT_MS = 3000L
         private val AGENT_IDS = listOf("omp", "codex", "claude", "opencode")
         private val GPU_MODES = listOf("auto", "remote", "vulkan", "opencl")
@@ -527,6 +529,22 @@ class MainActivity : Activity() {
             refreshDaemonStatus()
         })
         conn.addView(btns)
+        conn.addView(spacer(6))
+        val capOn = ScreenCaptureService.running
+        conn.addView(makeSideBySide(
+            makeButton(if (capOn) "Screen ON (:7879)" else "Allow Screen", if (capOn) UiPalette.green else UiPalette.surfaceAlt, if (capOn) UiPalette.white else UiPalette.text, UiPalette.border) {
+                if (capOn) {
+                    stopService(Intent(this, ScreenCaptureService::class.java))
+                    selectTab("device")
+                } else {
+                    requestScreenCapture()
+                }
+            },
+            makeButton("Stop Screen", UiPalette.surfaceAlt, UiPalette.muted, UiPalette.border) {
+                stopService(Intent(this, ScreenCaptureService::class.java))
+                selectTab("device")
+            },
+        ))
         box.addView(conn)
         box.addView(spacer(10))
 
@@ -879,6 +897,31 @@ class MainActivity : Activity() {
         val token = tokenInput?.text?.toString()?.trim() ?: p.getString(KEY_TOKEN, "") ?: ""
         p.edit().putString(KEY_ENDPOINT, endpoint).putString(KEY_TOKEN, token).apply()
         return endpoint to token
+    }
+
+    private fun requestScreenCapture() {
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
+        startActivityForResult(mgr.createScreenCaptureIntent(), REQ_SCREEN_CAPTURE)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SCREEN_CAPTURE) {
+            if (resultCode == RESULT_OK && data != null) {
+                val svc = Intent(this, ScreenCaptureService::class.java)
+                    .setAction(ScreenCaptureService.ACTION_START)
+                    .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+                    .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
+                Toast.makeText(this, "Screen capture active on 127.0.0.1:7879", Toast.LENGTH_SHORT).show()
+                mainHandler.postDelayed({ selectTab("device") }, 350)
+            } else {
+                Toast.makeText(this, "Screen capture denied", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun onStartBubble() {

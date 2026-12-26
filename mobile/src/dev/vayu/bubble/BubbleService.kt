@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -33,10 +34,12 @@ class BubbleService : Service() {
         const val EXTRA_RUNTIME = "runtime"
         private const val CHANNEL_ID = "vayu_bubble_channel"
         private const val NOTIF_ID = 7878
+        private const val TRANSCRIPT_WAIT_MS = 3000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var executor: ScheduledExecutorService? = null
+    private var voiceEngine: VoiceEngine? = null
     private var windowManager: WindowManager? = null
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
@@ -52,7 +55,10 @@ class BubbleService : Service() {
     private var token: String = ""
     private var runtimeId: String = "omp"
     private var expanded: Boolean = false
+    private var localVoiceBusy: Boolean = false
     private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
+    private val pendingVoiceParts = mutableListOf<String>()
+    private var pendingVoiceFlush: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,6 +69,7 @@ class BubbleService : Service() {
             stopSelf()
             return
         }
+        voiceEngine = VoiceEngine(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         attachOverlay()
         startPolling()
@@ -77,6 +84,9 @@ class BubbleService : Service() {
     }
 
     override fun onDestroy() {
+        cancelPendingVoice()
+        voiceEngine?.shutdown()
+        voiceEngine = null
         executor?.shutdownNow()
         executor = null
         mainHandler.removeCallbacksAndMessages(null)
@@ -84,6 +94,14 @@ class BubbleService : Service() {
         rootView = null
         super.onDestroy()
     }
+
+    private fun prefs() = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+
+    private fun activeAgent(): String = prefs().getString(MainActivity.KEY_RUNTIME, runtimeId) ?: runtimeId
+    private fun activeStt(): String = prefs().getString(MainActivity.KEY_STT, "android") ?: "android"
+    private fun activeTts(): String = prefs().getString(MainActivity.KEY_TTS, "android") ?: "android"
+    private fun activeLang(): String = prefs().getString(MainActivity.KEY_LANG, "te-IN") ?: "te-IN"
+    private fun activeSarvamKey(): String = prefs().getString(MainActivity.KEY_SARVAM_KEY, "") ?: ""
 
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -124,7 +142,7 @@ class BubbleService : Service() {
             visibility = View.GONE
             background = roundedBg(UiPalette.surface, dp(20).toFloat(), UiPalette.border, dp(1))
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(296), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(10)
             }
         }
@@ -133,12 +151,12 @@ class BubbleService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         stateDotText = makeLabel("● Offline", 12f, UiPalette.muted, bold = true)
-        metaText = makeLabel("$runtimeId · $endpoint", 10f, UiPalette.muted, mono = true)
+        metaText = makeLabel("", 10f, UiPalette.muted, mono = true)
         topRow.addView(stateDotText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         topRow.addView(metaText)
         cardView?.addView(topRow)
 
-        bodyText = makeLabel("Connecting...", 12f, UiPalette.text).apply { setPadding(0, dp(4), 0, dp(4)) }
+        bodyText = makeLabel("Connecting…", 12f, UiPalette.text).apply { setPadding(0, dp(4), 0, dp(4)) }
         cardView?.addView(bodyText)
 
         workersText = makeLabel("", 10f, UiPalette.green, mono = true).apply { visibility = View.GONE }
@@ -146,10 +164,18 @@ class BubbleService : Service() {
         cardView?.addView(spacer(6))
 
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btns.addView(makeButton("Listen", UiPalette.green, UiPalette.white) { sendCommand("listen") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
-        btns.addView(makeButton("Idle", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("stop") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
-        btns.addView(makeButton("Hide", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("hide") }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5) })
-        btns.addView(makeButton("Open", UiPalette.white, UiPalette.ink) { openApp() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        listOf(
+            makeButton("Listen", UiPalette.green, UiPalette.white) { onListenClicked() },
+            makeButton("Idle", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { onIdleClicked() },
+            makeButton("Hide", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("hide") },
+            makeButton("Open", UiPalette.white, UiPalette.ink) { openApp() },
+        ).forEachIndexed { idx, b ->
+            b.setPadding(dp(8), dp(7), dp(8), dp(7))
+            b.setSingleLine(true)
+            btns.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (idx < 3) marginEnd = dp(5)
+            })
+        }
         cardView?.addView(btns)
         root.addView(cardView)
 
@@ -234,6 +260,129 @@ class BubbleService : Service() {
         windowManager?.addView(root, lp)
     }
 
+    private fun showLocalState(label: String, text: String, color: Int) {
+        localVoiceBusy = true
+        stateDotText?.text = "● $label"
+        stateDotText?.setTextColor(color)
+        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
+        bodyText?.text = text
+    }
+
+    private fun cancelPendingVoice() {
+        pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
+        pendingVoiceFlush = null
+        pendingVoiceParts.clear()
+        localVoiceBusy = false
+    }
+
+    /** Uses the exact STT/TTS providers configured in the app (not forced to Termux mic). */
+    private fun onListenClicked() {
+        val stt = activeStt()
+        val lang = activeLang()
+        when (stt) {
+            "android" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    showLocalState("MIC", "Grant microphone permission inside Vayu app.", UiPalette.amber)
+                    return
+                }
+                if (voiceEngine?.isSttAvailable() != true) {
+                    showLocalState("MIC", "Android SpeechRecognizer unavailable. Pick termux/sarvam in Voice tab.", UiPalette.amber)
+                    return
+                }
+                showLocalState("LISTENING", "Listening (android · $lang)…", UiPalette.green)
+                voiceEngine?.startListeningAndroid(
+                    lang,
+                    onResult = { heard -> mainHandler.post { queueVoiceChunk(heard) } },
+                    onStatus = { status -> mainHandler.post {
+                        if (pendingVoiceParts.isEmpty()) bodyText?.text = status
+                        if (status.startsWith("STT error") || status.startsWith("No ")) localVoiceBusy = false
+                    }},
+                )
+            }
+            "termux" -> {
+                if (TermuxBridge.isTermuxApiInstalled(this)) {
+                    showLocalState("LISTENING", "Launched termux-speech-to-text…", UiPalette.green)
+                    TermuxBridge.listenViaTermuxApi(this)
+                } else {
+                    sendCommand("listen")
+                }
+            }
+            else -> {
+                // hex / sarvam run on the daemon host unless configured to android/termux
+                sendCommand("listen")
+            }
+        }
+    }
+
+    private fun queueVoiceChunk(chunk: String) {
+        val trimmed = chunk.trim()
+        if (trimmed.isEmpty()) {
+            localVoiceBusy = false
+            return
+        }
+        val lower = trimmed.lowercase()
+        if (lower in setOf("stop", "cancel", "abort", "idle")) {
+            onIdleClicked()
+            return
+        }
+        pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
+        pendingVoiceParts.add(trimmed)
+        val combined = pendingVoiceParts.joinToString(" ")
+        showLocalState("WAIT 3s", combined, UiPalette.mint)
+
+        val flush = Runnable {
+            val prompt = pendingVoiceParts.joinToString(" ").trim()
+            pendingVoiceParts.clear()
+            pendingVoiceFlush = null
+            if (prompt.isNotEmpty()) dispatchPrompt(prompt) else localVoiceBusy = false
+        }
+        pendingVoiceFlush = flush
+        mainHandler.postDelayed(flush, TRANSCRIPT_WAIT_MS)
+    }
+
+    private fun dispatchPrompt(prompt: String) {
+        val agent = activeAgent()
+        showLocalState("THINKING", prompt, UiPalette.mint)
+        executor?.execute {
+            val res = DaemonClient.sendPrompt(endpoint, prompt, agent, token)
+            mainHandler.post {
+                localVoiceBusy = false
+                if (res.ok) {
+                    if (res.snapshot.online) lastSnapshot = res.snapshot
+                    stateDotText?.text = "● ${res.agent}"
+                    stateDotText?.setTextColor(UiPalette.green)
+                    bodyText?.text = res.reply.take(260)
+                    speakReply(res.reply)
+                } else {
+                    stateDotText?.text = "● ERROR"
+                    stateDotText?.setTextColor(UiPalette.red)
+                    bodyText?.text = res.reply.take(220)
+                }
+            }
+        }
+    }
+
+    private fun speakReply(text: String) {
+        val tts = activeTts()
+        val lang = activeLang()
+        val snippet = text.take(400)
+        when (tts) {
+            "android" -> voiceEngine?.speakAndroid(snippet, lang) {}
+            "sarvam" -> {
+                val key = activeSarvamKey()
+                if (key.isNotBlank()) voiceEngine?.speakSarvam(snippet, key, "bulbul:v4-flash", lang) {}
+            }
+            "termux" -> if (TermuxBridge.isTermuxApiInstalled(this)) TermuxBridge.speakViaTermuxApi(this, snippet, lang)
+        }
+    }
+
+    private fun onIdleClicked() {
+        cancelPendingVoice()
+        sendCommand("stop")
+    }
+
     private fun toggleCard() {
         expanded = !expanded
         cardView?.visibility = if (expanded) View.VISIBLE else View.GONE
@@ -268,25 +417,26 @@ class BubbleService : Service() {
 
     private fun renderSnapshot(snap: DaemonSnapshot) {
         lastSnapshot = snap
-        val color = if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.border
-        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
+        val agent = activeAgent()
+        val stt = activeStt()
+        val tts = activeTts()
+        metaText?.text = "$agent · $stt/$tts"
         if (snap.workers.isNotEmpty()) {
             workerBadge?.visibility = View.VISIBLE
             workerBadge?.text = snap.workers.size.toString()
-        } else {
-            workerBadge?.visibility = View.GONE
-        }
-        stateDotText?.text = if (snap.online) "● ${snap.voice}" else "● Offline"
-        stateDotText?.setTextColor(if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.muted)
-        metaText?.text = if (snap.online) "$runtimeId · ${snap.latencyMs}ms" else "$runtimeId · offline"
-        bodyText?.text = snap.text
-        if (snap.workers.isNotEmpty()) {
             workersText?.visibility = View.VISIBLE
             val shown = snap.workers.take(4).joinToString("\n") { "${it.id} (${it.agent}): ${it.status}" }
             val extra = if (snap.workers.size > 4) "\n+${snap.workers.size - 4} more" else ""
             workersText?.text = shown + extra
         } else {
+            workerBadge?.visibility = View.GONE
             workersText?.visibility = View.GONE
         }
+        if (localVoiceBusy) return
+        val color = if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.border
+        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
+        stateDotText?.text = if (snap.online) "● ${snap.voice}" else "● Offline"
+        stateDotText?.setTextColor(if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.muted)
+        bodyText?.text = snap.text
     }
 }
