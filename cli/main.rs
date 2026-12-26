@@ -15,12 +15,15 @@ use serde_json::json;
 use vayu_core::config::{Config, runtime_socket_path};
 use vayu_core::{CaptureTarget, MouseButton, Result, SafetyPolicy, VayuError, emit_error};
 use vayu_perception::{
-    cell_to_bounds, compute_dhash, encode_png, enrich_elements, render_ascii_map,
-    run_tesseract_ocr,
+    build_oa_deep_args, cell_to_bounds, compute_dhash, encode_png, enrich_elements,
+    render_ascii_map, run_rapidocr_uv, run_tesseract_ocr,
 };
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
-use vayu_voice::{phonon_synthesize_pcm, probe_providers, stt_transcribe_file, strip_markdown_for_tts, tts_synthesize};
+use vayu_voice::{
+    phonon_synthesize_pcm, probe_providers, probe_voice_adapters, stt_transcribe_file,
+    strip_markdown_for_tts, transcribe_with_whisper_cli, tts_synthesize,
+};
 
 #[derive(Parser)]
 #[command(
@@ -382,12 +385,14 @@ enum VoiceCmd {
     Status,
     /// Strip markdown/URLs while preserving Indic/Unicode scripts
     Filter { text: String },
-    /// Transcribe audio via Sarvam AI (or live mic via Termux:API when `--termux`)
+    /// Transcribe audio via Sarvam AI, whisper.cpp (`--provider whisper`), or Termux:API (`--termux`)
     Stt {
         #[arg(default_value = "")]
         file: String,
         #[arg(long)]
         termux: bool,
+        #[arg(long, default_value = "auto")]
+        provider: String,
     },
     /// Synthesize speech via Sarvam AI, Phonon, or Termux:API
     Tts {
@@ -576,11 +581,9 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
         }
         Commands::Observe { target, cell, dhash, save, ascii, deep, find, region, fields, limit, wait_text, timeout_ms, raw } => {
             let t0 = std::time::Instant::now();
-            if deep && target == "screen" && cell.is_none() {
-                let oa_out = std::process::Command::new("oa")
-                    .args(["observe", "--no-daemon", "--json"])
-                    .args(if ascii { vec!["--ascii"] } else { vec![] })
-                    .output();
+            if deep && cell.is_none() {
+                let oa_args = build_oa_deep_args(&target, ascii, find.as_deref(), region.as_deref());
+                let oa_out = std::process::Command::new("oa").args(&oa_args).output();
                 if let Ok(res) = oa_out
                     && res.status.success()
                     && let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&res.stdout)
@@ -628,7 +631,10 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 {
                     match run_tesseract_ocr(p, frame.width, frame.height) {
                         Ok(found) => elements = found,
-                        Err(e) => ocr_note = Some(e.to_string()),
+                        Err(e) => match run_rapidocr_uv(p) {
+                            Ok(found) => elements = found,
+                            Err(_) => ocr_note = Some(e.to_string()),
+                        },
                     }
                 }
                 if let Some(p) = temp_png {
@@ -900,15 +906,19 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
         }
         Commands::Voice { action } => match action {
             VoiceCmd::Status => {
-                let status = probe_providers(&cfg);
-                Ok((serde_json::to_value(status).unwrap_or(json!({})), vec![]))
+                let mut val = serde_json::to_value(probe_providers(&cfg)).unwrap_or(json!({}));
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("adapters".into(), serde_json::to_value(probe_voice_adapters()).unwrap_or(json!([])));
+                }
+                Ok((val, vec![]))
             }
             VoiceCmd::Filter { text } => {
                 let cleaned = strip_markdown_for_tts(&text);
                 Ok((json!({ "speakable": !cleaned.is_empty(), "text": cleaned }), vec![]))
             }
-            VoiceCmd::Stt { file, termux } => {
-                if termux || cfg.voice.stt_provider.eq_ignore_ascii_case("termux") {
+            VoiceCmd::Stt { file, termux, provider } => {
+                let p = provider.trim().to_ascii_lowercase();
+                if termux || p == "termux" || cfg.voice.stt_provider.eq_ignore_ascii_case("termux") {
                     let out = std::process::Command::new("termux-speech-to-text")
                         .output()
                         .map_err(|e| VayuError::Unsupported(format!("termux-speech-to-text unavailable: {e}")))?;
@@ -917,6 +927,12 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     }
                     let transcript = String::from_utf8_lossy(&out.stdout).trim().to_string();
                     Ok((json!({ "provider": "termux-api", "transcript": transcript }), vec![]))
+                } else if p == "whisper" || p == "whisper-cli" {
+                    if file.trim().is_empty() {
+                        return Err(VayuError::InvalidArgs("audio WAV path required for --provider whisper".into()));
+                    }
+                    let transcript = transcribe_with_whisper_cli(std::path::Path::new(&file), None)?;
+                    Ok((json!({ "provider": "whisper-cli", "transcript": transcript }), vec![]))
                 } else {
                     if file.trim().is_empty() {
                         return Err(VayuError::InvalidArgs("audio file path required (or pass --termux)".into()));

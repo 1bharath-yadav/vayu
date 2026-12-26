@@ -1,8 +1,14 @@
 //! Fast pure-Rust frame diffing, perceptual hashing, PNG coding, and grid/layout helpers.
 
+pub mod adapters;
 pub mod diff;
 pub mod layout;
 pub mod ocr;
+
+pub use adapters::{
+    PerceptionAdapterInfo, build_oa_deep_args, parse_rapidocr_json, probe_perception_adapters,
+    run_rapidocr_uv,
+};
 
 pub use diff::{
     TileRect, compute_dhash, decode_png, dirty_tiles, encode_png, hamming_distance, tile_hashes,

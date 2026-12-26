@@ -292,7 +292,12 @@ pub fn probe_models() -> Value {
             }
         }
     }
-    json!({ "count": found.len(), "models": found })
+    json!({
+        "count": found.len(),
+        "models": found,
+        "perception_adapters": vayu_perception::probe_perception_adapters(),
+        "voice_adapters": vayu_voice::probe_voice_adapters(),
+    })
 }
 
 /// Clean passthrough to `omarchy-automation` (`oa`) for Omarchy-specific routes.

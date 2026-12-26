@@ -122,7 +122,7 @@ vayu swarm wait <id> [--timeout 60]
 vayu swarm view <id> <name> [--clear] [title] [body]
 vayu swarm stop <id> [--force]
 vayu swarm link <from> <to>             # Pulse HUD lightning animation
-vayu voice status | filter "<text>" | stt [wav|--termux] | tts "<text>" [--out out.wav|--termux]
+vayu voice status | filter "<text>" | stt [wav|--termux|--provider whisper|sarvam] | tts "<text>" [--out out.wav|--termux]
 vayu safety rules | status | check --app X --cmd Y
 vayu config path | show | init [--force]
 vayu warm                               # Warm-pool policy & readiness

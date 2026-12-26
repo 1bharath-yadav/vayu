@@ -104,3 +104,27 @@ Pick **one** per port so they don't collide:
   XDG_RUNTIME_DIR="$TMPDIR" vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt
   ```
   (Or bind another port like `--tcp 127.0.0.1:7879` and update the endpoint in the app's **Device** tab.)
+
+---
+
+## Perception & Voice Model Adapters (by Platform)
+
+Inspect live adapter readiness anytime with:
+```bash
+vayu setup --models
+vayu voice status
+```
+
+| Adapter / Model | Linux (Intel Iris Xe / CPU) | Windows (DirectML / CPU) | Android / Termux (ARM64) | Notes |
+| --- | :---: | :---: | :---: | --- |
+| **`oa-openvino`** (`icon_detect_v3`, `omniparser_v2_icon`, `siglip2_icon`) | **Yes** (`--deep`) | — | — | Desktop `oa` bridge; forwards `--window`, `--ascii`, `--find`, `--region`. |
+| **`rapidocr-uv`** (`rapidocr-onnxruntime`) | Yes (`uv` venv) | Yes (`uv` venv) | Experimental | Runs from `~/.local/share/vayu/venv` via `uv`. Better UI text than Tesseract. |
+| **`tesseract`** | Yes | Yes | **Yes** (`pkg install tesseract`) | Zero-ML default TSV OCR fallback. |
+| **`raw-grid`** (`dhash`, `A1..H8`, `dirty_tiles`) | Yes | Yes | **Yes** | Pure Rust, zero external tools. |
+| **`whisper-cli`** (`whisper.cpp`, `ggml-*.bin`) | Yes | Yes | **Yes** (CMake/Vulkan) | Wired via `vayu voice stt file.wav --provider whisper`. |
+| **`sherpa-onnx`** (Moonshine, Whisper, Piper, Silero) | Yes (`uv` venv) | Yes (`uv` venv) | Yes (`termux-shared` / `uv`) | Best cross-platform offline speech toolkit. |
+| **`silero-vad`** (`silero_vad.onnx`) | Yes | Yes | Yes | Detected in `~/.local/share/vayu/models/` or `omarchy-automation/models/`. |
+| **`sarvam`** (`saaras:v4` / `bulbul:v4-flash`) | Yes | Yes | **Yes** | Best Telugu + English codemix with zero mobile RAM use. |
+
+### `uv` on Termux (important caveat)
+`uv` is not in Termux's default `pkg` repo and the standard `curl | sh` installer targets glibc Linux. The **Setup** tab installs `uv` cleanly using `pkg` → `pip` → `cargo install uv`, and always isolates Python packages (`sherpa-onnx`, `moonshine-tiny`, `rapidocr-onnxruntime`) inside `~/.local/share/vayu/venv` using `uv venv` / `uv pip install` (falling back to `python3 -m venv` when `uv` is not yet installed).
