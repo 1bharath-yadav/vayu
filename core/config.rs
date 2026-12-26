@@ -450,11 +450,50 @@ pub fn state_dir() -> PathBuf {
     base.join("vayu")
 }
 
+pub fn runtime_dir_from(
+    xdg_runtime: Option<std::ffi::OsString>,
+    tmpdir: Option<std::ffi::OsString>,
+    prefix: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> PathBuf {
+    for val in [xdg_runtime, tmpdir].into_iter().flatten() {
+        let p = PathBuf::from(val);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    if let Some(pref) = prefix {
+        let p = PathBuf::from(pref).join("tmp");
+        if !p.as_os_str().is_empty() && p.is_dir() {
+            return p;
+        }
+    }
+    if let Some(h) = home {
+        let p = PathBuf::from(h).join(".local/state/vayu");
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    std::env::temp_dir()
+}
+
+pub fn runtime_dir() -> PathBuf {
+    runtime_dir_from(
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var_os("TMPDIR"),
+        std::env::var_os("PREFIX"),
+        std::env::var_os("HOME"),
+    )
+}
+
+pub fn writable_temp_dir() -> PathBuf {
+    let dir = runtime_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 pub fn runtime_socket_path() -> PathBuf {
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("vayu.sock")
+    runtime_dir().join("vayu.sock")
 }
 
 #[cfg(test)]
@@ -514,5 +553,32 @@ max_keyframes = 60
         assert_eq!(parsed.swarm.backend, "auto");
         assert_eq!(parsed.voice.stt_provider, "hex");
         assert_eq!(parsed.voice.transcript_wait_sec, 3.0);
+    }
+
+    #[test]
+    fn runtime_dir_avoids_android_data_local_tmp() {
+        let p1 = runtime_dir_from(
+            Some("/run/user/1000".into()),
+            Some("/data/data/com.termux/files/usr/tmp".into()),
+            None,
+            Some("/data/data/com.termux/files/home".into()),
+        );
+        assert_eq!(p1, PathBuf::from("/run/user/1000"));
+
+        let p2 = runtime_dir_from(
+            None,
+            Some("/data/data/com.termux/files/usr/tmp".into()),
+            None,
+            Some("/data/data/com.termux/files/home".into()),
+        );
+        assert_eq!(p2, PathBuf::from("/data/data/com.termux/files/usr/tmp"));
+
+        let p3 = runtime_dir_from(
+            None,
+            None,
+            None,
+            Some("/data/data/com.termux/files/home".into()),
+        );
+        assert_eq!(p3, PathBuf::from("/data/data/com.termux/files/home/.local/state/vayu"));
     }
 }

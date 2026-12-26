@@ -13,9 +13,7 @@ pub fn socket_path() -> PathBuf {
     {
         return PathBuf::from(env);
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+    let runtime = vayu_core::config::runtime_dir();
     runtime.join("herdr").join("herdr.sock")
 }
 

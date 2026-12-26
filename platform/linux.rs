@@ -223,7 +223,7 @@ impl PlatformBackend for LinuxBackend {
             return decode_png_rgba(&Self::run("grim", &build_grim_args(region), &[])?);
         }
         if Self::has_tool("scrot") {
-            let tmp = std::env::temp_dir().join(format!("vayu-cap-{}.png", std::process::id()));
+            let tmp = vayu_core::config::writable_temp_dir().join(format!("vayu-cap-{}.png", std::process::id()));
             let run_res = Self::run("scrot", &build_scrot_args(region, &tmp.to_string_lossy()), &[]);
             let read_res = run_res.and_then(|_| std::fs::read(&tmp).map_err(VayuError::Io));
             let _ = std::fs::remove_file(&tmp);

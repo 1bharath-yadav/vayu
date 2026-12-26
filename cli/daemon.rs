@@ -655,7 +655,15 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     let _ = std::fs::write(pid_file_path(), &my_pid);
 
     let tcp_task = if !tcp_addr.is_empty() {
-        let listener = TcpListener::bind(&tcp_addr).await?;
+        let listener = TcpListener::bind(&tcp_addr).await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                VayuError::Runtime(format!(
+                    "TCP port already in use at {tcp_addr} (if `adb reverse` is active on this phone, remove it or pass --tcp 127.0.0.1:7879)"
+                ))
+            } else {
+                VayuError::Runtime(format!("failed to bind TCP {tcp_addr}: {e}"))
+            }
+        })?;
         let st = shared.clone();
         tracing::info!(addr = %tcp_addr, "vayu tcp bubble listener started (allowlisted)");
         Some(tokio::spawn(async move {
@@ -688,7 +696,12 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
         if sock_path.exists() {
             let _ = std::fs::remove_file(&sock_path);
         }
-        let listener = tokio::net::UnixListener::bind(&sock_path)?;
+        let listener = tokio::net::UnixListener::bind(&sock_path).map_err(|e| {
+            VayuError::Runtime(format!(
+                "failed to bind Unix socket at {}: {e} (set XDG_RUNTIME_DIR or TMPDIR to a writable directory)",
+                sock_path.display()
+            ))
+        })?;
         set_socket_mode_0600(&sock_path);
         tracing::info!(sock = %sock_path.display(), "vayu unix daemon started");
 

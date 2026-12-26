@@ -609,7 +609,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 let frame = backend.capture_frame(cap.clone())?;
                 let png_bytes = encode_png(&frame)?;
                 let temp_png = if save.is_none() && !raw {
-                    let p = std::env::temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
+                    let p = vayu_core::config::writable_temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
                     let _ = std::fs::write(&p, &png_bytes);
                     Some(p)
                 } else {
@@ -1053,7 +1053,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                             "running": false,
                             "socket": sock.display().to_string(),
                         }),
-                        vec!["Run `vayu daemon start --tcp 127.0.0.1:7878` to start daemon".into()],
+                        vec!["Run `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` to start daemon".into()],
                     )),
                 }
             }
