@@ -1,0 +1,20 @@
+# Vayu Experiments Log
+
+Measured record of tested grounding, voice, and runtime approaches across **Android/Termux** (`23122PCD1I`, Snapdragon `aarch64`, 7.1 GB RAM, Android 17 / HyperOS) and **Linux** (`i5-13500H` + Intel Iris Xe, Arch / Hyprland `1920×1080`) so rejected ideas are not re-tested.
+
+## Summary: Adopted vs. Rejected
+
+| Experiment | Platform | Verdict | Measured Result | Why |
+| --- | :---: | :---: | --- | --- |
+| **In-process `VayuAccessibilityService` (`127.0.0.1:7880/dump`)** | Android | **Adopted** | `/dump`: **`18.7–46.5 ms`**; `vayu observe`: **`58.0–107.3 ms`** (`0` bytes PNG) | ~32.5× faster than Tesseract OCR (`1,887.8 ms`), exact pixel bounds on Views + Jetpack Compose |
+| **Root-bounds dimension inference (`[0,0][W,H]`)** | Android | **Adopted** | `vayu observe`: **`276.8 → 58.0 ms`** (**4.77×**) | Skips spawning `adb exec-out wm size` subprocess on Fast AX fast path |
+| **`uiautomator dump /dev/tty` subprocess** | Android | **Rejected** | **`2,530 ms`**, `33` bytes (empty/suppressed on HyperOS) | Slow subprocess spawn and unreliable across OEM ROMs; replaced by Fast AX `:7880` |
+| **Tesseract OCR (`eng` TSV)** | Android | **Adopted (fallback)** | `1,320–1,887.8 ms` (`1220×2712`), noisy status-bar glyphs, misses icons | Useful only as sparse/WebView/canvas fallback via `--no-ax` or hybrid merge |
+| **`SmolVLM2-500M-Q8_0` (`llama-mtmd-cli`, `--image-max-tokens 64`)** | Android | **Semantic-only** | `19–29 s`; loops `{"x":100,"y":100}` for bboxes | Reads screen text semantically; cannot ground coordinates |
+| **`MediaProjection` `:7879` capture bridge** | Android | **Rejected** | Required per-session screen-record prompt + Android 17 IPv6 loopback trap | Replaced by Termux Self-ADB (`127.0.0.1:5555`) + Fast AX (`127.0.0.1:7880`) |
+| **`OmniParser Icons` UI toggle (`KEY_VISION_LAYERS`)** | Android | **Rejected (removed)** | No model or runner on Android/Windows; toggle had zero effect | Cosmetic-only outside Linux `oa-openvino`; replaced with honest Observe Pipeline status |
+| **`sherpa-onnx` v1.13.8 (Piper int8 + Whisper tiny int8)** | Cross-platform | **Adopted (pinned)** | TTS: `2.08–3.79 s` (RTF `0.56`); STT: **`2.07–2.60 s`** (verbatim) | Zero Python, zero daemon; **must pin v1.13.8** on Termux (`v2.0+` removed built-in `espeak-ng`) |
+| **`silero_vad.onnx` via `sherpa-onnx-vad`** | Cross-platform | **Adopted** | `< 1 s` (`2.1 MB`) | Requires 16 kHz mono WAV input |
+| **`hex` as cross-platform default** | Cross-platform | **Rejected (removed)** | Linux-desktop-only & heavy | Replaced with `sherpa-onnx` + `openai-http` + `sarvam` + `termux-api` |
+| **`omp` on native Android Termux** | Android | **Rejected** | Fails (`Unsupported platform: android-arm64`), `glibc-runner` absent | Use `codex` (`pkg install -y codex`) or `claude` (`claude-code-termux`) |
+| **Linux AT-SPI accessibility** | Linux | **Forbidden** | — | Omarchy rule: Linux strictly uses `grim` + OpenVINO + RapidOCR (`oa`) |

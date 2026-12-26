@@ -1,0 +1,383 @@
+{
+  "schema_version": 1,
+  "timestamp": "2026-12-26T11:56:08.277007+00:00",
+  "tier": "all",
+  "vayu_version": "0.5.3",
+  "vayu_bin": "target/release/vayu",
+  "git": {
+    "commit": "3681463",
+    "branch": "main",
+    "dirty": true
+  },
+  "env": {
+    "os": "Linux",
+    "release": "7.3.10-6-omarchy",
+    "machine": "x86_64",
+    "python": "3.13.17",
+    "android": false
+  },
+  "benchmarks": [
+    {
+      "name": "cli.version",
+      "ok": true,
+      "ok_count": 6,
+      "runs": 6,
+      "p50_ms": 1.75,
+      "p95_ms": 2.07,
+      "min_ms": 1.67,
+      "max_ms": 2.07,
+      "meta": {
+        "version": "0.5.3"
+      }
+    },
+    {
+      "name": "cli.status",
+      "ok": true,
+      "ok_count": 3,
+      "runs": 3,
+      "p50_ms": 4.6,
+      "p95_ms": 4.74,
+      "min_ms": 4.5,
+      "max_ms": 4.74,
+      "meta": {
+        "active_ws": "1",
+        "bin": "~/projects/vayu/target/release/vayu",
+        "daemon": "stopped",
+        "description": "Cross-platform Rust desktop automation, swarm orchestration, and floating HUD CLI",
+        "platform": "linux-hyprland",
+        "socket": "/run/user/1000/vayu.sock",
+        "swarm_backend": "tmux",
+        "swarm_workers": 0,
+        "voice_stt": "sherpa-onnx",
+        "voice_tts": "sherpa-onnx",
+        "windows": 4
+      }
+    },
+    {
+      "name": "cli.config_show",
+      "ok": true,
+      "ok_count": 6,
+      "runs": 6,
+      "p50_ms": 3.0,
+      "p95_ms": 3.14,
+      "min_ms": 2.91,
+      "max_ms": 3.14,
+      "meta": {
+        "agents": {
+          "claude": {
+            "add_dirs": [],
+            "allowed_tools": [],
+            "bare": false,
+            "disallowed_tools": [],
+            "effort": "",
+            "fallback_model": "",
+            "model": "",
+            "permission_mode": "",
+            "persist_sessions": false,
+            "tools": ""
+          },
+          "codex": {
+            "approval_policy": "",
+            "effort": "",
+            "ephemeral": false,
+            "extra_args": [],
+            "model": "",
+            "sandbox": "",
+            "service_tier": ""
+          },
+          "omp": {
+            "add_dirs": [],
+            "auto_approve": false,
+            "model": "",
+            "no_context_files": false,
+            "no_judge": false,
+            "no_rules": false,
+            "no_skills": false,
+            "no_spotlight": false,
+            "profile": "",
+            "service_tier": "",
+            "session_dir": "",
+            "thinking": "",
+            "tools": ""
+          },
+          "opencode": {
+            "auto_approve": false,
+            "cwd": "",
+            "effort": "",
+            "extra_args": [],
+            "log_level": "",
+            "mode": "",
+            "model": ""
+          }
+        },
+        "apps": {},
+        "daemon": {
+          "allow_tcp_prompt": false,
+          "auth_token": "",
+          "lease_ttl_sec": 900,
+          "tcp_bind": ""
+        },
+        "execution": {
+          "action_speed": "fast"
+        },
+        "gate": {
+          "allow_apps": [],
+          "deny_apps": [
+            "1password",
+            "bitwarden",
+            "keepassxc",
+            "pinentry"
+          ],
+          "deny_titles": [
+            "pinentry",
+            "unlock keyring",
+            "polkit",
+            "password"
+          ],
+          "deny_titles_browser": [
+            "sign in",
+            "log in",
+            "two-factor",
+            "checkout",
+            "bank"
+          ],
+          "mode": "smart",
+          "patterns": [
+            "delete",
+            "remove",
+            "send",
+            "submit",
+            "publish",
+            "purchase",
+            "sudo",
+            "rm -rf"
+          ],
+          "prompt_timeout_sec": 30,
+          "strict_exit": false
+        },
+        "hud": {
+          "emblem_size": 56
+        },
+        "lease": {
+          "min_mem_mb": 2048,
+          "ttl_sec": 900
+        },
+        "observe": {
+          "full_screen": false
+        },
+        "stream": {
+          "enabled": true,
+          "fps": 2.0,
+          "history_format": "jpeg",
+          "history_quality": 78,
+          "history_scale": "960x540",
+          "max_keyframes": 60,
+          "max_memory_mb": 16,
+          "min_diff_tiles": 1,
+          "post_turn_tail_sec": 8,
+          "strip_grid": "2x2",
+          "ttl_sec": 30
+        },
+        "swarm": {
+          "backend": "auto",
+          "default_agent": "omp",
+          "max_workers": 3,
+          "stall_sec": 300,
+          "worktree_tool": "auto"
+        },
+        "tts": {
+          "host": "127.0.0.1",
+          "port": 8880,
+          "provider": "sherpa-onnx",
+          "sarvam_language_code": "te-IN",
+          "sarvam_model": "bulbul:v4-flash",
+          "sarvam_speaker": "",
+          "voice": "default"
+        },
+        "voice": {
+          "audio_profile": "",
+          "auto_approve": false,
+          "default_backend": "omp",
+          "duplex": true,
+          "earcon": false,
+          "fallback_backend": "omp",
+          "model": "",
+          "sandbox": "false",
+          "sarvam_stt_language_code": "unknown",
+          "sarvam_stt_mode": "codemix",
+          "sarvam_stt_model": "saaras:v4",
+          "stt_language": "auto",
+          "stt_provider": "sherpa-onnx",
+          "tools": "bash",
+          "transcript_wait_sec": 3.0,
+          "vad": "auto",
+          "vad_end_prob": 0.3499999940395355,
+          "vad_start_prob": 0.6200000047683716
+        },
+        "warm": {
+          "claude": "off",
+          "codex": "lazy",
+          "omp": "warm",
+          "opencode": "off",
+          "perception": "warm",
+          "ptts": "lazy"
+        }
+      }
+    },
+    {
+      "name": "cli.voice_filter",
+      "ok": true,
+      "ok_count": 6,
+      "runs": 6,
+      "p50_ms": 2.89,
+      "p95_ms": 3.16,
+      "min_ms": 2.81,
+      "max_ms": 3.16,
+      "meta": {
+        "speakable": true,
+        "text": "Check bold code \u0c28\u0c2e\u0c38\u0c4d\u0c15\u0c3e\u0c30\u0c02"
+      }
+    },
+    {
+      "name": "cli.safety_check",
+      "ok": true,
+      "ok_count": 6,
+      "runs": 6,
+      "p50_ms": 3.05,
+      "p95_ms": 3.66,
+      "min_ms": 2.84,
+      "max_ms": 3.66,
+      "meta": {
+        "action": "allow",
+        "reason": "clean"
+      }
+    },
+    {
+      "name": "observe.default",
+      "ok": true,
+      "ok_count": 5,
+      "runs": 5,
+      "p50_ms": 5137.77,
+      "p95_ms": 5235.94,
+      "min_ms": 5077.21,
+      "max_ms": 5235.94,
+      "meta": {
+        "provider": "tesseract-tsv",
+        "capture_method": "grim",
+        "count": 66,
+        "bytes": 8294400,
+        "reported_ms": 5204.3
+      }
+    },
+    {
+      "name": "observe.raw_dhash",
+      "ok": true,
+      "ok_count": 5,
+      "runs": 5,
+      "p50_ms": 1985.77,
+      "p95_ms": 2003.64,
+      "min_ms": 1977.52,
+      "max_ms": 2003.64,
+      "meta": {
+        "provider": "raw",
+        "capture_method": "grim",
+        "count": 0,
+        "bytes": 8294400,
+        "reported_ms": 2000.6
+      }
+    },
+    {
+      "name": "observe.no_ax_ocr",
+      "ok": true,
+      "ok_count": 3,
+      "runs": 3,
+      "p50_ms": 5434.53,
+      "p95_ms": 5459.46,
+      "min_ms": 5143.44,
+      "max_ms": 5459.46,
+      "meta": {
+        "provider": "tesseract-tsv",
+        "capture_method": "grim",
+        "count": 71,
+        "bytes": 8294400,
+        "reported_ms": 5456.4
+      }
+    },
+    {
+      "name": "voice.status",
+      "ok": true,
+      "ok_count": 3,
+      "runs": 3,
+      "p50_ms": 3.17,
+      "p95_ms": 3.68,
+      "min_ms": 2.97,
+      "max_ms": 3.68,
+      "meta": {
+        "adapters": [
+          {
+            "available": false,
+            "id": "sherpa-onnx",
+            "note": "Recommended: install sherpa-onnx (zero-daemon, Linux/Windows/Android)",
+            "role": "stt+tts+vad"
+          },
+          {
+            "available": true,
+            "id": "silero-vad",
+            "note": "/home/archer/.local/share/omarchy-automation/models/silero_vad/silero_vad.onnx",
+            "role": "vad"
+          },
+          {
+            "available": false,
+            "id": "moonshine",
+            "note": "Optional fast English STT via `uv pip install useful-moonshine-onnx`",
+            "role": "stt"
+          },
+          {
+            "available": false,
+            "id": "whisper-cli",
+            "note": "Optional: whisper-cli found; add ggml-*.bin in ~/.local/share/vayu/models/",
+            "role": "stt"
+          },
+          {
+            "available": false,
+            "id": "openai-http",
+            "note": "Optional LAN/local server: Speaches, Phonon, or Ollama audio (:8880)",
+            "role": "stt+tts"
+          },
+          {
+            "available": true,
+            "id": "sarvam",
+            "note": "SARVAM_API_KEY configured (saaras:v4 / bulbul:v4-flash)",
+            "role": "stt+tts"
+          },
+          {
+            "available": false,
+            "id": "termux-api",
+            "note": "Android zero-download fallback (Termux:API)",
+            "role": "stt+tts"
+          }
+        ],
+        "audio_http_reachable": false,
+        "models_dir_found": true,
+        "sarvam_key_set": true,
+        "sherpa_available": false,
+        "stt": "sherpa-onnx",
+        "termux_api_available": false,
+        "tts": "sherpa-onnx"
+      }
+    },
+    {
+      "name": "daemon.tcp",
+      "ok": false,
+      "skipped": true,
+      "runs": 0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "min_ms": 0.0,
+      "max_ms": 0.0,
+      "meta": {
+        "reason": "daemon offline at 127.0.0.1:7878"
+      }
+    }
+  ]
+}
