@@ -55,10 +55,15 @@ echo "==> Dexing with d8 (min-api 26)"
 "$BUILD_TOOLS/d8" --min-api 26 --lib "$PLATFORM_JAR" --output "$DEX_DIR" \
   $(find "$CLASSES_DIR" -name '*.class') "$KOTLIN_STDLIB"
 
+echo "==> Embedding ops/models.json offline catalog asset"
+rm -rf "$BUILD_DIR/assets" && mkdir -p "$BUILD_DIR/assets"
+cp "$SCRIPT_DIR/../ops/models.json" "$BUILD_DIR/assets/models.json"
+
 echo "==> Linking AndroidManifest.xml + resources with aapt2"
 "$BUILD_TOOLS/aapt2" link -o "$BUILD_DIR/base.apk" \
   --manifest "$SCRIPT_DIR/AndroidManifest.xml" \
   -I "$PLATFORM_JAR" \
+  -A "$BUILD_DIR/assets" \
   "$BUILD_DIR/res.zip"
 
 echo "==> Packaging classes*.dex"

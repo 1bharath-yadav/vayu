@@ -43,11 +43,7 @@ pub fn cell_in_region(cell: &str, region: &str) -> bool {
     }
 }
 
-fn has_bin(name: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
-    })
-}
+use vayu_core::env::has_binary as has_bin;
 
 fn run_clip_write(cmd: &str, args: &[&str], data: &[u8]) -> std::io::Result<bool> {
     let mut child = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn()?;

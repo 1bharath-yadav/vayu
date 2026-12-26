@@ -12,7 +12,7 @@
 1. **Single unified Rust backend** with thin, compile-time-gated platform adapters (`PlatformBackend` trait) — no Python runtime, no duplicate `windows` or `ashpd` dependency trees, pure MIT/Apache-2.0 crates.
 2. **Different UI per surface:**
    - **Desktop (Linux / Windows):** GPU-rendered overlay via `anomalyco/rune` (pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), transparent click-through always-on-top surface (`wlr-layer-shell` on Wayland, override-redirect on X11, `WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT` on Windows), headless `--snap` PNG verification.
-   - **Android:** Lightweight native Kotlin floating bubble APK (`dev.vayu.bubble`, `SYSTEM_ALERT_WINDOW`, zero NDK bloat) connecting to the desktop `vayu` daemon over TCP/JSON-lines (with optional Phase-3 JNI bridge into `android/` Rust core + `MediaProjection` / `AccessibilityService`).
+   - **Android:** Lightweight native Kotlin floating bubble APK (`dev.vayu.bubble`, `SYSTEM_ALERT_WINDOW`, zero NDK bloat) connecting to the `vayu` daemon over TCP/JSON-lines, paired with Termux Self-ADB (`127.0.0.1:5555`) for native capture and input.
 3. **Strict `depth <= 3` from project root** for every tracked file. Standard `crates/<name>/src/lib.rs` is depth 4 and is forbidden. Instead, workspace members sit directly under repo root with flat `lib.rs` / `main.rs` entry points (`path = "lib.rs"`):
    ```text
    vayu/
@@ -22,7 +22,7 @@
    ├── core/                 # Cargo.toml, lib.rs, config.rs, protocol.rs, safety.rs, toon.rs, fsm.rs
    ├── platform/             # Cargo.toml, lib.rs, linux.rs, hyprland.rs, windows.rs, android.rs
    ├── perception/           # Cargo.toml, lib.rs, diff.rs, layout.rs, ocr.rs
-   ├── voice/                # Cargo.toml, lib.rs, vad.rs, sarvam.rs, phonon.rs, bridge.rs
+   ├── voice/                # Cargo.toml, lib.rs, adapters.rs, filter.rs, providers.rs, sarvam.rs
    ├── swarm/                # Cargo.toml, lib.rs, registry.rs, herdr.rs, tmux.rs, worktree.rs
    ├── cli/                  # Cargo.toml, main.rs, daemon.rs, commands.rs
    ├── ui/                   # Cargo.toml, main.rs, hud.rs, swarm_view.rs (anomalyco/rune)
@@ -69,7 +69,7 @@ pub trait PlatformBackend: Send + Sync {
 ```
 - **Linux (`platform/linux.rs` + `platform/hyprland.rs`):** Auto-detects `HYPRLAND_INSTANCE_SIGNATURE` → fast-path `UnixStream` IPC (`j/clients`, `dispatch focuswindow`, `dispatch workspace`, `grim` / `ydotool` / `wtype`); falls back cleanly to generic Wayland/X11 (`ashpd` / `wtype` / `xdotool` / `scrot`) and reports clear structured errors when tools are unavailable.
 - **Windows (`platform/windows.rs`):** Uses `windows-sys` (`0.101`) under `[target.'cfg(target_os = "windows")'.dependencies]` (`EnumWindows`, `SetForegroundWindow`, `SendInput`, `BitBlt` screen capture) behind `#[cfg(target_os = "windows")]`, while Linux-only deps live under `[target.'cfg(target_os = "linux")'.dependencies]` — passes `cargo check --target x86_64-pc-windows-gnu` cleanly on Linux without `windows 0.61` duplication.
-- **Android (`platform/android.rs`):** Thin adapter defining the JSON-over-TCP bubble protocol (`state`, `swarm`, `swarm_link`, `cmd`) and ADB/Waydroid helper hooks; Phase 3 can swap in JNI `MediaProjection` + `AccessibilityService`.
+- **Android (`platform/android.rs`):** Native Termux adapter routing capture/input through Termux Self-ADB (`127.0.0.1:5555`), Shizuku (`rish`), or `su -c` with zero `MediaProjection` permission layer.
 
 ### 3.2 Unified Config (`core/config.rs`) & TOON Output (`core/toon.rs`)
 - Preserves `[gate]`, `[execution]`, `[observe]`, `[warm]`, `[swarm]`, `[lease]`, `[voice]`, `[tts]`, and `[apps.<name>]` from `omarchy-automation` with env-var precedence (`VAYU_*` > `config.toml` > defaults).
@@ -77,7 +77,7 @@ pub trait PlatformBackend: Send + Sync {
 
 ### 3.3 Unified Voice FSM (`core/fsm.rs` + `voice/`)
 - Strict 6-state validated FSM (`IDLE`, `LISTENING`, `RECORDING`, `PROCESSING`, `SPEAKING`, `ERROR`) with `phase`, `ducked`, `turn_id`, monotonic `seq`, and explicit `transition()` error rejection on illegal jumps (fixing `omarchy-automation`'s ad-hoc state writes structurally at the type level).
-- Providers: `sarvam` (HTTP `speech-to-text` + streaming `linear16` TTS, reading `SARVAM_API_KEY` from env/`~/.env`) and local `phonon` / `hex` adapters, plus Unicode/Indic-safe `strip_markdown_for_tts()` & `is_speakable_text()`.
+- Providers: `sherpa-onnx` (primary cross-platform STT + TTS + VAD: Parakeet/Whisper int8, Kokoro-82M, Piper `te_IN`), `openai-http` (single `/v1/audio/speech` client for Speaches, Phonon, Ollama audio, or LAN daemons), `sarvam` (Telugu + English codemix cloud), `termux-api` (Android fallback), and optional `whisper-cli`, plus Unicode/Indic-safe `strip_markdown_for_tts()` & `is_speakable_text()`. (`hex` removed from `vayu` as heavy/Linux-only.)
 
 ### 3.4 Perception (`perception/`)
 - Pure-Rust fast CPU primitives: `tile_hashes()` (SHA-free fast FNV-1a 32×32 tiles), `dirty_tiles()`, `compute_dhash()`, `render_ascii_map()` (`A1..H8` grid cells), and neighbor enrichment.

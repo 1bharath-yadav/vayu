@@ -29,6 +29,17 @@ jobs:
           fi
       - name: Syntax check ops helper scripts
         run: bash -n ops/*.sh mobile/build.sh
+      - name: Validate ops/models.json catalog schema
+        run: |
+          jq -e '
+            (.runtimes | length > 0) and
+            (.models | length > 0) and
+            ((.runtimes | map(.id) | length) == (.runtimes | map(.id) | unique | length)) and
+            ((.models | map(.id) | length) == (.models | map(.id) | unique | length)) and
+            (.runtimes | all(.id and .group and .title and .badge and .size and .kind and .probe_bin and .install_cmd)) and
+            (.models | all(.id and .runtime and .kind and .label and .size and .match and .install_cmd)) and
+            ((.runtimes | map(.id)) as $rt | .models | all(.runtime as $r | $rt | index($r) != null))
+          ' ops/models.json > /dev/null
       - name: Run workspace unit tests
         run: cargo test --workspace
       - name: Verify SKILL.md stays in sync with CLI
@@ -53,3 +64,26 @@ jobs:
             libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev
       - name: Check vayu-ui
         run: cargo check --manifest-path ui/Cargo.toml
+
+  android-apk:
+    name: Android APK build check (zero-Gradle)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-33 build-tools;34.0.0"
+      - name: Install Kotlin compiler
+        run: |
+          KVER="2.1.20"
+          curl -fsSL "https://github.com/JetBrains/kotlin/releases/download/v${KVER}/kotlin-compiler-${KVER}.zip" -o /tmp/kotlin.zip
+          sudo unzip -q /tmp/kotlin.zip -d /opt
+          sudo ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc
+          echo "KOTLIN_HOME=/opt/kotlinc" >> "$GITHUB_ENV"
+          rm -f /tmp/kotlin.zip
+      - name: Build Android APK
+        run: bash mobile/build.sh

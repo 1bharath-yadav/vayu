@@ -32,16 +32,6 @@ data class DaemonSnapshot(
     }
 }
 
-data class RuntimeSpec(
-    val id: String,
-    val title: String,
-    val androidMode: String,
-    val remoteBridge: String,
-    val installCmd: String,
-    val launchCmd: String,
-    val note: String,
-)
-
 data class GpuCapabilities(
     val abi: String,
     val sdkInt: Int,

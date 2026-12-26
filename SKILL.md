@@ -1,72 +1,73 @@
 ---
 name: vayu
-description: Cross-platform desktop automation, window/workspace control, grounded OCR & OpenVINO observation, safety-gated input, batch macros, multi-agent swarm orchestration, voice STT/TTS, and floating HUD daemon via the `vayu` AXI CLI.
+description: Cross-platform automation CLI, grounded screen observation, safety-gated input, batch macros, voice STT/TTS, daemon RPC, and agent delegation via `vayu` (AXI). Load the matching platform skill in `.agents/` before OS-specific actions.
 ---
 
-# Vayu CLI (AXI)
+# Vayu CLI (Cross-Platform Core)
 
-Run `vayu` with no arguments for a compact live dashboard (`bin`, `platform`, `daemon`, `windows`, `swarm`, `voice`, and next-step hints).
+Run `vayu` with no arguments for a compact live dashboard (`bin`, `platform`, `daemon`, `swarm`, `voice`, and next-step hints).
 
-## Autonomous Exploration (Unfamiliar Apps)
+## Load Your Platform Skill First
 
-When a task involves an unfamiliar app, dialog, or workflow, **explore and complete it end-to-end instead of stopping to ask "can I do X next?"**:
-1. Run `vayu observe --ascii` (or `--deep --ascii` / `--raw --save`) and `vayu commands` to map the current screen.
-2. Check which inference/perception adapters exist (`vayu setup --models`) and use the platform's own stack — never assume OpenVINO exists on Android or Windows.
-3. Try keyboard shortcuts first, then click/type/scroll using grounded element coordinates; verify state changes after each step (`--dhash`, `--wait-text`, or re-observe).
-4. Stop and ask the user **only** for destructive/irreversible actions, missing credentials/payments, or explicit safety-gate prompts.
+Check the `platform` field from `vayu` (or `vayu status`) and read **only** the matching companion skill for platform-specific capture, input, shortcuts, adapters, and limits:
 
-## Platform-Aware Inference & Adapters
+- **Linux (`linux-hyprland` / `linux-wayland` / `linux-x11`):** [`.agents/vayu-linux/SKILL.md`](.agents/vayu-linux/SKILL.md)
+- **Windows (`windows`):** [`.agents/vayu-windows/SKILL.md`](.agents/vayu-windows/SKILL.md)
+- **Android / Termux (`android`):** [`.agents/vayu-android/SKILL.md`](.agents/vayu-android/SKILL.md)
 
-- **Linux (Intel Iris Xe / CPU):** `oa-openvino` (`--deep`), `rapidocr-uv`, `tesseract`, `llama-mtmd-vlm`.
-- **Windows:** `rapidocr-uv` (DirectML/CPU), `tesseract`, `llama-mtmd-vlm` (Vulkan/DirectML/CPU).
-- **Android / Termux:** `MediaProjection` (`127.0.0.1:7879`) or Shizuku `rish`, `tesseract`, and `llama.cpp` GGUF VLM (`llama-mtmd-cli` + `mmproj*.gguf`, Vulkan/OpenCL/NEON). No OpenVINO on Android.
+Never assume one platform's binaries, window APIs, or inference stack exist on another.
 
-## Keyboard Shortcuts First
+## Autonomous Exploration (All Platforms)
 
-Prefer `vayu act combo <chord>` / `vayu act press <key>` over GUI observation and clicking wherever a standard shortcut applies:
-- **Browser:** `ctrl+t` new tab, `ctrl+l` address bar, `ctrl+w` close tab, `ctrl+shift+t` reopen tab, `ctrl+tab` / `ctrl+shift+tab` switch tab, `ctrl+r` reload, `ctrl+f` find, `alt+left` / `alt+right` back/forward.
-- **Editing & General:** `ctrl+a` select all, `ctrl+c` / `ctrl+v` / `ctrl+x` copy/paste/cut, `ctrl+z` / `ctrl+shift+z` undo/redo, `ctrl+s` save, `Enter` confirm, `Escape` cancel/dismiss.
-- **Desktop:** `super+x` Spotlight launcher, `vayu window focus <id>` focus window, `vayu workspace switch <n>` switch workspace.
+When a task involves an unfamiliar app, dialog, or workflow, **explore and finish it end-to-end instead of asking "can I do X next?"**:
+1. Run `vayu setup --models` to see which perception and voice adapters are actually installed here.
+2. Run `vayu observe --ascii` (or `--raw --save out.png`) to ground the current screen.
+3. Prefer keyboard shortcuts (`vayu act combo` / `vayu act press`) before clicking coordinates.
+4. Execute one step, then verify state change (`--dhash`, `--wait-text`, or re-observe).
+5. Stop and ask the user **only** for destructive/irreversible actions, missing credentials/payments, or explicit safety-gate denials.
 
-## Common Commands
+## Keyboard Shortcuts First (Universal)
+
+- **Editing:** `ctrl+a` select all, `ctrl+c` copy, `ctrl+v` paste, `ctrl+x` cut, `ctrl+z` undo, `ctrl+shift+z` redo, `ctrl+s` save.
+- **Navigation:** `Enter` confirm, `Escape` cancel/dismiss, `Tab` next field, `ctrl+f` find.
+- **Browser:** `ctrl+t` new tab, `ctrl+l` address bar, `ctrl+w` close tab, `ctrl+r` reload.
+
+## Cross-Platform Commands
+
+These commands exist on **Linux, Windows, and Android/Termux** (see platform skills for backend requirements & OS-only extras):
 
 ```bash
 vayu                                    # Compact live home dashboard
-vayu commands [--group G]               # Discover Omarchy routes (via oa)
-vayu run "<route>" -- <args>            # Run native Omarchy route (via oa)
-vayu windows [--fields id,app] [--limit 50]
-vayu workspace active | switch <target>
-vayu window focus|close|move <id> [ws] [--follow]
-vayu observe [--target screen|window:<id>] [--cell A1..H8] [--region A1:C4] [--find text] [--dhash] [--ascii] [--deep] [--wait-text T] [--raw] [--save out.png] [--fields id,label,cell] [--limit 60]
-vayu act click|dblclick <x> <y> [--button left|right|middle] [--yes]
-vayu act paste "<text>" [--yes]         # Clipboard save/restore + Ctrl+v
-vayu act combo <ctrl+l|super+x> [--yes] # Safety-gated key combo
-vayu act run --file macro.json          # Batch normalized JSON actions
-vayu annotate <args...>                 # Wayscriber overlay (via oa)
-vayu swarm server [--ensure]            # Active backend (auto: herdr or tmux)
-vayu swarm ls [--fields id,agent,status]
-vayu swarm spawn <id> --task "<desc>" [--agent omp] [--repo .]
-vayu swarm peek <id> [--lines 40] [--full]
-vayu swarm send <id> "<text>"
-vayu swarm keys <id> <Enter|C-c|Escape>
-vayu swarm wait <id> [--timeout 60]
-vayu swarm view <id> <name> [--clear] [title] [body]
-vayu swarm stop <id> [--force]
-vayu swarm link <from> <to>             # Pulse HUD lightning animation
-vayu voice status | filter "<text>" | stt [wav|--termux|--provider whisper|sarvam] | tts "<text>" [--out out.wav|--termux]
-vayu safety rules | status | check --app X --cmd Y
+vayu status                             # Platform, daemon, and readiness summary
 vayu config path | show | init [--force]
 vayu warm                               # Warm-pool policy & readiness
-vayu stream [status|timeline|strip]     # Ring-buffer stream settings / oa bridge
+vayu stream [status|timeline|strip]     # Frame ring-buffer status
+vayu observe [--target screen|window:<id>] [--cell A1..H8] [--region A1:C4] [--find text] [--dhash] [--ascii] [--deep] [--wait-text T] [--raw] [--no-ax] [--save out.png] [--fields id,label,cell] [--limit 60]
+vayu act click|dblclick <x> <y> [--button left|right|middle] [--yes]
+vayu act drag <x1> <y1> <x2> <y2> [--yes]
+vayu act scroll <x> <y> --dx N --dy N
+vayu act type "<text>" [--yes]
+vayu act press <key> [--yes]
+vayu act combo <mod+key> [--yes]        # e.g. ctrl+l, ctrl+a
+vayu act paste "<text>" [--yes]         # Clipboard save/restore + paste
+vayu act run --file macro.json          # Batch normalized JSON actions (--stdin supported)
+vayu voice status | filter "<text>" | stt [wav|--provider whisper|sarvam] | tts "<text>" [--out out.wav]
+vayu safety rules | status | check --app X --cmd Y
 vayu audit [tail|compile] [--limit 20]  # Audit log & macro compiler
 vayu daemon start [--tcp 127.0.0.1:7878] [--allow-prompt] | stop | status | abort | interrupt | steer "<note>"
-vayu ask "<prompt>" [--agent codex|omp|claude|opencode] [--timeout 120]
+vayu ask "<prompt>" [--agent codex|claude|opencode|omp] [--timeout 120]
 vayu hud status | listen | stop | show | hide | toggle
-vayu setup [--claude] [--codex] [--opencode] [--systemd] [--hypr] [--models] [--check]
+vayu setup [--claude] [--codex] [--opencode] [--models] [--check]
+vayu skill [--check SKILL.md]
 ```
+
+## Cross-Platform Voice & Perception Stack
+
+- **Voice:** `sherpa-onnx` (primary local STT + TTS + VAD), `silero-vad` (always-on speech activity), `openai-http` (`/v1/audio/{transcriptions,speech}`), `sarvam` (cloud Indic/codemix), `moonshine`, optional `whisper-cli`.
+- **Perception:** `raw-grid` (`dhash`, `A1..H8`, `dirty_tiles`, pure Rust), `tesseract` (TSV OCR), `rapidocr-uv`, `llama-mtmd-vlm` (`llama-mtmd-cli` + `mmproj*.gguf`).
 
 ## Contract
 
 - Default stdout is compact **TOON**; pass `--json` for machine JSON.
 - Exit codes: `0` success (including idempotent no-ops), `1` runtime error, `2` usage/flag error.
-- Desktop TCP (`--tcp`) is strictly restricted to allowlisted bubble methods (`state`, `swarm`, `listen`, `stop`, `hide`, `show`, `ping`).
+- TCP RPC (`--tcp`) permits only allowlisted bubble methods (`state`, `swarm`, `listen`, `stop`, `hide`, `show`, `ping`, `reset_session`, `get_history`); `prompt` requires `--allow-prompt` or a bearer token.

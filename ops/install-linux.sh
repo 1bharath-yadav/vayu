@@ -161,8 +161,22 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+install_platform_skills() {
+  local raw_base="https://raw.githubusercontent.com/${REPO}/main"
+  local skills_dir="${HOME}/.agents/skills"
+  mkdir -p "${skills_dir}/vayu" "${skills_dir}/vayu-linux"
+  curl -fsSL "${raw_base}/SKILL.md" 2>/dev/null \
+    | sed 's|\.agents/vayu-linux/SKILL\.md|../vayu-linux/SKILL.md|g' \
+    > "${skills_dir}/vayu/SKILL.md" || { rm -f "${skills_dir}/vayu/SKILL.md"; return 0; }
+  curl -fsSL "${raw_base}/.agents/vayu-linux/SKILL.md" 2>/dev/null \
+    | sed 's|\.\./\.\./SKILL\.md|../vayu/SKILL.md|g' \
+    > "${skills_dir}/vayu-linux/SKILL.md" || { rm -f "${skills_dir}/vayu-linux/SKILL.md"; return 0; }
+  echo "skills: vayu, vayu-linux (${skills_dir})"
+}
+
 if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
   echo "vayu ${VER} is already installed (use --update to reinstall)."
+  install_platform_skills
   exit 0
 fi
 
@@ -171,6 +185,7 @@ if [[ "$METHOD" == "auto" ]]; then
   if command -v pacman >/dev/null 2>&1 && pacman -Q vayu-bin >/dev/null 2>&1; then
     echo "vayu-bin is managed by pacman (installed: ${CUR:-unknown}, latest: ${VER})."
     echo "Update via AUR/pacman, or pass --method tarball to install into ${BIN_DIR}."
+    install_platform_skills
     exit 0
   elif [[ "$EXISTING_PATH" == *"/.local/share/mise/"* ]]; then
     METHOD="mise"
@@ -184,6 +199,8 @@ case "$METHOD" in
   deb)     install_via_deb ;;
   mise)    install_via_mise ;;
 esac
+
+install_platform_skills
 
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"

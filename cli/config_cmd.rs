@@ -54,7 +54,8 @@ pub fn handle_warm_status(cfg: &Config) -> Value {
         "claude": cfg.warm.claude,
         "ptts": cfg.warm.ptts,
         "perception": cfg.warm.perception,
-        "phonon_reachable": vp.phonon_reachable,
+        "sherpa_available": vp.sherpa_available,
+        "audio_http_reachable": vp.audio_http_reachable,
         "models_dir_found": vp.models_dir_found,
         "sarvam_key_set": vp.sarvam_key_set,
     })

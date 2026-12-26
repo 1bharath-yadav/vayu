@@ -2,6 +2,7 @@
 
 pub mod adapters;
 pub mod diff;
+pub mod fusion;
 pub mod layout;
 pub mod ocr;
 
@@ -15,4 +16,8 @@ pub use diff::{
     TileRect, compute_dhash, decode_png, dirty_tiles, encode_png, hamming_distance, tile_hashes,
 };
 pub use layout::{UiElement, bounds_to_cell, cell_to_bounds, render_ascii_map, resolve_model_path};
+pub use fusion::{
+    is_ax_sparse, merge_ax_and_vision, parse_accessibility_payload, parse_android_bounds,
+    parse_android_uiautomator_xml, parse_windows_uia_json,
+};
 pub use ocr::{GroundedElement, enrich_elements, parse_tesseract_tsv, run_tesseract_ocr};

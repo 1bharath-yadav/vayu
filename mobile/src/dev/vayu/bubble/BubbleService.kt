@@ -53,7 +53,7 @@ class BubbleService : Service() {
 
     private var endpoint: String = DaemonClient.DEFAULT_ENDPOINT
     private var token: String = ""
-    private var runtimeId: String = "omp"
+    private var runtimeId: String = "codex"
     private var expanded: Boolean = false
     private var localVoiceBusy: Boolean = false
     private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
@@ -310,8 +310,11 @@ class BubbleService : Service() {
                 }
             }
             else -> {
-                // hex / sarvam run on the daemon host unless configured to android/termux
-                sendCommand("listen")
+                if (!lastSnapshot.online) {
+                    showLocalState("OFFLINE", "$stt runs on daemon host (offline).", UiPalette.amber)
+                } else {
+                    sendCommand("listen")
+                }
             }
         }
     }
@@ -410,7 +413,7 @@ class BubbleService : Service() {
 
     private fun sendCommand(method: String) {
         executor?.execute {
-            val snap = DaemonClient.send(endpoint, method, token, "btn-$method")
+            val snap = DaemonClient.send(endpoint, method, token, "btn-$method", agent = activeAgent())
             mainHandler.post { renderSnapshot(snap) }
         }
     }

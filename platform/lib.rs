@@ -22,6 +22,10 @@ pub use windows::WindowsBackend;
 /// Thin, synchronous platform contract implemented by each OS adapter.
 pub trait PlatformBackend: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Active screenshot transport used by this platform backend (reported by `vayu observe`).
+    fn capture_method(&self) -> &'static str {
+        "native"
+    }
     fn list_windows(&self) -> Result<Vec<WindowInfo>>;
     fn active_workspace(&self) -> Result<Option<String>>;
     fn focus_window(&self, id: &str) -> Result<()>;
@@ -36,6 +40,12 @@ pub trait PlatformBackend: Send + Sync {
     fn press_key(&self, key: &str) -> Result<()>;
     fn key_combo(&self, mods: &[&str], key: &str) -> Result<()>;
     fn display_size(&self) -> Result<(u32, u32)>;
+    /// Optional OS accessibility tree dump `(format, payload)` for hybrid grounding.
+    /// Android returns `("android-xml", xml)`, Windows returns `("windows-uia-json", json)`.
+    /// Intentionally returns `Ok(None)` on Linux (never invokes AT-SPI).
+    fn dump_accessibility_raw(&self) -> Result<Option<(String, String)>> {
+        Ok(None)
+    }
 }
 
 /// Select the default backend for the current target OS.

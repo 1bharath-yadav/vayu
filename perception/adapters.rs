@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+use vayu_core::env::{
+    find_binary as find_bin, has_binary as has_bin, model_roots, vayu_venv_python, venv_has_module,
+};
 use vayu_core::{Result, VayuError};
 
 use crate::layout::{UiElement, resolve_model_path};
@@ -17,61 +20,6 @@ pub struct PerceptionAdapterInfo {
     pub available: bool,
     pub accelerator: String,
     pub note: String,
-}
-
-fn find_bin(name: &str) -> Option<PathBuf> {
-    let mut cands = Vec::new();
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            cands.push(dir.join(name));
-        }
-    }
-    if let Some(prefix) = std::env::var_os("PREFIX") {
-        cands.push(PathBuf::from(prefix).join("bin").join(name));
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        cands.push(PathBuf::from(home).join(".local/bin").join(name));
-    }
-    cands.into_iter().find(|p| p.is_file())
-}
-
-fn has_bin(name: &str) -> bool {
-    find_bin(name).is_some()
-}
-
-pub fn vayu_venv_python() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let unix = home.join(".local/share/vayu/venv/bin/python");
-    if unix.is_file() {
-        return Some(unix);
-    }
-    let win = home.join(".local/share/vayu/venv/Scripts/python.exe");
-    if win.is_file() {
-        return Some(win);
-    }
-    None
-}
-
-fn venv_has_module(module: &str) -> bool {
-    let Some(py) = vayu_venv_python() else {
-        return false;
-    };
-    Command::new(py)
-        .args(["-c", &format!("import {module}")])
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
-fn model_roots() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return Vec::new();
-    };
-    vec![
-        home.join(".local/share/vayu/models"),
-        home.join("models"),
-        home.join(".local/share/llama.cpp/models"),
-        home.join(".local/share/omarchy-automation/models"),
-    ]
 }
 
 /// Find a `(model.gguf, mmproj*.gguf)` pair across standard local model directories.
@@ -365,6 +313,10 @@ pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Ve
     })?;
     let prompt = "List visible interactive UI controls as strict JSON array only: \
                   [{\"label\":\"text\",\"box\":[x1,y1,x2,y2]}] using 0-1000 normalized coords.";
+    let max_tokens = std::env::var("VAYU_VLM_MAX_TOKENS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| if cfg!(target_os = "android") { "64" } else { "256" }.into());
     let out = Command::new(bin)
         .arg("-m")
         .arg(model)
@@ -372,7 +324,7 @@ pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Ve
         .arg(mmproj)
         .arg("--image")
         .arg(png_path)
-        .args(["-n", "384", "--temp", "0", "--no-display-prompt", "-p", prompt])
+        .args(["--image-max-tokens", &max_tokens, "-t", "4", "-n", "384", "--temp", "0", "-p", prompt])
         .output()
         .map_err(VayuError::Io)?;
     if !out.status.success() {
@@ -443,10 +395,10 @@ mod tests {
 
     #[test]
     fn parses_vlm_normalized_and_fenced_json() {
-        let raw = "```json\n[{\"label\":\"Allow Screen\",\"box\":[100,500,400,560]}]\n```";
+        let raw = "```json\n[{\"label\":\"Self-ADB\",\"box\":[100,500,400,560]}]\n```";
         let elems = parse_vlm_elements_json(raw, 1200, 2000).unwrap();
         assert_eq!(elems.len(), 1);
-        assert_eq!(elems[0].label, "Allow Screen");
+        assert_eq!(elems[0].label, "Self-ADB");
         assert_eq!((elems[0].x, elems[0].y, elems[0].w, elems[0].h), (120, 1000, 360, 120));
         assert_eq!(elems[0].source, "llama-mtmd-vlm");
     }

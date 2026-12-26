@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.vayu.bubble"
-    android:versionCode="8"
-    android:versionName="0.5.2">
+    android:versionCode="9"
+    android:versionName="0.5.3">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -11,8 +11,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
 
@@ -46,8 +46,23 @@
             android:exported="false" />
 
         <service
-            android:name=".ScreenCaptureService"
-            android:foregroundServiceType="mediaProjection"
+            android:name=".VayuAccessibilityService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service" />
+        </service>
+
+        <receiver
+            android:name=".TermuxProbeReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".AdbPairReceiver"
             android:exported="false" />
     </application>
 </manifest>

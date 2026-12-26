@@ -4,25 +4,31 @@ This page lists which `vayu` commands work natively on each platform, what requi
 
 ## Feature Matrix
 
-| Command / Feature | Linux (Hyprland) | Linux (Wayland/X11) | Windows | Android / Termux (unprivileged) | Android / Termux (Shizuku `rish` or root `su`) |
+| Command / Feature | Linux (Hyprland) | Linux (Wayland/X11) | Windows | Android / Termux (unprivileged) | Android / Termux (Self-ADB `:5555`, Shizuku `rish`, or root `su`) |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | `vayu status` / `config` / `warm` / `stream status` | Yes | Yes | Yes | Yes | Yes |
 | `vayu daemon start` (Unix socket + TCP) | Yes | Yes | TCP | Yes (`$TMPDIR/vayu.sock`) | Yes (`$TMPDIR/vayu.sock`) |
-| `vayu ask` (`codex`, `omp`, `claude`, `opencode`) | Yes | Yes | Yes | Yes | Yes |
+| `vayu ask` (`codex`, `claude`, `opencode`, `omp`) | Yes | Yes | Yes | Yes (`omp` desktop-only) | Yes (`omp` desktop-only) |
 | `vayu daemon` `"prompt"` RPC (`--allow-prompt` / token) | Yes | Yes | Yes | Yes | Yes |
-| `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim`) | Yes (`grim`/`scrot`) | Yes (GDI) | No (OS blocked) | **Yes** (`screencap -p`) |
-| `vayu observe --ascii` (OCR grounding) | Yes (`tesseract`) | Yes (`tesseract`) | Yes (`tesseract`) | No (OS blocked) | **Yes** (with `tesseract`) |
-| `vayu act click/drag/scroll/type/press/combo` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input` cmd) |
-| `vayu act paste` (clipboard) | Yes (`wl-copy`) | Yes (`xclip`) | Partial | Yes (`termux-api`) | Yes (`termux-api`) |
+| `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim`) | Yes (`grim`/`scrot`) | Yes (`gdi`) | No (OS blocked) | **Yes** (`screencap -p`) |
+| `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | No (OS blocked) | **Yes** (`ax-android` `uiautomator` + `tesseract` hybrid) |
+| `vayu observe --deep` (VLM grounding fallback) | Yes (`oa-openvino` / `llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | No (OS blocked) | **Yes** (`llama-mtmd-vlm`, semantic only on 500M) |
+| `vayu act click / dblclick / drag` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input tap/swipe`; right-click = long-press) |
+| `vayu act scroll` (2D `dx`/`dy`) | Yes (`ydotool`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input swipe` horizontal + vertical) |
+| `vayu act type` (multi-line) | Yes (`wtype`/`ydotool`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input text` + Enter `66` on `\n`) |
+| `vayu act press / combo` | Yes (`ydotool`/`wtype`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`keyevent` + `keycombination`; `ctrl+c/v/x` native) |
+| `vayu act paste` (clipboard save/restore) | Yes (`wl-copy`) | Yes (`xclip`) | Partial | Clipboard only (`termux-api`) | **Yes** (`termux-api` + `KEYCODE_PASTE` `279`) |
+| `vayu act run` (JSON batch macros) | Yes | Yes | Yes | No (OS blocked) | **Yes** (same `act` primitives) |
 | `vayu windows` / `workspace` / `window` | Yes (IPC) | Yes (`wmctrl`) | Yes (Win32) | No | No |
 | `vayu swarm` (`herdr` / `tmux` + git worktrees) | Yes | Yes | No | Yes (`tmux`) | Yes (`tmux`) |
-| `vayu voice` (Sarvam / Phonon / Termux:API) | Yes | Yes | Partial | Yes (`termux-api`/Sarvam) | Yes (`termux-api`/Sarvam) |
+| `vayu voice` (`sherpa-onnx` / `openai-http` / Sarvam / Termux:API) | Yes | Yes | Yes | Yes (`termux-api`/`sherpa-onnx`/Sarvam) | Yes (`termux-api`/`sherpa-onnx`/Sarvam) |
 | `vayu safety` / `audit` / `skill` / `setup` | Yes | Yes | Yes | Yes | Yes |
 | Desktop HUD (`vayu-ui`) | Yes (layer-shell) | Yes (X11) | Planned | Use Android APK | Use Android APK |
 | Android Bubble & Chat APK (`dev.vayu.bubble`) | — | — | — | Yes | Yes |
-| `vayu commands` / `run` / `annotate` / `--deep` | Yes (via `oa`) | — | — | — | — |
+| `vayu commands` / `run` / `annotate` (Wayscriber) | Yes (via `oa`) | — | — | — | — |
+| `oa act handwrite / math / draw` (canvas strokes) | Yes (via `oa`) | — | — | — | — |
 
-> **Note:** Android does not expose desktop window lists or workspace switching to Termux, even with Shizuku or root. Use `vayu observe` + `vayu act` instead of `vayu windows` on Android.
+> **Note:** Android does not expose desktop window lists, workspace switching, or Wayscriber/canvas drawing (`commands`, `run`, `annotate`, `handwrite`, `math`, `draw`). Use `vayu observe` + `vayu act` (including `click`, `dblclick`, right-click long-press, `drag`, 2D `scroll`, multi-line `type`, `press`, `combo`, `paste`, and `run` batch macros) instead of `vayu windows` on Android.
 
 ---
 
@@ -60,10 +66,11 @@ This page lists which `vayu` commands work natively on each platform, what requi
 
 ### 3. Enable `vayu observe` on Android (3 options)
 
-**Option A — Built-in Android Screen Capture permission (`MediaProjection`, easiest, no root/Shizuku):**
-1. Open the **Vayu** app → **Device** tab → tap **Allow Screen**.
-2. Approve the standard Android screen-recording prompt (**Start now** / **Entire screen**).
-3. `ScreenCaptureService` runs a loopback-only PNG server on `127.0.0.1:7879` — `vayu observe` reads it automatically (add `pkg install -y tesseract` for OCR labels).
+**Option A — Termux Self-ADB (`127.0.0.1:5555`, recommended, zero extra apps):**
+1. Open the **Vayu** app → **Device** tab → tap **Setup** (switches to **Listening…** + **Dev Options** button).
+2. Tap **Dev Options** → **Wireless debugging → Pair device with pairing code** and enter **only the 6-digit code** in the notification shade.
+3. Vayu pairs, connects, pins `adb tcpip 5555`, and disables the Phantom Process Killer automatically (**Connected**; `vayu observe` + `vayu act` both work until reboot).
+4. **Xiaomi / HyperOS:** enable **USB debugging (Security settings)** in Developer Options for `vayu act` taps.
 
 **Option B — Shizuku (no root; also enables `vayu act` taps/swipes):**
 - **Shizuku guide:** <https://shizuku.rikka.app/guide/setup/>
@@ -89,10 +96,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
   ```bash
   curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash
   ```
-- **Oh My Pi (`omp`):**
-  ```bash
-  pkg install -y glibc-repo && pkg update -y && pkg install -y glibc-runner nodejs-lts git && npm i -g omp-termux
-  ```
+- **Oh My Pi (`omp`):** Desktop-only (`omp` is unsupported on native `android-arm64`; use `codex` or `claude` in Termux).
 
 ### 5. Desktop Daemon vs. Local Termux Daemon (Port `7878`)
 Pick **one** per port so they don't collide:
@@ -130,10 +134,27 @@ vayu voice status
 | **`rapidocr-uv`** (`rapidocr-onnxruntime`) | Yes (`uv` venv) | Yes (`uv` venv) | Experimental | Runs from `~/.local/share/vayu/venv` via `uv`. Better UI text than Tesseract. |
 | **`tesseract`** | Yes | Yes | **Yes** (`pkg install tesseract`) | Zero-ML default TSV OCR fallback. |
 | **`raw-grid`** (`dhash`, `A1..H8`, `dirty_tiles`) | Yes | Yes | **Yes** | Pure Rust, zero external tools. |
-| **`whisper-cli`** (`whisper.cpp`, `ggml-*.bin`) | Yes | Yes | **Yes** (CMake/Vulkan) | Wired via `vayu voice stt file.wav --provider whisper`. |
-| **`sherpa-onnx`** (Moonshine, Whisper, Piper, Silero) | Yes (`uv` venv) | Yes (`uv` venv) | Yes (`termux-shared` / `uv`) | Best cross-platform offline speech toolkit. |
+| **`sherpa-onnx`** (Parakeet, Whisper int8, Kokoro-82M, Piper `te_IN`, Silero) | **Yes** (primary) | **Yes** (primary) | **Yes** (`termux-shared` / `uv`) | **Primary** single-runtime STT + TTS + VAD (zero daemon, no `hex` needed). |
+| **`openai-http`** (`/v1/audio/{transcriptions,speech}`) | Yes (LAN/local) | Yes (LAN/local) | Optional (LAN) | One adapter for Speaches, Phonon (`:8880`), Ollama audio, or a workstation daemon. |
 | **`silero-vad`** (`silero_vad.onnx`) | Yes | Yes | Yes | Detected in `~/.local/share/vayu/models/` or `omarchy-automation/models/`. |
+| **`moonshine`** (`useful-moonshine-onnx`) | Yes (`uv` venv) | Yes (`uv` venv) | Yes (`uv` venv) | Ultra-light offline English STT. |
+| **`whisper-cli`** (`whisper.cpp`, `ggml-*.bin`) | Optional | Optional | Optional (CMake/Vulkan) | STT-only fallback (`--provider whisper`); prefer `sherpa-onnx` to avoid redundant runtimes. |
 | **`sarvam`** (`saaras:v4` / `bulbul:v4-flash`) | Yes | Yes | **Yes** | Best Telugu + English codemix with zero mobile RAM use. |
+
+### Why not `hex`, Ollama audio, or `LFM2.5/3-Audio` as the default?
+- **`hex`:** Linux-desktop-only and heavy — removed from `vayu` so the voice stack stays uniform across Linux, Windows, and Android.
+- **Ollama audio (`phonon`):** Requires a background server + GBs of weights, is macOS-first for native audio, and lacks Telugu TTS.
+- **Liquid `LFM2.5-Audio` / `LFM3-Audio-2B`:** Strong unified speech-to-speech research models, but ~1.5–2.5 GB GGUF + `mmproj` + vocoder puts heavy RAM pressure on Termux / Iris Xe shared memory and lacks Telugu coverage.
+- If you still want to offload to **Speaches**, **Phonon**, or **Ollama audio** on a desktop/LAN box, point `vayu` at it through the single **`openai-http`** adapter (`host` / `port` in `[tts]` config).
+
+### Verified Live Benchmarks on Android/Termux (`aarch64`, 7.1 GB RAM, CPU NEON)
+| Stack | Footprint | Measured Speed | Notes |
+| --- | :---: | :---: | --- |
+| **`tesseract`** (`eng` TSV OCR) | `~3 MB` pkg | **`1.32 s`** / full `1220×2712` screen | Fastest default OCR (`Chat Voice Agents Device Setup Vayu Status Swarm Listen GPU`). |
+| **`sherpa-onnx` v1.13.8 TTS** (`vits-piper-en_US-lessac-medium-int8`) | `16 MB` bin + `20 MB` voice | **`2.08 s`** for `3.73 s` audio (**RTF 0.56**) | Pin **v1.13.8** on Termux — `v2.0+` dropped built-in `espeak-ng` (`--vits-data-dir`). |
+| **`sherpa-onnx` v1.13.8 STT** (`whisper-tiny` int8) | `111 MB` model | **`2.55–2.74 s`** total (`1.2–1.4 s` load) | Zero Python, zero daemon; clean round-trip on Piper WAV. |
+| **`silero_vad.onnx`** (`sherpa-onnx-vad`) | `2.1 MB` model | **`< 1 s`** | Requires 16 kHz mono input (`0.350 -- 6.592` speech span detected). |
+| **`llama-mtmd-cli`** (`SmolVLM2-500M-Video-Instruct-Q8_0` + `mmproj`) | `417 + 104 MB` | **`19–29 s`** (`--image-max-tokens 64`) | Reads text semantically (`"Vayu, Status, Swarm."`), **cannot ground coordinates** (loops `{"x":100,"y":100}`). Use **`tesseract`** for text bboxes (`90–93%` conf) and **YOLOv8n `icon_detect` ONNX/ncnn** (~6–10 MB, 20–50 ms) for unlabeled icons, or **Qwen2.5-VL-3B / UI-TARS-2B** on desktop/LAN. |
 
 ### Local VLM Grounding on Android (`llama.cpp` — no OpenVINO needed)
 OpenVINO does **not** ship for Android/ARM64 Termux. Instead, `vayu observe --deep` falls back automatically to **`llama-mtmd-cli`** when you place a multimodal GGUF pair in `~/.local/share/vayu/models/`:
@@ -141,9 +162,8 @@ OpenVINO does **not** ship for Android/ARM64 Termux. Instead, `vayu observe --de
 pkg install -y llama-cpp
 pkg install -y llama-cpp-backend-vulkan || true   # optional GPU offload
 mkdir -p ~/.local/share/vayu/models
-# Place a quantized VLM + matching mmproj file there, e.g.:
-#   SmolVLM2-500M-Instruct-Q4_K_M.gguf + mmproj-SmolVLM2-500M-f16.gguf   (low RAM)
-#   Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf + mmproj-Qwen2.5-VL-3B-f16.gguf   (best grounding)
+# Verified compact pair: ggml-org/SmolVLM2-500M-Video-Instruct-GGUF (Q8_0 + mmproj Q8_0)
+# Higher accuracy (desktop / 8GB+ RAM): Qwen2.5-VL-3B-Instruct Q4_K_M + mmproj
 vayu setup --models     # confirms llama-mtmd-vlm: available = true
 vayu observe --deep --ascii
 ```

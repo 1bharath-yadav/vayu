@@ -216,9 +216,10 @@ pub struct VoiceConfig {
 
 impl Default for VoiceConfig {
     fn default() -> Self {
+        let def = if cfg!(target_os = "android") { "codex" } else { "omp" };
         Self {
-            default_backend: "omp".into(),
-            fallback_backend: "omp".into(),
+            default_backend: def.into(),
+            fallback_backend: def.into(),
             model: String::new(),
             tools: "bash".into(),
             sandbox: "false".into(),
@@ -229,7 +230,7 @@ impl Default for VoiceConfig {
             vad: "auto".into(),
             vad_start_prob: 0.62,
             vad_end_prob: 0.35,
-            stt_provider: "hex".into(),
+            stt_provider: "sherpa-onnx".into(),
             stt_language: "auto".into(),
             transcript_wait_sec: 3.0,
             sarvam_stt_model: "saaras:v4".into(),
@@ -254,7 +255,7 @@ pub struct TtsConfig {
 impl Default for TtsConfig {
     fn default() -> Self {
         Self {
-            provider: "phonon".into(),
+            provider: "sherpa-onnx".into(),
             host: "127.0.0.1".into(),
             port: 8880,
             voice: "default".into(),
@@ -507,7 +508,7 @@ mod tests {
 default_backend = "omp"
 duplex = true
 vad = "auto"
-stt_provider = "hex"
+stt_provider = "sherpa-onnx"
 stt_language = "auto"
 
 [tts]
@@ -551,7 +552,7 @@ max_keyframes = 60
         let text = cfg.to_toml_string();
         let parsed: Config = toml::from_str(&text).unwrap();
         assert_eq!(parsed.swarm.backend, "auto");
-        assert_eq!(parsed.voice.stt_provider, "hex");
+        assert_eq!(parsed.voice.stt_provider, "sherpa-onnx");
         assert_eq!(parsed.voice.transcript_wait_sec, 3.0);
     }
 

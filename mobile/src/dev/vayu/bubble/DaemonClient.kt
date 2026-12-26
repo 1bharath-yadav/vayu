@@ -41,33 +41,58 @@ object DaemonClient {
         return host to port
     }
 
-    fun send(endpoint: String, method: String, token: String, reqId: String = "m1"): DaemonSnapshot {
-        val parsed = parseHostPort(endpoint) ?: return DaemonSnapshot.offline("Invalid host:port")
-        val (host, port) = parsed
+    private fun rpcLine(endpoint: String, method: String, token: String, reqId: String, agent: String = ""): Pair<String, Long>? {
+        val (host, port) = parseHostPort(endpoint) ?: return null
         val startNs = System.nanoTime()
         return try {
             Socket().use { sock ->
                 sock.connect(InetSocketAddress(host, port), 2000)
                 sock.soTimeout = 2000
+                val params = JSONObject().apply {
+                    if (agent.isNotBlank()) put("agent", agent)
+                }
                 val payload = JSONObject().apply {
                     put("id", reqId)
                     put("method", method)
-                    put("params", JSONObject())
+                    put("params", params)
                     if (token.isNotBlank()) put("token", token.trim())
                 }
                 val writer = OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8)
                 writer.write(payload.toString())
                 writer.write("\n")
                 writer.flush()
-
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
-                val line = reader.readLine() ?: return DaemonSnapshot.offline("Empty reply")
-                val latencyMs = (System.nanoTime() - startNs) / 1_000_000L
-                parseResponse(line, latencyMs)
+                val line = reader.readLine() ?: return null
+                line to ((System.nanoTime() - startNs) / 1_000_000L)
             }
-        } catch (e: Exception) {
-            DaemonSnapshot.offline("Offline ($host:$port)")
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    fun send(endpoint: String, method: String, token: String, reqId: String = "m1", agent: String = ""): DaemonSnapshot {
+        val parsed = parseHostPort(endpoint) ?: return DaemonSnapshot.offline("Invalid host:port")
+        val (host, port) = parsed
+        val raw = rpcLine(endpoint, method, token, reqId, agent)
+            ?: return DaemonSnapshot.offline("Offline ($host:$port)")
+        return parseResponse(raw.first, raw.second)
+    }
+
+    fun fetchHistory(endpoint: String, token: String): List<Pair<String, String>> {
+        val raw = rpcLine(endpoint, "get_history", token, "chat-history") ?: return emptyList()
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return emptyList()
+            val arr = root.optJSONObject("result")?.optJSONArray("history") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val pair = arr.optJSONArray(i) ?: continue
+                    val u = pair.optString(0).trim()
+                    val a = pair.optString(1).trim()
+                    if (u.isNotEmpty() || a.isNotEmpty()) add(u to a)
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun sendPrompt(

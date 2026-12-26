@@ -15,14 +15,16 @@ use serde_json::json;
 use vayu_core::config::{Config, runtime_socket_path};
 use vayu_core::{CaptureTarget, MouseButton, Result, SafetyPolicy, VayuError, emit_error};
 use vayu_perception::{
-    build_oa_deep_args, cell_to_bounds, compute_dhash, encode_png, enrich_elements,
-    observe_next_hint, render_ascii_map, run_llama_mtmd_vlm, run_rapidocr_uv, run_tesseract_ocr,
+    build_oa_deep_args, cell_to_bounds, compute_dhash, encode_png, enrich_elements, is_ax_sparse,
+    merge_ax_and_vision, observe_next_hint, parse_accessibility_payload, render_ascii_map,
+    run_llama_mtmd_vlm, run_rapidocr_uv, run_tesseract_ocr,
 };
 use vayu_platform::default_backend;
 use vayu_swarm::SwarmManager;
 use vayu_voice::{
-    phonon_synthesize_pcm, probe_providers, probe_voice_adapters, stt_transcribe_file,
-    strip_markdown_for_tts, transcribe_with_whisper_cli, tts_synthesize,
+    openai_speech_pcm, probe_providers, probe_voice_adapters, stt_transcribe_file,
+    strip_markdown_for_tts, synthesize_with_sherpa_onnx, transcribe_with_sherpa_onnx,
+    transcribe_with_whisper_cli, tts_synthesize,
 };
 
 #[derive(Parser)]
@@ -115,6 +117,9 @@ enum Commands {
         /// Skip OCR grounding and return raw capture metadata only
         #[arg(long)]
         raw: bool,
+        /// Skip Android/Windows accessibility tree fast path (force vision/OCR only)
+        #[arg(long)]
+        no_ax: bool,
     },
     /// Perform safety-gated desktop input actions
     Act {
@@ -381,11 +386,11 @@ enum SwarmCmd {
 
 #[derive(Subcommand)]
 enum VoiceCmd {
-    /// Probe hex, Termux:API, Sarvam AI, Phonon, and model readiness
+    /// Probe sherpa-onnx, whisper-cli, OpenAI-HTTP, Sarvam AI, Termux:API, and model readiness
     Status,
     /// Strip markdown/URLs while preserving Indic/Unicode scripts
     Filter { text: String },
-    /// Transcribe audio via Sarvam AI, whisper.cpp (`--provider whisper`), or Termux:API (`--termux`)
+    /// Transcribe audio via sherpa-onnx, Sarvam AI, whisper.cpp (`--provider whisper`), or Termux:API (`--termux`)
     Stt {
         #[arg(default_value = "")]
         file: String,
@@ -394,7 +399,7 @@ enum VoiceCmd {
         #[arg(long, default_value = "auto")]
         provider: String,
     },
-    /// Synthesize speech via Sarvam AI, Phonon, or Termux:API
+    /// Synthesize speech via OpenAI-HTTP (Speaches/Phonon/Ollama), Sarvam AI, or Termux:API
     Tts {
         text: String,
         #[arg(long)]
@@ -579,7 +584,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 }
             }
         }
-        Commands::Observe { target, cell, dhash, save, ascii, deep, find, region, fields, limit, wait_text, timeout_ms, raw } => {
+        Commands::Observe { target, cell, dhash, save, ascii, deep, find, region, fields, limit, wait_text, timeout_ms, raw, no_ax } => {
             let t0 = std::time::Instant::now();
             if deep && cell.is_none() {
                 let oa_args = build_oa_deep_args(&target, ascii, find.as_deref(), region.as_deref());
@@ -608,10 +613,60 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             };
 
             let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
-            let (frame, png_bytes, elements, ocr_note, provider) = loop {
+            let (obs_w, obs_h, obs_bytes, obs_dhash, png_bytes, elements, ocr_note, provider) = loop {
+                // Stage 1: OS accessibility fast path (Android uiautomator / Windows UIA; never Linux AT-SPI).
+                let (ax_elements, ax_label) = if !raw && !no_ax {
+                    match backend.dump_accessibility_raw() {
+                        Ok(Some((fmt, payload))) => {
+                            let parsed = parse_accessibility_payload(&fmt, &payload);
+                            let src = match fmt.as_str() {
+                                "android-xml" => "ax-android",
+                                "windows-uia-json" => "ax-win-uia",
+                                _ => "ax",
+                            };
+                            (parsed, Some(src))
+                        }
+                        _ => (Vec::new(), None),
+                    }
+                } else {
+                    (Vec::new(), None)
+                };
+
+                // Skip screenshot + OCR completely when AX is dense and caller didn't request pixels/deep.
+                if !raw && !deep && cell.is_none() && save.is_none() && !dhash && !ax_elements.is_empty() {
+                    let (sw, sh) = backend.display_size().unwrap_or_else(|_| {
+                        let mw = ax_elements.iter().map(|e| (e.x.max(0) as u32) + e.w).max().unwrap_or(1080);
+                        let mh = ax_elements.iter().map(|e| (e.y.max(0) as u32) + e.h).max().unwrap_or(2400);
+                        (mw, mh)
+                    });
+                    if !is_ax_sparse(&ax_elements, sw, sh) {
+                        let prov = ax_label.unwrap_or("ax").to_string();
+                        if let Some(needle) = wait_text.as_deref() {
+                            let needle_l = needle.to_lowercase();
+                            if ax_elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
+                                break (sw, sh, 0usize, None, Vec::new(), ax_elements, None, prov);
+                            }
+                            if std::time::Instant::now() >= deadline {
+                                return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            continue;
+                        }
+                        break (sw, sh, 0usize, None, Vec::new(), ax_elements, None, prov);
+                    }
+                }
+
+                // Stage 2: Capture frame and run vision/OCR when AX is absent, sparse, or enrichment requested.
                 let frame = backend.capture_frame(cap.clone())?;
                 let png_bytes = encode_png(&frame)?;
-                let temp_png = if save.is_none() && !raw {
+                let hash_val = dhash.then(|| format!("{:016x}", compute_dhash(&frame)));
+                let need_vision = !raw && (
+                    deep
+                    || ax_elements.is_empty()
+                    || is_ax_sparse(&ax_elements, frame.width, frame.height)
+                    || ax_elements.iter().any(|e| e.label.trim().is_empty())
+                );
+                let temp_png = if save.is_none() && need_vision {
                     let p = vayu_core::config::writable_temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
                     let _ = std::fs::write(&p, &png_bytes);
                     Some(p)
@@ -624,34 +679,34 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 } else {
                     temp_png.as_deref()
                 };
-                let mut elements = Vec::new();
+                let mut vision_elements = Vec::new();
                 let mut ocr_note = None;
-                let mut provider = if raw { "raw" } else { "none" };
-                if !raw
+                let mut vision_provider = if raw { "raw" } else { "none" };
+                if need_vision
                     && let Some(p) = ocr_path
                 {
                     if deep {
                         match run_llama_mtmd_vlm(p, frame.width, frame.height) {
                             Ok(found) => {
-                                elements = found;
-                                provider = "llama-mtmd-vlm";
+                                vision_elements = found;
+                                vision_provider = "llama-mtmd-vlm";
                             }
                             Err(vlm_err) => {
                                 ocr_note = Some(vlm_err.to_string());
                             }
                         }
                     }
-                    if elements.is_empty() {
+                    if vision_elements.is_empty() {
                         match run_tesseract_ocr(p, frame.width, frame.height) {
                             Ok(found) => {
-                                elements = found;
-                                provider = "tesseract-tsv";
+                                vision_elements = found;
+                                vision_provider = "tesseract-tsv";
                                 ocr_note = None;
                             }
                             Err(e) => match run_rapidocr_uv(p) {
                                 Ok(found) => {
-                                    elements = found;
-                                    provider = "rapidocr-uv";
+                                    vision_elements = found;
+                                    vision_provider = "rapidocr-uv";
                                     ocr_note = None;
                                 }
                                 Err(_) => {
@@ -666,38 +721,50 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 if let Some(p) = temp_png {
                     let _ = std::fs::remove_file(p);
                 }
+
+                // Stage 3: Asymmetric containment + IoU merge (deterministic AX bounds + vision recovery).
+                let (elements, provider) = match (ax_elements.is_empty(), vision_elements.is_empty(), ax_label) {
+                    (false, false, Some(ax_p)) => (
+                        merge_ax_and_vision(ax_elements, vision_elements),
+                        format!("hybrid({ax_p}+{vision_provider})"),
+                    ),
+                    (false, true, Some(ax_p)) => (ax_elements, ax_p.to_string()),
+                    _ => (vision_elements, vision_provider.to_string()),
+                };
+
                 if let Some(needle) = wait_text.as_deref() {
                     let needle_l = needle.to_lowercase();
                     if elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
-                        break (frame, png_bytes, elements, ocr_note, provider);
+                        break (frame.width, frame.height, frame.pixels.len(), hash_val, png_bytes, elements, ocr_note, provider);
                     }
                     if std::time::Instant::now() >= deadline {
                         return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 } else {
-                    break (frame, png_bytes, elements, ocr_note, provider);
+                    break (frame.width, frame.height, frame.pixels.len(), hash_val, png_bytes, elements, ocr_note, provider);
                 }
             };
 
             let mut out = json!({
-                "width": frame.width,
-                "height": frame.height,
-                "bytes": frame.pixels.len(),
+                "width": obs_w,
+                "height": obs_h,
+                "bytes": obs_bytes,
                 "platform": backend.name(),
+                "capture_method": backend.capture_method(),
             });
             if let Some(c) = cell {
                 out["cell"] = json!(c.to_ascii_uppercase());
             }
-            if dhash {
-                out["dhash"] = json!(format!("{:016x}", compute_dhash(&frame)));
+            if let Some(h) = obs_dhash {
+                out["dhash"] = json!(h);
             }
             if let Some(path) = save.as_ref() {
                 out["saved"] = json!(path.display().to_string());
                 out["png_bytes"] = json!(png_bytes.len());
             }
 
-            let mut enriched = enrich_elements(&elements, frame.width, frame.height);
+            let mut enriched = enrich_elements(&elements, obs_w, obs_h);
             if let Some(needle) = find.as_deref() {
                 let nl = needle.to_lowercase();
                 enriched.retain(|g| {
@@ -743,7 +810,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 out["elements"] = json!("0 matching text elements detected");
             }
             if ascii {
-                out["ascii"] = json!(render_ascii_map(&filtered_elems, frame.width, frame.height, 88, 26));
+                out["ascii"] = json!(render_ascii_map(&filtered_elems, obs_w, obs_h, 88, 26));
             }
             out["latency_ms"] = json!(((t0.elapsed().as_secs_f64() * 10000.0).round()) / 10.0);
             Ok((out, vec![observe_next_hint()]))
@@ -959,6 +1026,12 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     }
                     let transcript = transcribe_with_whisper_cli(std::path::Path::new(&file), None)?;
                     Ok((json!({ "provider": "whisper-cli", "transcript": transcript }), vec![]))
+                } else if p == "sherpa-onnx" || p == "sherpa" || (p.is_empty() && cfg.voice.stt_provider.eq_ignore_ascii_case("sherpa-onnx")) {
+                    if file.trim().is_empty() {
+                        return Err(VayuError::InvalidArgs("16 kHz mono WAV path required for sherpa-onnx".into()));
+                    }
+                    let transcript = transcribe_with_sherpa_onnx(std::path::Path::new(&file))?;
+                    Ok((json!({ "provider": "sherpa-onnx", "transcript": transcript }), vec![]))
                 } else {
                     if file.trim().is_empty() {
                         return Err(VayuError::InvalidArgs("audio file path required (or pass --termux)".into()));
@@ -982,13 +1055,19 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     let Some(out_path) = out else {
                         return Err(VayuError::InvalidArgs("--out <file> required (or pass --termux)".into()));
                     };
-                    let bytes = if cfg.tts.provider.eq_ignore_ascii_case("sarvam") {
-                        tts_synthesize(&text, &cfg.tts)?
+                    let cleaned = strip_markdown_for_tts(&text);
+                    let tts_p = cfg.tts.provider.to_ascii_lowercase();
+                    let (used, bytes) = if tts_p == "sarvam" {
+                        ("sarvam", tts_synthesize(&cleaned, &cfg.tts)?)
+                    } else if tts_p == "sherpa-onnx" {
+                        ("sherpa-onnx", synthesize_with_sherpa_onnx(&cleaned, &out_path)?)
                     } else {
-                        phonon_synthesize_pcm(&text, &cfg.tts, std::time::Duration::from_secs(15))?
+                        ("openai-http", openai_speech_pcm(&cleaned, &cfg.tts, std::time::Duration::from_secs(15))?)
                     };
-                    std::fs::write(&out_path, &bytes)?;
-                    Ok((json!({ "provider": cfg.tts.provider, "bytes": bytes.len(), "saved": out_path.display().to_string() }), vec![]))
+                    if used != "sherpa-onnx" {
+                        std::fs::write(&out_path, &bytes)?;
+                    }
+                    Ok((json!({ "provider": used, "bytes": bytes.len(), "saved": out_path.display().to_string() }), vec![]))
                 }
             }
         },

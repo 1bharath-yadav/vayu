@@ -200,8 +200,33 @@ if [[ "$WITH_API" -eq 1 || "$WITH_TESSERACT" -eq 1 || "$WITH_UV" -eq 1 ]]; then
   fi
 fi
 
+# Enable Termux external app execution automatically so the Vayu Android app can run installs directly.
+TERMUX_PROP="${HOME}/.termux/termux.properties"
+if [[ -n "${TERMUX_VERSION:-}" ]] || [[ "$(uname -o 2>/dev/null || true)" == "Android" ]]; then
+  mkdir -p "${HOME}/.termux"
+  if ! grep -qE '^allow-external-apps[[:space:]]*=[[:space:]]*true' "$TERMUX_PROP" 2>/dev/null; then
+    echo 'allow-external-apps=true' >> "$TERMUX_PROP"
+    command -v termux-reload-settings >/dev/null 2>&1 && termux-reload-settings || true
+  fi
+fi
+
+install_platform_skills() {
+  local raw_base="https://raw.githubusercontent.com/${REPO}/main"
+  local skills_dir="${HOME}/.agents/skills"
+  mkdir -p "${skills_dir}/vayu" "${skills_dir}/vayu-android"
+  curl -fsSL "${raw_base}/SKILL.md" 2>/dev/null \
+    | sed 's|\.agents/vayu-android/SKILL\.md|../vayu-android/SKILL.md|g' \
+    > "${skills_dir}/vayu/SKILL.md" || { rm -f "${skills_dir}/vayu/SKILL.md"; return 0; }
+  curl -fsSL "${raw_base}/.agents/vayu-android/SKILL.md" 2>/dev/null \
+    | sed 's|\.\./\.\./SKILL\.md|../vayu/SKILL.md|g' \
+    > "${skills_dir}/vayu-android/SKILL.md" || { rm -f "${skills_dir}/vayu-android/SKILL.md"; return 0; }
+  echo "skills: vayu, vayu-android (${skills_dir})"
+}
+
+install_platform_skills
+
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"
 echo "vayu: ${FINAL}"
-echo "next: vayu observe --raw   # requires 'Allow Screen' in Vayu app or Shizuku rish"
+echo "next: vayu observe --raw   # requires Self-ADB (Vayu Device tab) or Shizuku rish"
 echo "next: vayu setup --models  # inspect perception & voice adapter readiness"

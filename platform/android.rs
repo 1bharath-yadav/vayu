@@ -1,4 +1,4 @@
-//! Android backend adapter (Shizuku/`rish`, root/`su`, or direct `screencap`/`input` when permitted)
+//! Android backend adapter (Termux Self-ADB `127.0.0.1:5555`, Shizuku/`rish`, root/`su`, or direct `sh`)
 //! and bubble RPC method allowlist.
 
 use crate::PlatformBackend;
@@ -7,13 +7,14 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
+use vayu_core::env::has_binary;
 use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
 
-const CAPTURE_BRIDGE_ADDR: &str = "127.0.0.1:7879";
+const FAST_AX_ADDR: &str = "127.0.0.1:7880";
 
 /// RPC methods permitted from the Android floating bubble surface.
 pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
-    "state", "swarm", "listen", "stop", "hide", "show", "ping",
+    "state", "swarm", "listen", "stop", "hide", "show", "ping", "reset_session", "get_history",
 ];
 
 /// Return true if `method` is allowed over the Android bubble channel.
@@ -32,14 +33,7 @@ impl AndroidBackend {
     }
 
     fn has_tool(name: &str) -> bool {
-        if let Some(paths) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&paths) {
-                if dir.join(name).is_file() {
-                    return true;
-                }
-            }
-        }
-        false
+        has_binary(name)
     }
 
     fn find_rish() -> Option<PathBuf> {
@@ -61,37 +55,66 @@ impl AndroidBackend {
         cands.into_iter().find(|p| p.is_file())
     }
 
-    /// Fetch `/screen.png` or `/size` from Vayu app's MediaProjection loopback bridge (IPv4 or IPv6 `:7879`).
-    fn fetch_capture_bridge(path: &str) -> Option<Vec<u8>> {
-        for host in [CAPTURE_BRIDGE_ADDR, "[::1]:7879"] {
-            let Ok(addr) = host.parse::<SocketAddr>() else { continue };
-            let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
-                continue;
-            };
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-            let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
-            if stream.write_all(req.as_bytes()).is_err() {
-                continue;
-            }
-            let mut resp = Vec::new();
-            if stream.read_to_end(&mut resp).is_err() {
-                continue;
-            }
-            let Some(split) = resp.windows(4).position(|w| w == b"\r\n\r\n") else {
-                continue;
-            };
-            let head = String::from_utf8_lossy(&resp[..split]);
-            if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
-                return Some(resp[split + 4..].to_vec());
-            }
+    /// Extract HTTP response body when status line indicates `200 OK`.
+    pub fn parse_http_ok_body(resp: &str) -> Option<String> {
+        let (head, body) = resp.split_once("\r\n\r\n")?;
+        if head.lines().next()?.contains("200") {
+            Some(body.to_string())
+        } else {
+            None
         }
-        None
     }
 
-    /// Run a privileged Android shell command via Shizuku (`rish`), root (`su -c`), or direct `sh -c`.
+    /// Fetch sub-30 ms XML hierarchy from the in-process Vayu AccessibilityService (`127.0.0.1:7880/dump`).
+    fn fetch_fast_ax_bridge() -> Option<String> {
+        let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+        stream
+            .write_all(b"GET /dump HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .ok()?;
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).ok()?;
+        let body = Self::parse_http_ok_body(&raw)?;
+        if body.contains("<hierarchy") && body.contains("<node ") {
+            Some(body)
+        } else {
+            None
+        }
+    }
+
+    /// Return true when Termux self-ADB is connected on `127.0.0.1:5555`.
+    fn self_adb_connected() -> bool {
+        Self::has_tool("adb")
+            && Command::new("adb")
+                .args(["-s", "127.0.0.1:5555", "get-state"])
+                .output()
+                .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "device")
+    }
+
+    /// Run a privileged Android shell command via Termux self-ADB (`127.0.0.1:5555`),
+    /// Shizuku (`rish`), root (`su -c`), or direct `sh -c`.
     fn run_android_cmd(shell_cmd: &str) -> Result<Vec<u8>> {
         let mut last_err = String::new();
-        // 1. Prefer Shizuku rish (works with wireless debugging / no root).
+        // 1. Prefer Termux self-ADB pinned on 127.0.0.1:5555 (zero extra app; survives Wi-Fi drops).
+        if Self::has_tool("adb") {
+            match Command::new("adb")
+                .args(["-s", "127.0.0.1:5555", "exec-out", shell_cmd])
+                .output()
+            {
+                Ok(out) if out.status.success() && !out.stdout.is_empty() => return Ok(out.stdout),
+                Ok(out) if out.status.success() => return Ok(Vec::new()),
+                Ok(out) => {
+                    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !msg.is_empty() && !msg.contains("not found") && !msg.contains("no devices") {
+                        last_err = format!("adb: {msg}");
+                    }
+                }
+                Err(e) => last_err = format!("adb: {e}"),
+            }
+        }
+        // 2. Fallback to Shizuku rish (wireless debugging / no root).
         if let Some(rish) = Self::find_rish() {
             match Command::new(&rish)
                 .env("RISH_APPLICATION_ID", "com.termux")
@@ -140,12 +163,12 @@ impl AndroidBackend {
             }
         }
         let detail = if last_err.is_empty() {
-            "no MediaProjection bridge (:7879), rish, or root available".into()
+            "no self-ADB (:5555), rish, or root available".into()
         } else {
             last_err
         };
         Err(VayuError::Unsupported(format!(
-            "android `{shell_cmd}` blocked ({detail}); tap 'Allow Screen' in Vayu app (MediaProjection, no root), export Shizuku `rish` to $PREFIX/bin/, or connect desktop `vayu daemon`"
+            "android `{shell_cmd}` blocked ({detail}); pair Self-ADB in Vayu Device tab (adb tcpip 5555) or export Shizuku `rish`"
         )))
     }
 
@@ -206,6 +229,120 @@ impl AndroidBackend {
         Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
     }
 
+    /// Map common key names (desktop or Android) to Android `KEYCODE_*` numeric strings.
+    pub fn android_keycode(key: &str) -> Option<String> {
+        let lower = key.trim().to_ascii_lowercase();
+        let code = match lower.as_str() {
+            "enter" | "return" => "66",
+            "esc" | "escape" => "111",
+            "back" => "4",
+            "home" => "3",
+            "recents" | "overview" | "app_switch" => "187",
+            "menu" => "82",
+            "search" => "84",
+            "tab" => "61",
+            "space" => "62",
+            "backspace" => "67",
+            "del" | "delete" => "112",
+            "up" => "19",
+            "down" => "20",
+            "left" => "21",
+            "right" => "22",
+            "page_up" | "pageup" => "92",
+            "page_down" | "pagedown" => "93",
+            "move_home" => "122",
+            "move_end" | "end" => "123",
+            "power" => "26",
+            "vol_up" | "volume_up" => "24",
+            "vol_down" | "volume_down" => "25",
+            "mute" => "164",
+            "play_pause" | "media_play_pause" => "85",
+            "copy" => "278",
+            "paste" => "279",
+            "cut" => "277",
+            "ctrl" | "control" => "113",
+            "alt" => "57",
+            "shift" => "59",
+            "meta" | "super" | "win" => "117",
+            _ if lower.len() == 1 => {
+                let b = lower.as_bytes()[0];
+                if b.is_ascii_lowercase() {
+                    return Some((29 + (b - b'a') as u32).to_string());
+                }
+                if b.is_ascii_digit() {
+                    return Some((7 + (b - b'0') as u32).to_string());
+                }
+                return None;
+            }
+            _ if lower.starts_with('f') => {
+                let n: u32 = lower[1..].parse().ok()?;
+                if (1..=12).contains(&n) {
+                    return Some((130 + n).to_string());
+                }
+                return None;
+            }
+            _ if !lower.is_empty() && lower.bytes().all(|b| b.is_ascii_digit()) => {
+                return Some(lower);
+            }
+            _ => return None,
+        };
+        Some(code.to_string())
+    }
+
+    pub fn build_click_cmd(x: i32, y: i32, button: MouseButton) -> String {
+        match button {
+            // Long-press mimics right-click context menus on Android.
+            MouseButton::Right => format!("input swipe {x} {y} {x} {y} 600"),
+            MouseButton::Left | MouseButton::Middle => format!("input tap {x} {y}"),
+        }
+    }
+
+    pub fn build_scroll_cmd(x: i32, y: i32, dx: i32, dy: i32) -> String {
+        let x2 = (x + dx * 40).max(0);
+        let y2 = (y + dy * 40).max(0);
+        format!("input swipe {x} {y} {x2} {y2} 200")
+    }
+
+    pub fn build_key_combo_cmd(mods: &[&str], key: &str) -> Result<String> {
+        let key_l = key.trim().to_ascii_lowercase();
+        let single_ctrl = mods.len() == 1
+            && matches!(mods[0].trim().to_ascii_lowercase().as_str(), "ctrl" | "control");
+        if single_ctrl {
+            match key_l.as_str() {
+                "c" => return Ok("input keyevent 278".into()),
+                "v" => return Ok("input keyevent 279".into()),
+                "x" => return Ok("input keyevent 277".into()),
+                _ => {}
+            }
+        }
+        let mut codes = Vec::with_capacity(mods.len() + 1);
+        for m in mods {
+            let code = Self::android_keycode(m)
+                .ok_or_else(|| VayuError::InvalidArgs(format!("unknown android modifier `{m}`")))?;
+            codes.push(code);
+        }
+        let key_code = Self::android_keycode(&key_l)
+            .ok_or_else(|| VayuError::InvalidArgs(format!("unknown android key `{key}`")))?;
+        codes.push(key_code);
+        Ok(format!("input keycombination {}", codes.join(" ")))
+    }
+
+    pub fn build_type_cmds(text: &str) -> Vec<String> {
+        let mut cmds = Vec::new();
+        let lines: Vec<&str> = text.split('\n').collect();
+        for (i, line) in lines.iter().enumerate() {
+            let clean = line.trim_end_matches('\r');
+            if !clean.is_empty() {
+                let escaped = clean.replace(' ', "%s").replace('\'', "'\\''");
+                cmds.push(format!("input text '{escaped}'"));
+            }
+            if i + 1 < lines.len() {
+                cmds.push("input keyevent 66".into());
+            }
+        }
+        cmds
+    }
+
     fn crop_frame(frame: FrameRgba, x: i32, y: i32, w: u32, h: u32) -> FrameRgba {
         let x0 = x.max(0) as u32;
         let y0 = y.max(0) as u32;
@@ -227,6 +364,20 @@ impl AndroidBackend {
 impl PlatformBackend for AndroidBackend {
     fn name(&self) -> &'static str {
         "android"
+    }
+
+    fn capture_method(&self) -> &'static str {
+        if Self::self_adb_connected() {
+            "self-adb"
+        } else if Self::find_rish().is_some() {
+            "shizuku-rish"
+        } else if Self::has_tool("su") {
+            "root-su"
+        } else if Self::has_tool("sh") {
+            "direct-sh"
+        } else {
+            "unavailable"
+        }
     }
 
     fn list_windows(&self) -> Result<Vec<WindowInfo>> {
@@ -254,14 +405,10 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba> {
-        let png_bytes = if let Some(bytes) = Self::fetch_capture_bridge("/screen.png") {
-            bytes
-        } else {
-            Self::run_android_cmd("screencap -p")?
-        };
+        let png_bytes = Self::run_android_cmd("screencap -p")?;
         if !png_bytes.starts_with(b"\x89PNG") {
             return Err(VayuError::Unsupported(
-                "screen capture returned non-PNG output (tap 'Allow Screen' in Vayu app for MediaProjection, export Shizuku `rish` to $PREFIX/bin/, or connect desktop `vayu`)"
+                "screen capture returned non-PNG output (pair Self-ADB in Vayu Device tab or export Shizuku `rish`)"
                     .into(),
             ));
         }
@@ -272,9 +419,10 @@ impl PlatformBackend for AndroidBackend {
         }
     }
 
-    fn click(&self, x: i32, y: i32, _button: MouseButton, clicks: u8) -> Result<()> {
+    fn click(&self, x: i32, y: i32, button: MouseButton, clicks: u8) -> Result<()> {
+        let cmd = Self::build_click_cmd(x, y, button);
         for _ in 0..clicks.max(1) {
-            Self::run_android_cmd(&format!("input tap {x} {y}"))?;
+            Self::run_android_cmd(&cmd)?;
         }
         Ok(())
     }
@@ -284,47 +432,60 @@ impl PlatformBackend for AndroidBackend {
         Ok(())
     }
 
-    fn scroll(&self, x: i32, y: i32, _dx: i32, dy: i32) -> Result<()> {
-        let y2 = (y + dy * 40).max(0);
-        Self::run_android_cmd(&format!("input swipe {x} {y} {x} {y2} 200"))?;
+    fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()> {
+        Self::run_android_cmd(&Self::build_scroll_cmd(x, y, dx, dy))?;
         Ok(())
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
-        let escaped = text.replace(' ', "%s").replace('\'', "'\\''");
-        Self::run_android_cmd(&format!("input text '{escaped}'"))?;
+        for cmd in Self::build_type_cmds(text) {
+            Self::run_android_cmd(&cmd)?;
+        }
         Ok(())
     }
 
     fn press_key(&self, key: &str) -> Result<()> {
-        let lower = key.to_ascii_lowercase();
-        let code = match lower.as_str() {
-            "enter" | "return" => "66",
-            "esc" | "escape" => "111",
-            "back" => "4",
-            "home" => "3",
-            "tab" => "61",
-            "backspace" => "67",
-            other => other,
-        };
+        let code = Self::android_keycode(key)
+            .ok_or_else(|| VayuError::InvalidArgs(format!("unknown android key `{key}`")))?;
         Self::run_android_cmd(&format!("input keyevent {code}"))?;
         Ok(())
     }
 
-    fn key_combo(&self, _mods: &[&str], key: &str) -> Result<()> {
-        self.press_key(key)
+    fn key_combo(&self, mods: &[&str], key: &str) -> Result<()> {
+        let cmd = Self::build_key_combo_cmd(mods, key)?;
+        Self::run_android_cmd(&cmd)?;
+        Ok(())
     }
 
     fn display_size(&self) -> Result<(u32, u32)> {
-        if let Some(out) = Self::fetch_capture_bridge("/size")
-            && let Some(sz) = Self::parse_wm_size(&String::from_utf8_lossy(&out))
-        {
-            return Ok(sz);
-        }
         let out = Self::run_android_cmd("wm size")?;
         let text = String::from_utf8_lossy(&out);
         Self::parse_wm_size(&text)
             .ok_or_else(|| VayuError::Unsupported("could not parse Android `wm size` output".into()))
+    }
+
+    fn dump_accessibility_raw(&self) -> Result<Option<(String, String)>> {
+        // 1. Sub-30 ms in-process AccessibilityService loopback bridge (when enabled in Vayu Device tab).
+        if let Some(xml) = Self::fetch_fast_ax_bridge() {
+            return Ok(Some(("android-xml".into(), xml)));
+        }
+        // 2. Fallback to adb/rish/su `uiautomator dump` subprocess (~300-800 ms).
+        let cmd = "uiautomator dump /dev/tty 2>/dev/null";
+        if let Ok(out) = Self::run_android_cmd(cmd) {
+            let text = String::from_utf8_lossy(&out);
+            if text.contains("<hierarchy") && text.contains("<node ") {
+                return Ok(Some(("android-xml".into(), text.into_owned())));
+            }
+        }
+        // Fallback when OEM uiautomator suppresses /dev/tty output.
+        let fallback = "uiautomator dump /data/local/tmp/vayu_ax.xml >/dev/null 2>&1 && cat /data/local/tmp/vayu_ax.xml && rm -f /data/local/tmp/vayu_ax.xml";
+        let out = Self::run_android_cmd(fallback)?;
+        let text = String::from_utf8_lossy(&out);
+        if text.contains("<hierarchy") {
+            Ok(Some(("android-xml".into(), text.into_owned())))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -334,7 +495,7 @@ mod tests {
 
     #[test]
     fn bubble_allowlist_accepts_only_expected_methods() {
-        for m in ["state", "swarm", "listen", "stop", "hide", "show", "ping"] {
+        for m in ["state", "swarm", "listen", "stop", "hide", "show", "ping", "reset_session", "get_history"] {
             assert!(is_bubble_method_allowed(m), "expected `{m}` allowed");
         }
         for m in ["", "exec", "click", "type_text", "State", " listen", "shutdown"] {
@@ -355,5 +516,42 @@ mod tests {
         let backend = AndroidBackend::new();
         assert_eq!(backend.name(), "android");
         assert!(matches!(backend.list_windows(), Err(VayuError::Unsupported(_))));
+    }
+
+    #[test]
+    fn maps_android_keycodes_and_combos() {
+        assert_eq!(AndroidBackend::android_keycode("enter").as_deref(), Some("66"));
+        assert_eq!(AndroidBackend::android_keycode("recents").as_deref(), Some("187"));
+        assert_eq!(AndroidBackend::android_keycode("a").as_deref(), Some("29"));
+        assert_eq!(AndroidBackend::android_keycode("z").as_deref(), Some("54"));
+        assert_eq!(AndroidBackend::android_keycode("0").as_deref(), Some("7"));
+        assert_eq!(AndroidBackend::android_keycode("f5").as_deref(), Some("135"));
+        assert_eq!(AndroidBackend::android_keycode("279").as_deref(), Some("279"));
+        assert_eq!(AndroidBackend::android_keycode("unknownkey"), None);
+
+        assert_eq!(AndroidBackend::build_key_combo_cmd(&["ctrl"], "v").unwrap(), "input keyevent 279");
+        assert_eq!(AndroidBackend::build_key_combo_cmd(&["ctrl"], "c").unwrap(), "input keyevent 278");
+        assert_eq!(AndroidBackend::build_key_combo_cmd(&["ctrl"], "x").unwrap(), "input keyevent 277");
+        assert_eq!(AndroidBackend::build_key_combo_cmd(&["ctrl"], "l").unwrap(), "input keycombination 113 40");
+        assert_eq!(AndroidBackend::build_key_combo_cmd(&["alt"], "tab").unwrap(), "input keycombination 57 61");
+    }
+
+    #[test]
+    fn builds_click_scroll_and_multiline_type_cmds() {
+        assert_eq!(AndroidBackend::build_click_cmd(100, 200, MouseButton::Left), "input tap 100 200");
+        assert_eq!(AndroidBackend::build_click_cmd(100, 200, MouseButton::Right), "input swipe 100 200 100 200 600");
+        assert_eq!(AndroidBackend::build_scroll_cmd(500, 900, 3, -5), "input swipe 500 900 620 700 200");
+        assert_eq!(
+            AndroidBackend::build_type_cmds("hi there\nworld"),
+            vec!["input text 'hi%sthere'", "input keyevent 66", "input text 'world'"]
+        );
+    }
+
+    #[test]
+    fn parses_fast_ax_http_ok_body() {
+        let ok = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n<hierarchy";
+        assert_eq!(AndroidBackend::parse_http_ok_body(ok).as_deref(), Some("<hierarchy"));
+        let err = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found";
+        assert_eq!(AndroidBackend::parse_http_ok_body(err), None);
     }
 }

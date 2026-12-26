@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -19,6 +20,10 @@ use vayu_platform::android::is_bubble_method_allowed;
 use vayu_platform::{PlatformBackend, default_backend};
 use vayu_swarm::SwarmRegistry;
 
+const MAX_SESSION_TURNS: usize = 10;
+const MAX_TURN_CHARS: usize = 600;
+const MAX_RPC_LINE_BYTES: usize = 256 * 1024;
+
 pub struct DaemonState {
     pub cfg: Config,
     pub fsm: VoiceFsm,
@@ -26,8 +31,11 @@ pub struct DaemonState {
     pub last_text: String,
     pub hub_seq: u64,
     pub session: String,
+    pub history: Vec<(String, String)>,
+    pub persist_session: bool,
     pub ducked: bool,
     pub aborted: bool,
+    pub abort_signal: Arc<AtomicBool>,
     pub steer_queue: Vec<String>,
     pub platform: Box<dyn PlatformBackend>,
     pub tx: broadcast::Sender<HudEvent>,
@@ -43,18 +51,106 @@ impl DaemonState {
             last_text: "Ready".into(),
             hub_seq: 0,
             session: "default".into(),
+            history: Vec::new(),
+            persist_session: false,
             ducked: false,
             aborted: false,
+            abort_signal: Arc::new(AtomicBool::new(false)),
             steer_queue: Vec::new(),
             platform: default_backend(),
             tx,
         }
     }
 
+    pub fn load_session(&mut self) {
+        let Ok(raw) = std::fs::read_to_string(session_file_path()) else {
+            return;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            return;
+        };
+        if let Some(id) = val.get("session").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            self.session = id.to_string();
+        }
+        if let Some(arr) = val.get("history").and_then(Value::as_array) {
+            self.history = arr
+                .iter()
+                .filter_map(|e| {
+                    let u = e.get(0)?.as_str()?;
+                    let a = e.get(1)?.as_str()?;
+                    Some((u.to_string(), a.to_string()))
+                })
+                .collect();
+            if self.history.len() > MAX_SESSION_TURNS {
+                let drop_n = self.history.len() - MAX_SESSION_TURNS;
+                self.history.drain(..drop_n);
+            }
+        }
+    }
+
+    pub fn save_session(&self) {
+        if !self.persist_session {
+            return;
+        }
+        let path = session_file_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("json.tmp");
+        let payload = json!({
+            "session": self.session,
+            "history": self.history,
+        });
+        if let Ok(bytes) = serde_json::to_vec(&payload)
+            && std::fs::write(&tmp, bytes).is_ok()
+        {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    pub fn reset_session(&mut self, custom_id: Option<&str>) {
+        let next = custom_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| {
+                let ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                format!("s-{ms}")
+            });
+        self.session = next;
+        self.history.clear();
+        self.last_text = "New session".into();
+        self.hub_seq += 1;
+        self.save_session();
+        self.emit_state();
+    }
+
+    pub fn record_turn(&mut self, user: &str, reply: &str) {
+        let clip = |s: &str| -> String {
+            let trimmed = s.trim();
+            if trimmed.chars().count() <= MAX_TURN_CHARS {
+                trimmed.to_string()
+            } else {
+                let head: String = trimmed.chars().take(MAX_TURN_CHARS).collect();
+                format!("{head}...")
+            }
+        };
+        self.history.push((clip(user), clip(reply)));
+        if self.history.len() > MAX_SESSION_TURNS {
+            let drop_n = self.history.len() - MAX_SESSION_TURNS;
+            self.history.drain(..drop_n);
+        }
+        self.save_session();
+    }
+
     pub fn snapshot_json(&self) -> Value {
         let workers = load_swarm_nodes(&self.cfg);
         json!({
             "session": self.session,
+            "turns": self.history.len(),
             "voice": voice_state_str(self.fsm.state),
             "phase": voice_phase_str(self.fsm.phase),
             "ducked": self.ducked,
@@ -162,6 +258,27 @@ pub fn pid_file_path() -> PathBuf {
     state_dir().join("daemon.pid")
 }
 
+pub fn session_file_path() -> PathBuf {
+    state_dir().join("session.json")
+}
+
+pub fn format_prompt_with_history(history: &[(String, String)], prompt: &str) -> String {
+    if history.is_empty() {
+        return prompt.to_string();
+    }
+    let mut out = String::from("Recent conversation:\n");
+    for (u, a) in history {
+        out.push_str("User: ");
+        out.push_str(u);
+        out.push_str("\nAssistant: ");
+        out.push_str(a);
+        out.push('\n');
+    }
+    out.push_str("\nCurrent request:\n");
+    out.push_str(prompt);
+    out
+}
+
 pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> RpcResponse {
     if !verify_token(&state.cfg, req.token.as_deref()) {
         return RpcResponse::err(
@@ -219,6 +336,19 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             });
             RpcResponse::ok(&req.id, snap)
         }
+        "get_history" => RpcResponse::ok(
+            &req.id,
+            json!({
+                "session": state.session,
+                "turns": state.history.len(),
+                "history": state.history,
+            }),
+        ),
+        "reset_session" => {
+            let custom = req.params.get("session").and_then(Value::as_str);
+            state.reset_session(custom);
+            RpcResponse::ok(&req.id, state.snapshot_json())
+        }
         "stop" => {
             let _ = state
                 .fsm
@@ -266,6 +396,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
         }
         "abort" => {
             state.aborted = true;
+            state.abort_signal.store(true, Ordering::Relaxed);
             let _ = state.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), "Aborted");
             state.last_text = "Aborted".into();
             state.hub_seq += 1;
@@ -275,6 +406,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
         }
         "interrupt" => {
             state.aborted = false;
+            state.abort_signal.store(false, Ordering::Relaxed);
             let _ = state.fsm.transition(vayu_core::VoiceState::Listening, Some(VoicePhase::Listening), "Interrupted");
             state.last_text = "Interrupted".into();
             state.hub_seq += 1;
@@ -337,8 +469,26 @@ async fn handle_stream<R, W>(
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let mut lines = BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    let mut buf_reader = BufReader::new(reader);
+    loop {
+        let mut line = String::new();
+        let n = match tokio::io::AsyncReadExt::take(&mut buf_reader, (MAX_RPC_LINE_BYTES + 1) as u64)
+            .read_line(&mut line)
+            .await
+        {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        if n > MAX_RPC_LINE_BYTES && !line.ends_with('\n') {
+            let resp = RpcResponse::err(
+                "?",
+                "invalid_args",
+                format!("request exceeds {MAX_RPC_LINE_BYTES} byte limit"),
+                None,
+            );
+            let _ = write_json_line(&mut writer, &resp).await;
+            break;
+        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -476,22 +626,38 @@ async fn handle_prompt_rpc(
         .unwrap_or(&cfg.voice.default_backend)
         .to_string();
 
-    {
+    let reset_req = req.params.get("reset").and_then(Value::as_bool).unwrap_or(false);
+    let session_req = req.params.get("session").and_then(Value::as_str);
+
+    let (full_prompt, abort_sig) = {
         let mut st = state.lock().await;
+        if reset_req || session_req.is_some_and(|s| !s.trim().is_empty() && s.trim() != st.session) {
+            st.reset_session(session_req);
+        }
         st.aborted = false;
+        st.abort_signal.store(false, Ordering::Relaxed);
         let msg = format!("Thinking ({label})...");
         let _ = st.fsm.transition(vayu_core::VoiceState::Processing, Some(VoicePhase::Thinking), &msg);
         st.last_text = msg;
         st.hub_seq += 1;
         st.emit_state();
-    }
+        (
+            format_prompt_with_history(&st.history, &prompt_text),
+            Arc::clone(&st.abort_signal),
+        )
+    };
 
     let started = std::time::Instant::now();
     let cfg_run = cfg.clone();
-    let prompt_run = prompt_text.clone();
     let agent_run = agent_opt.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::agent::run_agent_prompt(&cfg_run, agent_run.as_deref(), &prompt_run, timeout_sec)
+        crate::agent::run_agent_prompt_cancellable(
+            &cfg_run,
+            agent_run.as_deref(),
+            &full_prompt,
+            timeout_sec,
+            Some(&abort_sig),
+        )
     })
     .await;
     let latency_ms = started.elapsed().as_millis() as u64;
@@ -499,6 +665,7 @@ async fn handle_prompt_rpc(
     match outcome {
         Ok(Ok((resolved_agent, reply))) => {
             let mut st = state.lock().await;
+            st.record_turn(&prompt_text, &reply);
             let preview = preview_for_hud(&reply);
             let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &preview);
             st.last_text = preview.clone();
@@ -647,7 +814,13 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     }
 
     let tcp_addr = tcp_override.unwrap_or_else(|| cfg.daemon.tcp_bind.clone());
-    let shared = Arc::new(Mutex::new(DaemonState::new(cfg)));
+    if !tcp_addr.is_empty() && cfg.daemon.allow_tcp_prompt && cfg.daemon.auth_token.is_empty() {
+        eprintln!("warning: --allow-prompt enabled on {tcp_addr} with no auth_token; set VAYU_DAEMON_TOKEN to restrict local callers");
+    }
+    let mut init_state = DaemonState::new(cfg);
+    init_state.persist_session = true;
+    init_state.load_session();
+    let shared = Arc::new(Mutex::new(init_state));
     let my_pid = std::process::id().to_string();
 
     let sdir = state_dir();
@@ -899,5 +1072,54 @@ mod tests {
         let res = resp.result.unwrap();
         assert!(res.get("mic_available").is_some());
         assert!(res.get("hint").is_some());
+    }
+
+    #[test]
+    fn formats_prompt_with_history_and_caps_turns() {
+        let mut st = DaemonState::new(Config::default());
+        assert_eq!(format_prompt_with_history(&st.history, "hi"), "hi");
+        for i in 0..12 {
+            st.record_turn(&format!("q{i}"), &format!("a{i}"));
+        }
+        assert_eq!(st.history.len(), MAX_SESSION_TURNS);
+        assert_eq!(st.history[0].0, "q2");
+        let built = format_prompt_with_history(&st.history, "next");
+        assert!(built.contains("User: q2\nAssistant: a2"));
+        assert!(built.ends_with("Current request:\nnext"));
+    }
+
+    #[test]
+    fn reset_session_clears_history_and_rotates_id() {
+        let mut st = DaemonState::new(Config::default());
+        st.record_turn("hello", "world");
+        let req = RpcRequest {
+            id: "r1".into(),
+            method: "reset_session".into(),
+            params: json!({}),
+            token: None,
+        };
+        let resp = dispatch_rpc(&mut st, &req, true);
+        assert!(resp.ok);
+        assert!(st.history.is_empty());
+        assert_ne!(st.session, "default");
+        assert_eq!(resp.result.unwrap()["turns"], 0);
+    }
+
+    #[test]
+    fn get_history_returns_saved_turns() {
+        let mut st = DaemonState::new(Config::default());
+        st.record_turn("ping?", "pong!");
+        let req = RpcRequest {
+            id: "h1".into(),
+            method: "get_history".into(),
+            params: json!({}),
+            token: None,
+        };
+        let resp = dispatch_rpc(&mut st, &req, true);
+        assert!(resp.ok);
+        let res = resp.result.unwrap();
+        assert_eq!(res["turns"], 1);
+        assert_eq!(res["history"][0][0], "ping?");
+        assert_eq!(res["history"][0][1], "pong!");
     }
 }

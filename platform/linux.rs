@@ -182,6 +182,16 @@ impl PlatformBackend for LinuxBackend {
         if hyprland::is_available() { "linux-hyprland" } else { "linux-fallback" }
     }
 
+    fn capture_method(&self) -> &'static str {
+        if Self::has_tool("grim") {
+            "grim"
+        } else if Self::has_tool("scrot") {
+            "scrot"
+        } else {
+            "unavailable"
+        }
+    }
+
     fn list_windows(&self) -> Result<Vec<WindowInfo>> {
         if hyprland::is_available() { return hyprland::parse_clients_json(&hyprland::request("j/clients")?); }
         Ok(parse_wmctrl_windows(&String::from_utf8_lossy(&Self::run("wmctrl", &["-lGx".into()], &[])?)))

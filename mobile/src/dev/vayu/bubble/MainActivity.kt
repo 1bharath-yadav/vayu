@@ -3,7 +3,6 @@ package dev.vayu.bubble
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,7 +15,6 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
@@ -30,15 +28,18 @@ class MainActivity : Activity() {
         const val KEY_TOKEN = "token"
         const val KEY_RUNTIME = "selected_runtime"
         const val KEY_STT = "stt_provider"
+        const val KEY_STT_MODEL = "stt_model"
         const val KEY_TTS = "tts_provider"
+        const val KEY_TTS_MODEL = "tts_model"
+        const val KEY_VISION_ENGINE = "vision_engine"
+        const val KEY_VISION_MODEL = "vision_model"
         const val KEY_LANG = "voice_lang"
         const val KEY_SARVAM_KEY = "sarvam_key"
-        const val KEY_SETUP_SELECTED = "setup_selected_ids"
         const val KEY_SETUP_INSTALLED = "setup_installed_ids"
         const val KEY_GPU_PREF = "gpu_backend_pref"
         private const val REQ_OVERLAY = 1001
         private const val REQ_AUDIO = 1002
-        private const val REQ_SCREEN_CAPTURE = 1003
+        private const val REQ_NOTIF = 1004
         private const val TRANSCRIPT_WAIT_MS = 3000L
         private val AGENT_IDS = listOf("omp", "codex", "claude", "opencode")
         private val GPU_MODES = listOf("auto", "remote", "vulkan", "opencl")
@@ -55,28 +56,46 @@ class MainActivity : Activity() {
     private var tokenInput: EditText? = null
     private var sarvamKeyInput: EditText? = null
     private var voiceStatusText: TextView? = null
+    private var voiceTestInput: EditText? = null
+    private var voiceTestText: String = ""
     private var composerInput: EditText? = null
     private var statusBadge: TextView? = null
-    private var headerSlot: LinearLayout? = null
     private var contentBox: LinearLayout? = null
     private var contentScroll: ScrollView? = null
     private var composerBar: LinearLayout? = null
-    private var setupBar: LinearLayout? = null
-    private var setupRunBtn: TextView? = null
-    private var setupTabLabel: TextView? = null
     private val tabButtons: MutableMap<String, TextView> = mutableMapOf()
     private var activeTab: String = "chat"
-    private var showPendingOnly: Boolean = false
-    private var showScriptPreview: Boolean = false
+    private var setupModelFilter: String = "all"
+    private var setupStep: String = "runtimes" // "runtimes" | "models"
+    private val installingIds: MutableSet<String> = mutableSetOf()
     private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
+
+    private val probeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            intent?.getStringExtra("finished_install_id")?.let { installingIds.remove(it) }
+            if (activeTab in setOf("voice", "device", "agents", "setup")) {
+                selectTab(activeTab)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CatalogStore.loadCached(this)
         voiceEngine = VoiceEngine(this)
         window.statusBarColor = UiPalette.bg
         window.navigationBarColor = UiPalette.bg
         setContentView(buildRoot())
         selectTab("chat")
+
+        val filter = android.content.IntentFilter(TermuxProbeReceiver.ACTION_PROBE_UPDATED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(probeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(probeReceiver, filter)
+        }
+
+        syncCatalogAndProbe(forceCatalog = false)
 
         if (canDrawOverlays() && intent?.getBooleanExtra("from_bubble", false) != true) {
             val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -91,10 +110,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshDaemonStatus()
-        updateSetupCounts()
+        if (activeTab == "device") selectTab("device")
+        val lastProbe = prefs().getLong(TermuxProbeReceiver.KEY_LAST_PROBE_MS, 0L)
+        if (System.currentTimeMillis() - lastProbe > 15_000L) {
+            TermuxBridge.probeEnvironment(this)
+        }
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(probeReceiver) }
         cancelPendingVoiceFlush(clearParts = true)
         voiceEngine?.shutdown()
         voiceEngine = null
@@ -102,59 +126,31 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun syncCatalogAndProbe(forceCatalog: Boolean) {
+        io.execute {
+            CatalogStore.refresh(this, force = forceCatalog)
+            runOnUiThread {
+                TermuxBridge.probeEnvironment(this)
+                if (activeTab in setOf("voice", "device", "setup")) {
+                    selectTab(activeTab)
+                }
+            }
+        }
+    }
+
+    private fun getInstalledModels(): Set<String> =
+        prefs().getStringSet(TermuxProbeReceiver.KEY_INSTALLED_MODELS, emptySet())?.toSet() ?: emptySet()
+
+    private fun getOllamaTags(): Set<String> =
+        prefs().getStringSet(TermuxProbeReceiver.KEY_OLLAMA_TAGS, emptySet())?.toSet() ?: emptySet()
+
     private fun canDrawOverlays(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
     private fun prefs() = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun getSelectedIds(): MutableSet<String> {
-        val p = prefs()
-        if (!p.contains(KEY_SETUP_SELECTED)) return SetupCatalog.recommendedIds().toMutableSet()
-        return (p.getStringSet(KEY_SETUP_SELECTED, emptySet()) ?: emptySet()).toMutableSet()
-    }
-
-    private fun saveSelectedIds(ids: Set<String>) {
-        prefs().edit().putStringSet(KEY_SETUP_SELECTED, ids.toSet()).apply()
-        updateSetupCounts()
-    }
-
     private fun getInstalledIds(): MutableSet<String> =
         (prefs().getStringSet(KEY_SETUP_INSTALLED, emptySet()) ?: emptySet()).toMutableSet()
-
-    private fun saveInstalledIds(ids: Set<String>) {
-        prefs().edit().putStringSet(KEY_SETUP_INSTALLED, ids.toSet()).apply()
-        updateSetupCounts()
-    }
-
-    private fun toggleSelected(id: String) {
-        val set = getSelectedIds()
-        if (!set.add(id)) set.remove(id)
-        saveSelectedIds(set)
-    }
-
-    private fun toggleInstalled(id: String) {
-        val set = getInstalledIds()
-        if (!set.add(id)) set.remove(id)
-        saveInstalledIds(set)
-    }
-
-    private fun pendingIds(): List<String> {
-        val sel = getSelectedIds()
-        val inst = getInstalledIds()
-        return SetupCatalog.items.filter { it.id in sel && it.id !in inst }.map { it.id }
-    }
-
-    private fun rebuildHeaderAgentSpinner() {
-        val slot = headerSlot ?: return
-        slot.removeAllViews()
-        val cur = prefs().getString(KEY_RUNTIME, "omp") ?: "omp"
-        val sp: Spinner = makeSpinner(AGENT_IDS, cur, compact = true) { chosen ->
-            prefs().edit().putString(KEY_RUNTIME, chosen).apply()
-            rebuildHeaderAgentSpinner()
-            if (activeTab == "agents") selectTab("agents")
-        }
-        slot.addView(sp, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-    }
 
     private fun buildRoot(): View {
         val root = LinearLayout(this).apply {
@@ -163,27 +159,28 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
-        // Top bar: [＋]   [omp ▾]   [● status]
+        // Top bar: [＋]   Vayu   [● status]
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(makeCircleBtn("＋", 34, UiPalette.surface, UiPalette.text, UiPalette.border) {
                 messages.clear()
                 selectTab("chat")
+                val (endpoint, token) = savePrefs()
+                io.execute {
+                    val snap = DaemonClient.send(endpoint, "reset_session", token, "chat-reset")
+                    runOnUiThread { if (snap.online) applySnapshot(snap) }
+                }
             })
-            val slot = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
+            addView(makeLabel("Vayu", 16f, UiPalette.text, bold = true).apply {
                 gravity = Gravity.CENTER
-            }
-            headerSlot = slot
-            addView(slot, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             statusBadge = makePillBadge("● Offline", UiPalette.muted, UiPalette.surface).apply {
                 setOnClickListener { refreshDaemonStatus() }
             }
             addView(statusBadge)
         }
         root.addView(header)
-        rebuildHeaderAgentSpinner()
         root.addView(spacer(8))
 
         // Segmented 5-tab bar
@@ -198,7 +195,6 @@ class MainActivity : Activity() {
                 setPadding(dp(4), dp(7), dp(4), dp(7))
                 setOnClickListener { selectTab(key) }
             }
-            if (key == "setup") setupTabLabel = tv
             tabButtons[key] = tv
             tabs.addView(tv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -246,38 +242,11 @@ class MainActivity : Activity() {
         composerBar = composer
         root.addView(composer)
 
-        // Setup bottom bar
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
-        }
-        setupRunBtn = makeLabel("Run in Termux", 13f, UiPalette.white, bold = true).apply {
-            gravity = Gravity.CENTER
-            background = roundedBg(UiPalette.green, dp(999).toFloat())
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener { runSetupInTermux(forceReinstall = false) }
-        }
-        bar.addView(setupRunBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        bar.addView(makeButton("Copy", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
-            copyToClipboard("Vayu setup script", SetupCatalog.buildIdempotentScript(getSelectedIds(), getInstalledIds()))
-        })
-        setupBar = bar
-        root.addView(bar)
-        updateSetupCounts()
         return root
     }
 
-    private fun updateSetupCounts() {
-        val pending = pendingIds().size
-        setupTabLabel?.text = if (pending > 0) "Setup ($pending)" else "Setup"
-        setupRunBtn?.text = if (pending > 0) "Run in Termux ($pending)" else "Re-check in Termux"
-    }
-
     private fun selectTab(tab: String) {
+        if (activeTab == "voice") voiceTestInput?.text?.toString()?.let { voiceTestText = it }
         activeTab = tab
         tabButtons.forEach { (key, tv) ->
             val on = key == tab
@@ -285,7 +254,6 @@ class MainActivity : Activity() {
             tv.background = if (on) roundedBg(UiPalette.surfaceAlt, dp(999).toFloat()) else null
         }
         composerBar?.visibility = if (tab == "chat") View.VISIBLE else View.GONE
-        setupBar?.visibility = if (tab == "setup") View.VISIBLE else View.GONE
         val box = contentBox ?: return
         box.removeAllViews()
         when (tab) {
@@ -295,23 +263,37 @@ class MainActivity : Activity() {
             "device" -> renderDeviceTab(box)
             "setup" -> renderSetupTab(box)
         }
-        updateSetupCounts()
     }
 
-    private fun makeQueuePill(setupId: String): TextView {
-        val selected = setupId in getSelectedIds()
-        val installed = setupId in getInstalledIds()
-        val (label, accent) = when {
-            installed -> "Installed" to UiPalette.green
-            selected -> "Queued" to UiPalette.mint
-            else -> "+ Queue" to UiPalette.muted
+    private fun triggerDirectInstall(id: String, label: String, script: String) {
+        if (script.isBlank() || id in installingIds) return
+        installingIds.add(id)
+        selectTab(activeTab)
+        val started = TermuxBridge.installDirect(this, script, label, id)
+        if (!started) {
+            installingIds.remove(id)
+            selectTab(activeTab)
         }
-        return makePillBadge(label, accent, if (selected) UiPalette.surfaceAlt else UiPalette.bg).apply {
-            setOnClickListener {
-                toggleSelected(setupId)
-                selectTab(activeTab)
+    }
+
+    private fun makeDirectInstallPill(id: String, label: String, installed: Boolean, script: String): TextView {
+        val busy = id in installingIds
+        return when {
+            installed -> makePillBadge("Installed", UiPalette.green, UiPalette.bg)
+            busy -> makePillBadge("Installing…", UiPalette.mint, UiPalette.surfaceAlt)
+            else -> makePillBadge("Install", UiPalette.ink, UiPalette.white).apply {
+                setOnClickListener { triggerDirectInstall(id, label, script) }
             }
         }
+    }
+
+    private fun makeInstallPill(setupId: String): TextView {
+        val installed = setupId in getInstalledIds() || setupId in getInstalledModels()
+        val rt = CatalogStore.runtimeById(setupId)
+        val mod = CatalogStore.modelById(setupId)
+        val title = rt?.title ?: mod?.label ?: setupId
+        val cmd = rt?.installCmd ?: mod?.installCmd ?: ""
+        return makeDirectInstallPill(setupId, title, installed, cmd)
     }
 
     private fun renderChatTab(box: LinearLayout) {
@@ -371,59 +353,112 @@ class MainActivity : Activity() {
         val p = prefs()
         val stt = p.getString(KEY_STT, "android") ?: "android"
         val tts = p.getString(KEY_TTS, "android") ?: "android"
+        val sttModel = p.getString(KEY_STT_MODEL, null)
+        val ttsModel = p.getString(KEY_TTS_MODEL, null)
         val lang = p.getString(KEY_LANG, "te-IN") ?: "te-IN"
         val sarvamKey = p.getString(KEY_SARVAM_KEY, "") ?: ""
+        val installedIds = getInstalledModels() + (p.getStringSet(KEY_SETUP_INSTALLED, emptySet())?.toSet() ?: emptySet())
+        val ollamaTags = getOllamaTags()
+        val apiReady = TermuxBridge.isTermuxApiInstalled(this)
+        val sttList = InferenceCatalog.sttEngines(ollamaTags)
+        val ttsList = InferenceCatalog.ttsEngines(ollamaTags)
 
         val card = makeCard(UiPalette.surface)
-        card.addView(makeSideBySide(
-            makeFieldRow("STT", makeSpinner(SpeechCatalog.sttProviders, stt) {
-                p.edit().putString(KEY_STT, it).apply()
+        card.addView(makeSettingRow(
+            "STT",
+            InferenceCatalog.formatValue(sttList, stt, sttModel, installedIds, apiReady),
+        ) {
+            showEngineModelSheet(
+                title = "Speech to Text",
+                engines = sttList,
+                currentEngineId = stt,
+                currentModelId = sttModel,
+                installedIds = installedIds,
+                termuxApiInstalled = apiReady,
+                onPick = { eng, mod ->
+                    p.edit().putString(KEY_STT, eng).putString(KEY_STT_MODEL, mod).apply()
+                    selectTab("voice")
+                },
+                onOpenSetup = { setupStep = "models"; selectTab("setup") },
+            )
+        })
+        card.addView(makeHairline())
+        card.addView(makeSettingRow(
+            "TTS",
+            InferenceCatalog.formatValue(ttsList, tts, ttsModel, installedIds, apiReady),
+        ) {
+            showEngineModelSheet(
+                title = "Text to Speech",
+                engines = ttsList,
+                currentEngineId = tts,
+                currentModelId = ttsModel,
+                installedIds = installedIds,
+                termuxApiInstalled = apiReady,
+                onPick = { eng, mod ->
+                    p.edit().putString(KEY_TTS, eng).putString(KEY_TTS_MODEL, mod).apply()
+                    selectTab("voice")
+                },
+                onOpenSetup = { setupStep = "models"; selectTab("setup") },
+            )
+        })
+        card.addView(makeHairline())
+        card.addView(makeSettingRow("Language", lang) {
+            showSimpleChoiceSheet("Language", InferenceCatalog.languages, lang) { chosen ->
+                p.edit().putString(KEY_LANG, chosen).apply()
                 selectTab("voice")
-            }, labelWidthDp = 36),
-            makeFieldRow("TTS", makeSpinner(SpeechCatalog.ttsProviders, tts) {
-                p.edit().putString(KEY_TTS, it).apply()
-                selectTab("voice")
-            }, labelWidthDp = 36),
-        ))
-        card.addView(spacer(4))
-        card.addView(makeFieldRow("Language", makeSpinner(SpeechCatalog.languages, lang) {
-            p.edit().putString(KEY_LANG, it).apply()
-            selectTab("voice")
-        }, labelWidthDp = 72))
-        sarvamKeyInput = makeInput(sarvamKey, "SARVAM_API_KEY (optional)", password = true)
-        card.addView(makeFieldRow("API Key", sarvamKeyInput!!, labelWidthDp = 72))
+            }
+        })
+        if (stt == "sarvam" || tts == "sarvam") {
+            card.addView(makeHairline())
+            sarvamKeyInput = makeInput(sarvamKey, "SARVAM_API_KEY", password = true)
+            card.addView(makeFieldRow("API Key", sarvamKeyInput!!, labelWidthDp = 72))
+        }
+        val testBox = EditText(this).apply {
+            setText(voiceTestText)
+            hint = "Type text to speak, or tap Test Mic…"
+            setHintTextColor(UiPalette.muted)
+            setTextColor(UiPalette.text)
+            textSize = 13f
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            isSingleLine = false
+            background = roundedBg(UiPalette.bg, dp(10).toFloat(), UiPalette.border, dp(1))
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+        }
+        voiceTestInput = testBox
         card.addView(spacer(6))
-
-        val sttReady = voiceEngine?.isSttAvailable() == true
-        val apiReady = TermuxBridge.isTermuxApiInstalled(this)
-        card.addView(makeSideBySide(
-            makeStatRow("Android STT", if (sttReady) "OK" else "No", if (sttReady) UiPalette.green else UiPalette.muted),
-            makeStatRow("Termux:API", if (apiReady) "OK" else "No", if (apiReady) UiPalette.green else UiPalette.muted),
-            gapDp = 14,
-        ))
+        card.addView(testBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         voiceStatusText = makeLabel("", 11f, UiPalette.muted)
+        card.addView(spacer(4))
         card.addView(voiceStatusText)
         card.addView(spacer(6))
 
         card.addView(makeSideBySide(
             makeButton("Test Voice", UiPalette.white, UiPalette.ink) {
-                val k = sarvamKeyInput?.text?.toString()?.trim().orEmpty()
+                val k = sarvamKeyInput?.text?.toString()?.trim() ?: sarvamKey
                 p.edit().putString(KEY_SARVAM_KEY, k).apply()
-                val sample = if (lang == "te-IN") "నమస్కారం! వాయు సిద్ధంగా ఉంది." else "Vayu voice ready."
+                val typed = voiceTestInput?.text?.toString()?.trim().orEmpty()
+                voiceTestText = typed
+                val sample = typed.ifEmpty {
+                    if (lang == "te-IN") "నమస్కారం! వాయు సిద్ధంగా ఉంది." else "Vayu voice ready."
+                }
                 when (tts) {
                     "sarvam" -> voiceEngine?.speakSarvam(sample, k, "bulbul:v4-flash", lang) { m -> runOnUiThread { voiceStatusText?.text = m } }
                     "termux" -> {
                         TermuxBridge.speakViaTermuxApi(this, sample, lang)
-                        voiceStatusText?.text = "Sent to termux-tts-speak"
+                        voiceStatusText?.text = "termux-tts-speak"
                     }
-                    "phonon" -> voiceStatusText?.text = "Phonon runs on host :8880"
+                    "openai-http" -> voiceStatusText?.text = "OpenAI HTTP :8880"
+                    "ollama" -> voiceStatusText?.text = "Ollama LAN"
+                    "sherpa-onnx" -> voiceStatusText?.text = "sherpa-onnx · ${ttsModel ?: "local"}"
                     else -> voiceEngine?.speakAndroid(sample, lang) { m -> runOnUiThread { voiceStatusText?.text = m } }
                 }
             },
             makeButton("Test Mic", UiPalette.green, UiPalette.white) {
                 if (stt == "termux") {
                     TermuxBridge.listenViaTermuxApi(this)
-                    voiceStatusText?.text = "Launched termux-speech-to-text"
+                    voiceStatusText?.text = "termux-speech-to-text"
                     return@makeButton
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -433,8 +468,10 @@ class MainActivity : Activity() {
                 voiceEngine?.startListeningAndroid(
                     lang,
                     onResult = { heard -> runOnUiThread {
-                        voiceStatusText?.text = heard
-                        handleUserPrompt(heard, fromVoice = true)
+                        voiceTestText = heard
+                        voiceTestInput?.setText(heard)
+                        voiceTestInput?.setSelection(heard.length)
+                        voiceStatusText?.text = "Transcribed"
                     }},
                     onStatus = { m -> runOnUiThread { voiceStatusText?.text = m } },
                 )
@@ -443,45 +480,65 @@ class MainActivity : Activity() {
         box.addView(card)
         box.addView(spacer(10))
 
+        // Dedicated always-on Voice Activity Detection row (separate from STT models).
+        box.addView(makeLabel("Voice Activity (VAD)", 12f, UiPalette.muted, bold = true))
+        box.addView(spacer(6))
+        val vadCard = makeCard(UiPalette.surface)
+        vadCard.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val info = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(makeLabel(InferenceCatalog.vadTitle, 14f, UiPalette.text, bold = true))
+                addView(makeLabel(InferenceCatalog.vadRole, 11f, UiPalette.green))
+            }
+            addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            val vadInst = getInstalledModels().contains(InferenceCatalog.vadSetupId)
+            addView(if (vadInst) makePillBadge("Installed", UiPalette.green, UiPalette.bg) else makeInstallPill(InferenceCatalog.vadSetupId))
+        })
+        box.addView(vadCard)
+        box.addView(spacer(10))
+
         box.addView(makeLabel("Models", 12f, UiPalette.muted, bold = true))
         box.addView(spacer(6))
         val mCard = makeCard(UiPalette.surface)
-        SpeechCatalog.models.forEachIndexed { i, m ->
-            val installable = SetupCatalog.byId(m.id) != null
+        val voiceModels = CatalogStore.models.filter { it.kind in setOf("stt", "tts") }
+        voiceModels.forEachIndexed { i, m ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(6), 0, dp(6))
                 val info = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(makeLabel(m.title, 13f, UiPalette.text, bold = true))
-                    addView(makeLabel("${m.kind} · ${m.size}", 11f, UiPalette.muted))
+                    addView(makeLabel(m.label, 13f, UiPalette.text, bold = true))
+                    addView(makeLabel("${m.runtime} · ${m.kind.uppercase()} · ${m.size}", 11f, UiPalette.muted))
                 }
                 addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                addView(if (installable) makeQueuePill(m.id) else makePillBadge(m.size, UiPalette.muted, UiPalette.bg))
-                if (installable) setOnClickListener { toggleSelected(m.id); selectTab("voice") }
+                addView(makeInstallPill(m.id))
             }
             mCard.addView(row)
-            if (i < SpeechCatalog.models.lastIndex) mCard.addView(divider())
+            if (i < voiceModels.lastIndex) mCard.addView(divider())
         }
         box.addView(mCard)
     }
 
     private fun renderAgentsTab(box: LinearLayout) {
         val p = prefs()
-        val selectedAgent = p.getString(KEY_RUNTIME, "omp") ?: "omp"
+        val selectedAgent = p.getString(KEY_RUNTIME, "codex") ?: "codex"
 
         val topCard = makeCard(UiPalette.surface)
-        topCard.addView(makeFieldRow("Default", makeSpinner(AGENT_IDS, selectedAgent) { chosen ->
-            p.edit().putString(KEY_RUNTIME, chosen).apply()
-            rebuildHeaderAgentSpinner()
-            selectTab("agents")
-        }, labelWidthDp = 72))
+        topCard.addView(makeSettingRow("Default", selectedAgent) {
+            showSimpleChoiceSheet("Default Agent", AGENT_IDS, selectedAgent) { chosen ->
+                p.edit().putString(KEY_RUNTIME, chosen).apply()
+                selectTab("agents")
+            }
+        })
         box.addView(topCard)
         box.addView(spacer(10))
 
         val listCard = makeCard(UiPalette.surface)
-        RuntimeCatalog.runtimes.forEachIndexed { i, rt ->
+        val agents = CatalogStore.runtimes.filter { it.group == "Agents" }
+        agents.forEachIndexed { i, rt ->
             val isDefault = selectedAgent == rt.id
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -490,18 +547,17 @@ class MainActivity : Activity() {
                 val info = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     addView(makeLabel(rt.id + if (isDefault) "  •" else "", 14f, if (isDefault) UiPalette.green else UiPalette.text, bold = true))
-                    addView(makeLabel(rt.androidMode, 11f, UiPalette.muted))
+                    addView(makeLabel("${rt.badge} · ${rt.size}", 11f, UiPalette.muted))
                 }
                 addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                addView(makeQueuePill(rt.id))
+                addView(makeInstallPill(rt.id))
                 setOnClickListener {
                     p.edit().putString(KEY_RUNTIME, rt.id).apply()
-                    rebuildHeaderAgentSpinner()
                     selectTab("agents")
                 }
             }
             listCard.addView(row)
-            if (i < RuntimeCatalog.runtimes.lastIndex) listCard.addView(divider())
+            if (i < agents.lastIndex) listCard.addView(divider())
         }
         box.addView(listCard)
     }
@@ -530,21 +586,68 @@ class MainActivity : Activity() {
         })
         conn.addView(btns)
         conn.addView(spacer(6))
-        val capOn = ScreenCaptureService.running
-        conn.addView(makeSideBySide(
-            makeButton(if (capOn) "Screen ON (:7879)" else "Allow Screen", if (capOn) UiPalette.green else UiPalette.surfaceAlt, if (capOn) UiPalette.white else UiPalette.text, UiPalette.border) {
-                if (capOn) {
-                    stopService(Intent(this, ScreenCaptureService::class.java))
-                    selectTab("device")
-                } else {
-                    requestScreenCapture()
+        val adbOk = p.getBoolean(TermuxProbeReceiver.KEY_ADB_OK, false)
+        val adbListening = SelfAdbPairManager.listening
+        conn.addView(spacer(4))
+        conn.addView(makeHairline())
+        val adbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(2))
+            addView(
+                makeLabel("Self-ADB", 14f, UiPalette.text),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            when {
+                adbOk -> addView(makePillBadge("Connected", UiPalette.green, UiPalette.bg))
+                adbListening -> {
+                    addView(makePillBadge("Listening…", UiPalette.mint, UiPalette.surfaceAlt).apply {
+                        setOnClickListener {
+                            SelfAdbPairManager.stop(this@MainActivity)
+                            selectTab("device")
+                        }
+                    })
+                    addView(View(this@MainActivity).apply { layoutParams = LinearLayout.LayoutParams(dp(6), 1) })
+                    addView(makePillBadge("Dev Options", UiPalette.ink, UiPalette.white).apply {
+                        setOnClickListener { SelfAdbPairManager.openDevOptionsWithPrompt(this@MainActivity) }
+                    })
                 }
-            },
-            makeButton("Stop Screen", UiPalette.surfaceAlt, UiPalette.muted, UiPalette.border) {
-                stopService(Intent(this, ScreenCaptureService::class.java))
-                selectTab("device")
-            },
-        ))
+                else -> addView(makePillBadge("Setup", UiPalette.ink, UiPalette.white).apply {
+                    setOnClickListener {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) {
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+                        }
+                        SelfAdbPairManager.startListening(this@MainActivity)
+                        selectTab("device")
+                    }
+                })
+            }
+        }
+        conn.addView(adbRow)
+        conn.addView(spacer(4))
+        conn.addView(makeHairline())
+        val axRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(2))
+            addView(
+                makeLabel("Fast AX", 14f, UiPalette.text),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            if (VayuAccessibilityService.isRunning) {
+                addView(makePillBadge("ON", UiPalette.green, UiPalette.bg))
+            } else {
+                addView(makePillBadge("Enable", UiPalette.ink, UiPalette.white).apply {
+                    setOnClickListener {
+                        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                            .onFailure { Toast.makeText(this@MainActivity, "Open Accessibility Settings", Toast.LENGTH_SHORT).show() }
+                    }
+                })
+            }
+        }
+        conn.addView(axRow)
         box.addView(conn)
         box.addView(spacer(10))
 
@@ -560,17 +663,91 @@ class MainActivity : Activity() {
             makeStatRow("Vulkan", if (gpu.vulkanSupported) gpu.vulkanVersion else "no"),
             gapDp = 12,
         ))
-        hw.addView(makeFieldRow("Compute", makeSpinner(GPU_MODES, gpuPref) { chosen ->
-            p.edit().putString(KEY_GPU_PREF, chosen).apply()
-            selectTab("device")
-        }, labelWidthDp = 72))
+        hw.addView(makeHairline())
+        hw.addView(makeSettingRow("Compute", gpuPref) {
+            showSimpleChoiceSheet("Compute", GPU_MODES, gpuPref) { chosen ->
+                p.edit().putString(KEY_GPU_PREF, chosen).apply()
+                selectTab("device")
+            }
+        })
         box.addView(hw)
+        box.addView(spacer(10))
+
+        // Live Observe Pipeline — honest status of what actually runs on Android.
+        box.addView(makeLabel("Observe Pipeline", 12f, UiPalette.muted, bold = true))
+        box.addView(spacer(6))
+        val visCard = makeCard(UiPalette.surface)
+        val installedIds = getInstalledModels() + (p.getStringSet(KEY_SETUP_INSTALLED, emptySet())?.toSet() ?: emptySet())
+        val ollamaTags = getOllamaTags()
+        val vlmList = InferenceCatalog.vlmEngines(ollamaTags)
+        val vlmEng = p.getString(KEY_VISION_ENGINE, "llama.cpp") ?: "llama.cpp"
+        val vlmMod = p.getString(KEY_VISION_MODEL, null)
+
+        InferenceCatalog.visionLayers.forEachIndexed { idx, layer ->
+            val ready = when (layer.id) {
+                "fast-ax" -> VayuAccessibilityService.isRunning
+                "uiautomator" -> adbOk
+                "raw-grid" -> true
+                else -> layer.setupId != null && installedIds.contains(layer.setupId)
+            }
+            val subtitle = if (layer.configurable) {
+                InferenceCatalog.formatValue(vlmList, vlmEng, vlmMod, installedIds, false)
+            } else {
+                layer.role
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(9), 0, dp(9))
+                val info = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(makeLabel(layer.title, 13f, UiPalette.text, bold = true))
+                    addView(makeLabel(subtitle, 11f, UiPalette.muted))
+                }
+                addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+                val chipText = when {
+                    layer.alwaysOn -> "Always"
+                    ready -> "Ready"
+                    else -> "Off"
+                }
+                addView(
+                    makePillBadge(
+                        chipText,
+                        if (ready) UiPalette.green else UiPalette.muted,
+                        if (ready) UiPalette.surfaceAlt else UiPalette.bg,
+                    ),
+                )
+                if (layer.configurable) {
+                    setOnClickListener {
+                        showEngineModelSheet(
+                            title = "VLM Grounding",
+                            engines = vlmList,
+                            currentEngineId = vlmEng,
+                            currentModelId = vlmMod,
+                            installedIds = installedIds,
+                            termuxApiInstalled = false,
+                            onPick = { eng, mod ->
+                                p.edit()
+                                    .putString(KEY_VISION_ENGINE, eng)
+                                    .putString(KEY_VISION_MODEL, mod)
+                                    .apply()
+                                selectTab("device")
+                            },
+                            onOpenSetup = { setupStep = "models"; selectTab("setup") },
+                        )
+                    }
+                }
+            }
+            visCard.addView(row)
+            if (idx < InferenceCatalog.visionLayers.lastIndex) visCard.addView(makeHairline())
+        }
+        box.addView(visCard)
         box.addView(spacer(10))
 
         box.addView(makeLabel("Tools", 12f, UiPalette.muted, bold = true))
         box.addView(spacer(6))
         val toolCard = makeCard(UiPalette.surface)
-        val tools = SetupCatalog.items.filter { it.group == "LLM & Tools" }
+        val tools = CatalogStore.runtimes.filter { it.group == "Tools" }
         tools.forEachIndexed { i, item ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -582,8 +759,7 @@ class MainActivity : Activity() {
                     addView(makeLabel("${item.badge} · ${item.size}", 11f, UiPalette.muted))
                 }
                 addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                addView(makeQueuePill(item.id))
-                setOnClickListener { toggleSelected(item.id); selectTab("device") }
+                addView(makeInstallPill(item.id))
             }
             toolCard.addView(row)
             if (i < tools.lastIndex) toolCard.addView(divider())
@@ -592,120 +768,132 @@ class MainActivity : Activity() {
     }
 
     private fun renderSetupTab(box: LinearLayout) {
-        val selected = getSelectedIds()
-        val installed = getInstalledIds()
-        val pending = pendingIds()
+        val installedRts = getInstalledIds()
+        val installedMods = getInstalledModels()
+        val probeErr = prefs().getString(TermuxProbeReceiver.KEY_LAST_PROBE_ERR, null)
 
-        val summary = makeCard(UiPalette.surface)
-        summary.addView(makeSideBySide(
-            makeStatRow("Selected / Done", "${selected.size} / ${installed.size}"),
-            makeStatRow("Pending", "${pending.size}", if (pending.isEmpty()) UiPalette.green else UiPalette.mint),
-            gapDp = 12,
-        ))
-        summary.addView(spacer(6))
-        val filters = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        filters.addView(makeButton(if (showPendingOnly) "All" else "Pending", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
-            showPendingOnly = !showPendingOnly
-            selectTab("setup")
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        filters.addView(makeButton("Recommended", UiPalette.surfaceAlt, UiPalette.green, UiPalette.border) {
-            saveSelectedIds(SetupCatalog.recommendedIds())
-            selectTab("setup")
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-        filters.addView(makeButton("Clear", UiPalette.surfaceAlt, UiPalette.muted, UiPalette.border) {
-            saveSelectedIds(emptySet())
-            selectTab("setup")
-        })
-        summary.addView(filters)
-        box.addView(summary)
-        box.addView(spacer(10))
-
-        SetupCatalog.groups().forEach { groupName ->
-            val groupItems = SetupCatalog.items.filter { it.group == groupName }
-                .filter { !showPendingOnly || (it.id in selected && it.id !in installed) }
-            if (groupItems.isEmpty()) return@forEach
-
-            box.addView(makeLabel(groupName, 12f, UiPalette.muted, bold = true))
-            box.addView(spacer(5))
-            val gCard = makeCard(UiPalette.surface)
-            groupItems.forEachIndexed { idx, item ->
-                val isSel = item.id in selected
-                val isDone = item.id in installed
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(6), 0, dp(6))
-                    addView(TextView(this@MainActivity).apply {
-                        text = if (isSel) "✓" else ""
-                        gravity = Gravity.CENTER
-                        textSize = 12f
-                        setTextColor(UiPalette.white)
-                        background = roundedBg(if (isSel) UiPalette.green else UiPalette.bg, dp(6).toFloat(), if (isSel) UiPalette.green else UiPalette.border, dp(1))
-                        layoutParams = LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(10) }
-                    })
-                    val info = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(makeLabel(item.id, 13f, UiPalette.text, bold = true))
-                        addView(makeLabel("${item.badge} · ${item.size}", 11f, UiPalette.muted))
-                    }
-                    addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-                    addView(makePillBadge(if (isDone) "Done" else "Mark", if (isDone) UiPalette.green else UiPalette.muted, UiPalette.bg).apply {
-                        setOnClickListener { toggleInstalled(item.id); selectTab("setup") }
-                    })
-                    setOnClickListener { toggleSelected(item.id); selectTab("setup") }
-                }
-                gCard.addView(row)
-                if (idx < groupItems.lastIndex) gCard.addView(divider())
-            }
-            box.addView(gCard)
-            box.addView(spacer(8))
-        }
-
-        val footer = makeCard(UiPalette.surface)
-        val row = LinearLayout(this).apply {
+        // Clean 2-step switcher: 1. Runtimes -> 2. Models + live Sync button
+        val topCard = makeCard(UiPalette.surface)
+        val stepRow = makeSideBySide(
+            makeButton(
+                "1 · Runtimes",
+                if (setupStep == "runtimes") UiPalette.white else UiPalette.surfaceAlt,
+                if (setupStep == "runtimes") UiPalette.ink else UiPalette.text,
+                UiPalette.border,
+            ) { setupStep = "runtimes"; selectTab("setup") },
+            makeButton(
+                "2 · Models",
+                if (setupStep == "models") UiPalette.white else UiPalette.surfaceAlt,
+                if (setupStep == "models") UiPalette.ink else UiPalette.text,
+                UiPalette.border,
+            ) { setupStep = "models"; selectTab("setup") },
+        )
+        topCard.addView(stepRow)
+        topCard.addView(spacer(6))
+        val metaRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(makeButton(if (showScriptPreview) "Hide Script" else "Script", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
-                showScriptPreview = !showScriptPreview
-                selectTab("setup")
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-            addView(makeButton("Termux Prop", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
-                copyToClipboard("Termux allow-external-apps", TermuxBridge.TERMUX_ALLOW_PROP)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
-            addView(makeButton("ADB Fix", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) {
-                copyToClipboard("ADB phantom fix", TermuxBridge.PHANTOM_FIX_CMD)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val srcText = if (probeErr != null) "Probe: $probeErr" else "Catalog: ${CatalogStore.lastSource} · ${installedRts.size} runtimes, ${installedMods.size} models"
+            addView(makeLabel(srcText, 11f, if (probeErr != null) UiPalette.amber else UiPalette.muted),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+            addView(makeButton("↻ Sync", UiPalette.surfaceAlt, UiPalette.green, UiPalette.border) {
+                syncCatalogAndProbe(forceCatalog = true)
+                Toast.makeText(this@MainActivity, "Syncing catalog & Termux…", Toast.LENGTH_SHORT).show()
+            })
         }
-        footer.addView(row)
-        if (showScriptPreview) {
-            footer.addView(spacer(6))
-            footer.addView(makeLabel(SetupCatalog.buildIdempotentScript(selected, installed), 10f, UiPalette.mint, mono = true))
+        topCard.addView(metaRow)
+        box.addView(topCard)
+        box.addView(spacer(10))
+
+        if (setupStep == "runtimes") {
+            val rts = CatalogStore.runtimes
+            if (rts.isEmpty()) {
+                val empty = makeCard(UiPalette.surface)
+                empty.addView(makeLabel("Tap ↻ Sync to load runtime catalog.", 13f, UiPalette.muted))
+                box.addView(empty)
+            } else {
+                listOf("Inferences", "Tools", "Agents").forEach { grp ->
+                    val items = rts.filter { it.group == grp }
+                    if (items.isEmpty()) return@forEach
+                    box.addView(makeLabel(grp, 12f, UiPalette.muted, bold = true))
+                    box.addView(spacer(5))
+                    val card = makeCard(UiPalette.surface)
+                    items.forEachIndexed { idx, rt ->
+                        val isInst = rt.id in installedRts
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, dp(7), 0, dp(7))
+                            val info = LinearLayout(this@MainActivity).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(makeLabel(rt.title, 13f, UiPalette.text, bold = true))
+                                addView(makeLabel("${rt.kind.uppercase()} · ${rt.size}", 11f, UiPalette.muted))
+                            }
+                            addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+                            addView(makeDirectInstallPill(rt.id, rt.title, isInst, rt.installCmd))
+                        }
+                        card.addView(row)
+                        if (idx < items.lastIndex) card.addView(divider())
+                    }
+                    box.addView(card)
+                    box.addView(spacer(8))
+                }
+            }
+        } else {
+            // Step 2: Models filtered dynamically by runtime chips
+            val filterRts = listOf("all") + CatalogStore.models.map { it.runtime }.distinct()
+            val chipBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val chipScroll = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chipBar)
+            }
+            filterRts.forEach { rid ->
+                val active = setupModelFilter == rid
+                val chip = TextView(this).apply {
+                    text = if (rid == "all") "All" else rid
+                    textSize = 12f
+                    setTextColor(if (active) UiPalette.ink else UiPalette.text)
+                    typeface = if (active) android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD) else android.graphics.Typeface.DEFAULT
+                    background = roundedBg(if (active) UiPalette.white else UiPalette.surfaceAlt, dp(999).toFloat(), UiPalette.border, dp(1))
+                    setPadding(dp(12), dp(6), dp(12), dp(6))
+                    setOnClickListener { setupModelFilter = rid; selectTab("setup") }
+                }
+                chipBar.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            }
+            box.addView(chipScroll)
+            box.addView(spacer(8))
+
+            val list = CatalogStore.models.filter { setupModelFilter == "all" || it.runtime == setupModelFilter }
+            val mCard = makeCard(UiPalette.surface)
+            if (list.isEmpty()) {
+                mCard.addView(makeLabel("Tap ↻ Sync to load models from catalog.", 13f, UiPalette.muted))
+            } else {
+                list.forEachIndexed { idx, m ->
+                    val isInst = m.id in installedMods
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(7), 0, dp(7))
+                        val info = LinearLayout(this@MainActivity).apply {
+                            orientation = LinearLayout.VERTICAL
+                            addView(makeLabel(m.label, 13f, UiPalette.text, bold = true))
+                            addView(makeLabel("${m.runtime} · ${m.kind.uppercase()} · ${m.size}", 11f, UiPalette.muted))
+                        }
+                        addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+                        addView(makeDirectInstallPill(m.id, m.label, isInst, m.installCmd))
+                    }
+                    mCard.addView(row)
+                    if (idx < list.lastIndex) mCard.addView(divider())
+                }
+            }
+            box.addView(mCard)
+            box.addView(spacer(8))
         }
-        box.addView(footer)
-        box.addView(spacer(8))
     }
 
     private fun divider(): View = View(this).apply {
         setBackgroundColor(UiPalette.border)
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
-    }
-
-    private fun runSetupInTermux(forceReinstall: Boolean) {
-        val selected = getSelectedIds()
-        if (selected.isEmpty()) {
-            Toast.makeText(this, "Select at least one item", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val installed = getInstalledIds()
-        val pending = selected.filter { forceReinstall || it !in installed }
-        val script = SetupCatalog.buildIdempotentScript(selected, installed, forceReinstall)
-        val launched = TermuxBridge.runScript(this, script, label = "Vayu setup (${pending.size.coerceAtLeast(1)})")
-        if (launched && pending.isNotEmpty()) {
-            val updated = installed.toMutableSet()
-            updated.addAll(pending)
-            saveInstalledIds(updated)
-            selectTab("setup")
-        }
     }
 
     private fun speakIfConfigured(text: String) {
@@ -791,7 +979,7 @@ class MainActivity : Activity() {
         }
 
         val p = prefs()
-        val activeAgent = p.getString(KEY_RUNTIME, "omp") ?: "omp"
+        val activeAgent = p.getString(KEY_RUNTIME, "codex") ?: "codex"
         val stt = p.getString(KEY_STT, "android") ?: "android"
         val lang = p.getString(KEY_LANG, "te-IN") ?: "te-IN"
 
@@ -843,7 +1031,7 @@ class MainActivity : Activity() {
         val (endpoint, token) = savePrefs()
         if (controlMethod != null) {
             io.execute {
-                val snap = DaemonClient.send(endpoint, controlMethod, token, "chat-$controlMethod")
+                val snap = DaemonClient.send(endpoint, controlMethod, token, "chat-$controlMethod", agent = activeAgent)
                 runOnUiThread {
                     applySnapshot(snap)
                     val reply = if (!snap.online) {
@@ -899,31 +1087,6 @@ class MainActivity : Activity() {
         return endpoint to token
     }
 
-    private fun requestScreenCapture() {
-        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        @Suppress("DEPRECATION")
-        startActivityForResult(mgr.createScreenCaptureIntent(), REQ_SCREEN_CAPTURE)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_SCREEN_CAPTURE) {
-            if (resultCode == RESULT_OK && data != null) {
-                val svc = Intent(this, ScreenCaptureService::class.java)
-                    .setAction(ScreenCaptureService.ACTION_START)
-                    .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
-                    .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
-                Toast.makeText(this, "Screen capture active on 127.0.0.1:7879", Toast.LENGTH_SHORT).show()
-                mainHandler.postDelayed({ selectTab("device") }, 350)
-            } else {
-                Toast.makeText(this, "Screen capture denied", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     private fun onStartBubble() {
         val (endpoint, token) = savePrefs()
         if (!canDrawOverlays()) {
@@ -939,16 +1102,27 @@ class MainActivity : Activity() {
         val svc = Intent(this, BubbleService::class.java).apply {
             putExtra(BubbleService.EXTRA_ENDPOINT, endpoint)
             putExtra(BubbleService.EXTRA_TOKEN, token)
-            putExtra(BubbleService.EXTRA_RUNTIME, prefs().getString(KEY_RUNTIME, "omp") ?: "omp")
+            putExtra(BubbleService.EXTRA_RUNTIME, prefs().getString(KEY_RUNTIME, "codex") ?: "codex")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc) else startService(svc)
     }
 
     private fun refreshDaemonStatus() {
         val (endpoint, token) = savePrefs()
+        val needHistory = messages.isEmpty()
         io.execute {
             val snap = DaemonClient.send(endpoint, "state", token, "app-state")
-            runOnUiThread { applySnapshot(snap) }
+            val hist = if (snap.online && needHistory) DaemonClient.fetchHistory(endpoint, token) else emptyList()
+            runOnUiThread {
+                applySnapshot(snap)
+                if (messages.isEmpty() && hist.isNotEmpty()) {
+                    hist.forEach { (u, a) ->
+                        if (u.isNotEmpty()) messages.add(ChatMessage(fromUser = true, text = u, meta = "History"))
+                        if (a.isNotEmpty()) messages.add(ChatMessage(fromUser = false, text = a, meta = "History"))
+                    }
+                    renderRefresh()
+                }
+            }
         }
     }
 

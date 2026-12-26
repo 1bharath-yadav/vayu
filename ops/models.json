@@ -1,0 +1,248 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26T09:40:00Z",
+  "runtimes": [
+    {
+      "id": "sherpa-onnx",
+      "group": "Inferences",
+      "title": "sherpa-onnx v1.13.8",
+      "badge": "BINARY",
+      "size": "16 MB",
+      "kind": "stt+tts+vad",
+      "probe_bin": "sherpa-onnx-offline",
+      "install_cmd": "pkg install -y curl tar bzip2 && mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-version; do printf '#!/bin/sh\\nLD_LIBRARY_PATH=\"$HOME/.local/opt/sherpa-onnx/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" exec \"$HOME/.local/opt/sherpa-onnx/bin/%s\" \"$@\"\\n' \"$b\" > \"$HOME/.local/bin/$b\" && chmod +x \"$HOME/.local/bin/$b\"; done"
+    },
+    {
+      "id": "llama-cpp",
+      "group": "Inferences",
+      "title": "llama.cpp",
+      "badge": "PKG",
+      "size": "~40 MB",
+      "kind": "vlm+llm",
+      "probe_bin": "llama-mtmd-cli",
+      "install_cmd": "pkg install -y llama-cpp && (pkg install -y llama-cpp-backend-vulkan >/dev/null 2>&1 || true)"
+    },
+    {
+      "id": "tesseract",
+      "group": "Inferences",
+      "title": "Tesseract OCR",
+      "badge": "PKG",
+      "size": "~3 MB",
+      "kind": "ocr",
+      "probe_bin": "tesseract",
+      "install_cmd": "pkg install -y tesseract"
+    },
+    {
+      "id": "ollama",
+      "group": "Inferences",
+      "title": "Ollama",
+      "badge": "LAN",
+      "size": "Host",
+      "kind": "vlm+audio+llm",
+      "probe_bin": "ollama",
+      "install_cmd": "pkg install -y ollama"
+    },
+    {
+      "id": "whisper-cpp",
+      "group": "Inferences",
+      "title": "whisper.cpp",
+      "badge": "BINARY",
+      "size": "~15 MB",
+      "kind": "stt",
+      "probe_bin": "whisper-cli",
+      "install_cmd": "pkg install -y whisper-cpp"
+    },
+    {
+      "id": "uv",
+      "group": "Tools",
+      "title": "uv",
+      "badge": "BINARY",
+      "size": "~15 MB",
+      "kind": "python",
+      "probe_bin": "uv",
+      "install_cmd": "pkg install -y uv || pip install --prefer-binary uv"
+    },
+    {
+      "id": "termux-api",
+      "group": "Tools",
+      "title": "Termux:API",
+      "badge": "PKG",
+      "size": "~3 MB",
+      "kind": "os",
+      "probe_bin": "termux-tts-speak",
+      "install_cmd": "pkg install -y termux-api"
+    },
+    {
+      "id": "vayu-cli",
+      "group": "Tools",
+      "title": "Vayu CLI",
+      "badge": "BINARY",
+      "size": "~12 MB",
+      "kind": "cli",
+      "probe_bin": "vayu",
+      "install_cmd": "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash"
+    },
+    {
+      "id": "omp",
+      "group": "Agents",
+      "title": "omp",
+      "badge": "BINARY",
+      "size": "~45 MB",
+      "kind": "agent",
+      "probe_bin": "omp",
+      "install_cmd": "echo 'omp is desktop-only (unsupported on native android-arm64). Use codex or claude in Termux.'; exit 1"
+    },
+    {
+      "id": "codex",
+      "group": "Agents",
+      "title": "codex",
+      "badge": "PKG",
+      "size": "~35 MB",
+      "kind": "agent",
+      "probe_bin": "codex",
+      "install_cmd": "pkg install -y codex || (pkg install -y nodejs-lts git && npm i -g @aryanxispe/codex-termux)"
+    },
+    {
+      "id": "claude",
+      "group": "Agents",
+      "title": "claude",
+      "badge": "BINARY",
+      "size": "~180 MB",
+      "kind": "agent",
+      "probe_bin": "claude",
+      "install_cmd": "pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash"
+    },
+    {
+      "id": "opencode",
+      "group": "Agents",
+      "title": "opencode",
+      "badge": "BINARY",
+      "size": "~80 MB",
+      "kind": "agent",
+      "probe_bin": "opencode",
+      "install_cmd": "pkg install -y proot-distro curl && ([ -d \"$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu) && proot-distro login ubuntu -- bash -lc 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash'"
+    }
+  ],
+  "models": [
+    {
+      "id": "silero-vad-v5",
+      "runtime": "sherpa-onnx",
+      "kind": "vad",
+      "label": "Silero VAD v5",
+      "size": "2 MB",
+      "languages": ["*"],
+      "match": "silero_vad.onnx",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
+    },
+    {
+      "id": "sherpa-whisper-tiny",
+      "runtime": "sherpa-onnx",
+      "kind": "stt",
+      "label": "Whisper Tiny int8",
+      "size": "111 MB",
+      "languages": ["en", "te", "hi", "multi"],
+      "match": "sherpa-onnx-whisper-tiny",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\""
+    },
+    {
+      "id": "sherpa-moonshine-tiny-en",
+      "runtime": "sherpa-onnx",
+      "kind": "stt",
+      "label": "Moonshine Tiny EN int8",
+      "size": "103 MB",
+      "languages": ["en"],
+      "match": "sherpa-onnx-moonshine-tiny-en-int8",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\""
+    },
+    {
+      "id": "piper-en-lessac-int8",
+      "runtime": "sherpa-onnx",
+      "kind": "tts",
+      "label": "Piper EN (lessac int8)",
+      "size": "20 MB",
+      "languages": ["en"],
+      "match": "vits-piper-en_US-lessac-medium-int8",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\""
+    },
+    {
+      "id": "piper-hi-priyamvada-int8",
+      "runtime": "sherpa-onnx",
+      "kind": "tts",
+      "label": "Piper HI (priyamvada int8)",
+      "size": "20 MB",
+      "languages": ["hi"],
+      "match": "vits-piper-hi_IN-priyamvada-medium-int8",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\""
+    },
+    {
+      "id": "smolvlm2-500m-q8",
+      "runtime": "llama-cpp",
+      "kind": "vlm",
+      "label": "SmolVLM2-500M Q8_0 (semantic)",
+      "size": "521 MB",
+      "languages": ["en"],
+      "match": "SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
+    },
+    {
+      "id": "qwen2.5-vl-3b-q4",
+      "runtime": "llama-cpp",
+      "kind": "vlm",
+      "label": "Qwen2.5-VL-3B Q4_K_M",
+      "size": "2.4 GB",
+      "languages": ["en", "multi"],
+      "match": "Qwen2.5-VL-3B",
+      "install_cmd": "echo 'Download Qwen2.5-VL-3B GGUF + mmproj into ~/.local/share/vayu/models/'"
+    },
+    {
+      "id": "ollama-qwen2.5vl-3b",
+      "runtime": "ollama",
+      "kind": "vlm",
+      "label": "qwen2.5vl:3b",
+      "size": "3.2 GB",
+      "languages": ["en", "multi"],
+      "match": "qwen2.5vl:3b",
+      "install_cmd": "ollama pull qwen2.5vl:3b"
+    },
+    {
+      "id": "ollama-gemma3-4b",
+      "runtime": "ollama",
+      "kind": "vlm",
+      "label": "gemma3:4b",
+      "size": "3.3 GB",
+      "languages": ["en", "multi"],
+      "match": "gemma3:4b",
+      "install_cmd": "ollama pull gemma3:4b"
+    },
+    {
+      "id": "tesseract-eng",
+      "runtime": "tesseract",
+      "kind": "ocr",
+      "label": "eng (TSV bboxes)",
+      "size": "4 MB",
+      "languages": ["en"],
+      "match": "tesseract-eng",
+      "install_cmd": "pkg install -y tesseract"
+    },
+    {
+      "id": "tesseract-tel",
+      "runtime": "tesseract",
+      "kind": "ocr",
+      "label": "tel+eng (Telugu)",
+      "size": "5 MB",
+      "languages": ["te", "en"],
+      "match": "tel.traineddata",
+      "install_cmd": "pkg install -y tesseract && mkdir -p \"$PREFIX/share/tessdata\" && curl -fSL -o \"$PREFIX/share/tessdata/tel.traineddata\" https://github.com/tesseract-ocr/tessdata_fast/raw/main/tel.traineddata"
+    },
+    {
+      "id": "whisper-ggml-tiny",
+      "runtime": "whisper-cpp",
+      "kind": "stt",
+      "label": "ggml-tiny.bin",
+      "size": "75 MB",
+      "languages": ["en", "te", "hi", "multi"],
+      "match": "ggml-tiny.bin",
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+    }
+  ]
+}

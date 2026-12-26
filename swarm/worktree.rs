@@ -50,17 +50,7 @@ pub fn default_worktree_path(repo: &Path, id: &str) -> PathBuf {
         .join(format!("{repo_name}-{id}"))
 }
 
-fn has_binary(name: &str) -> bool {
-    let Some(paths) = std::env::var_os("PATH") else {
-        return false;
-    };
-    let bin = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_string()
-    };
-    std::env::split_paths(&paths).any(|dir| dir.join(&bin).is_file())
-}
+use vayu_core::env::has_binary;
 
 fn run_cmd(program: &str, args: &[String], cwd: Option<&Path>) -> Result<String> {
     let mut cmd = Command::new(program);

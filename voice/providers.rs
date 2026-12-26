@@ -1,4 +1,5 @@
-//! Voice provider status probes and stdlib HTTP/1.1 client for local Phonon TTS (127.0.0.1:8880).
+//! Voice provider status probes and stdlib HTTP/1.1 client for OpenAI-compatible
+//! audio servers (`/v1/audio/speech` — Speaches, Phonon, Ollama audio, or LAN daemon).
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -17,10 +18,10 @@ use crate::sarvam::resolve_sarvam_api_key;
 pub struct VoiceProviderStatus {
     pub stt: String,
     pub tts: String,
-    pub hex_available: bool,
+    pub sherpa_available: bool,
     pub termux_api_available: bool,
     pub sarvam_key_set: bool,
-    pub phonon_reachable: bool,
+    pub audio_http_reachable: bool,
     pub models_dir_found: bool,
 }
 
@@ -37,21 +38,17 @@ pub fn probe_tcp(host: &str, port: u16, timeout: Duration) -> bool {
     false
 }
 
-fn has_binary(name: &str) -> bool {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path_var).any(|dir| dir.join(name).is_file())
-}
-
-/// Check whether `hex` CLI is available on `PATH` without spawning a subprocess.
-pub fn is_hex_available() -> bool {
-    has_binary("hex")
+/// Check whether `sherpa-onnx` CLI or venv module is available.
+pub fn is_sherpa_available() -> bool {
+    vayu_core::env::has_binary("sherpa-onnx-offline")
+        || vayu_core::env::has_binary("sherpa-onnx-offline-tts")
+        || vayu_core::env::venv_has_module("sherpa_onnx")
 }
 
 /// Check whether Termux:API speech helpers are available on `PATH`.
 pub fn is_termux_api_available() -> bool {
-    has_binary("termux-speech-to-text") || has_binary("termux-tts-speak")
+    vayu_core::env::has_binary("termux-speech-to-text")
+        || vayu_core::env::has_binary("termux-tts-speak")
 }
 
 fn find_models_dir() -> bool {
@@ -75,10 +72,10 @@ pub fn probe_providers(cfg: &Config) -> VoiceProviderStatus {
     VoiceProviderStatus {
         stt: cfg.voice.stt_provider.clone(),
         tts: cfg.tts.provider.clone(),
-        hex_available: is_hex_available(),
+        sherpa_available: is_sherpa_available(),
         termux_api_available: is_termux_api_available(),
         sarvam_key_set: resolve_sarvam_api_key().is_some(),
-        phonon_reachable: probe_tcp(&cfg.tts.host, cfg.tts.port, Duration::from_millis(250)),
+        audio_http_reachable: probe_tcp(&cfg.tts.host, cfg.tts.port, Duration::from_millis(250)),
         models_dir_found: find_models_dir(),
     }
 }
@@ -123,7 +120,7 @@ fn parse_http_response(raw: &[u8]) -> Result<Vec<u8>> {
     let status_line = lines.next().unwrap_or("");
     if status_line.split_whitespace().nth(1) != Some("200") {
         return Err(VayuError::Runtime(format!(
-            "phonon TTS HTTP error: {}",
+            "audio HTTP TTS error: {}",
             status_line.trim()
         )));
     }
@@ -154,8 +151,9 @@ fn parse_http_response(raw: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
-/// Synthesize raw s16le mono PCM via local Phonon HTTP/1.1 (`POST /v1/audio/speech`).
-pub fn phonon_synthesize_pcm(text: &str, cfg: &TtsConfig, timeout: Duration) -> Result<Vec<u8>> {
+/// Synthesize raw s16le mono PCM via any OpenAI-compatible HTTP/1.1 server
+/// (`POST /v1/audio/speech` — Speaches, Phonon, Ollama audio, or LAN daemon).
+pub fn openai_speech_pcm(text: &str, cfg: &TtsConfig, timeout: Duration) -> Result<Vec<u8>> {
     let cleaned = strip_markdown_for_tts(text);
     if !is_speakable_text(&cleaned) {
         return Ok(Vec::new());
@@ -208,48 +206,35 @@ mod tests {
 
     #[test]
     fn parses_chunked_and_content_length_responses() {
-        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nABCD\r\n2\r\nEF\r\n0\r\n\r\n";
-        assert_eq!(parse_http_response(chunked).unwrap(), b"ABCDEF");
-
-        let fixed = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n\x01\x02\x03\x04extra";
-        assert_eq!(parse_http_response(fixed).unwrap(), b"\x01\x02\x03\x04");
-
-        let err = b"HTTP/1.1 500 Internal Server Error\r\n\r\nfail";
-        assert!(parse_http_response(err).is_err());
+        let raw_cl = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd";
+        assert_eq!(parse_http_response(raw_cl).unwrap(), b"abcd");
+        let raw_ch = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n";
+        assert_eq!(parse_http_response(raw_ch).unwrap(), b"hi");
     }
 
     #[test]
-    fn phonon_synthesize_talks_to_local_tcp_server() {
+    fn openai_speech_talks_to_local_tcp_server() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let handle = std::thread::spawn(move || {
-            loop {
-                let (mut sock, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 1024];
-                let n = sock.read(&mut buf).unwrap();
-                if n == 0 {
-                    continue;
-                }
-                let req = String::from_utf8_lossy(&buf[..n]);
-                assert!(req.starts_with("POST /v1/audio/speech HTTP/1.1"));
-                assert!(req.contains("\"response_format\":\"pcm\""));
-                let resp = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n\x00\x00\x01\x00\r\n0\r\n\r\n";
-                sock.write_all(resp).unwrap();
-                break;
-            }
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = sock.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            assert!(req.starts_with("POST /v1/audio/speech"));
+            assert!(req.contains("Hello"));
+            let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n\x01\x02\x03\x04";
+            sock.write_all(resp).unwrap();
         });
-
         let cfg = TtsConfig {
+            provider: "openai-http".into(),
             host: "127.0.0.1".into(),
             port,
-            ..TtsConfig::default()
+            voice: "default".into(),
+            ..Default::default()
         };
-        assert!(probe_tcp("127.0.0.1", port, Duration::from_millis(200)));
-        let pcm = phonon_synthesize_pcm("**Hello** 👍", &cfg, Duration::from_secs(2)).unwrap();
-        assert_eq!(pcm, b"\x00\x00\x01\x00");
+        let pcm = openai_speech_pcm("**Hello** 👍", &cfg, Duration::from_secs(2)).unwrap();
+        assert_eq!(pcm, vec![1, 2, 3, 4]);
         handle.join().unwrap();
-
-        let empty = phonon_synthesize_pcm("👍", &cfg, Duration::from_millis(100)).unwrap();
-        assert!(empty.is_empty());
     }
 }

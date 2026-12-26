@@ -1,8 +1,8 @@
 //! Headless agent turn runner for `vayu ask` and daemon `"prompt"` RPC.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use vayu_core::config::Config;
@@ -95,44 +95,7 @@ pub fn build_agent_args(cfg: &Config, agent: &str, prompt: &str) -> Result<Vec<S
     Ok(args)
 }
 
-/// Locate an executable on `PATH` (or `$HOME/.local/bin` / Termux `$PREFIX/bin`).
-pub fn find_binary(name: &str) -> Option<PathBuf> {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            if let Some(found) = check_bin_in_dir(&dir, name) {
-                return Some(found);
-            }
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME")
-        && let Some(found) = check_bin_in_dir(&PathBuf::from(home).join(".local/bin"), name)
-    {
-        return Some(found);
-    }
-    if let Some(prefix) = std::env::var_os("PREFIX")
-        && let Some(found) = check_bin_in_dir(&PathBuf::from(prefix).join("bin"), name)
-    {
-        return Some(found);
-    }
-    None
-}
-
-fn check_bin_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
-    let cand = dir.join(name);
-    if cand.is_file() {
-        return Some(cand);
-    }
-    #[cfg(windows)]
-    {
-        for ext in ["exe", "cmd", "bat"] {
-            let with_ext = dir.join(format!("{name}.{ext}"));
-            if with_ext.is_file() {
-                return Some(with_ext);
-            }
-        }
-    }
-    None
-}
+pub use vayu_core::env::find_binary;
 
 /// Strip ANSI CSI and OSC escape sequences from terminal output.
 pub fn strip_ansi(input: &str) -> String {
@@ -192,6 +155,17 @@ pub fn run_agent_prompt(
     prompt: &str,
     timeout_sec: u64,
 ) -> Result<(String, String)> {
+    run_agent_prompt_cancellable(cfg, agent_override, prompt, timeout_sec, None)
+}
+
+/// Run a bounded headless agent turn that can be killed promptly via `cancel`.
+pub fn run_agent_prompt_cancellable(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<(String, String)> {
     let agent = resolve_agent(cfg, agent_override)?;
     let bin = find_binary(&agent).ok_or_else(|| {
         VayuError::NotFound(format!(
@@ -208,7 +182,15 @@ pub fn run_agent_prompt(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| VayuError::Runtime(format!("failed to start {agent}: {e}")))?;
+    wait_child_cancellable(&mut child, &agent, timeout, cancel)
+}
 
+pub(crate) fn wait_child_cancellable(
+    child: &mut std::process::Child,
+    agent: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+) -> Result<(String, String)> {
     let stdout_handle = child.stdout.take().map(|mut s| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -229,6 +211,11 @@ pub fn run_agent_prompt(
         match child.try_wait() {
             Ok(Some(st)) => break st,
             Ok(None) => {
+                if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(VayuError::Runtime(format!("agent '{agent}' aborted by user")));
+                }
                 if start.elapsed() >= timeout {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -272,7 +259,7 @@ pub fn run_agent_prompt(
     } else {
         "(empty response)".into()
     };
-    Ok((agent, reply))
+    Ok((agent.to_string(), reply))
 }
 
 #[cfg(test)]
@@ -317,5 +304,26 @@ mod tests {
         let out = clean_reply(&long, 10);
         assert!(out.starts_with("aaaaaaaaaa\n"));
         assert!(out.contains("50 chars total"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn abort_flag_kills_running_child_promptly() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let trigger = std::sync::Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            trigger.store(true, Ordering::Relaxed);
+        });
+        let mut child = Command::new("sleep")
+            .arg("10")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let t0 = Instant::now();
+        let err = wait_child_cancellable(&mut child, "sleep", Duration::from_secs(10), Some(&cancel)).unwrap_err();
+        assert!(err.to_string().contains("aborted"));
+        assert!(t0.elapsed() < Duration::from_secs(2));
     }
 }

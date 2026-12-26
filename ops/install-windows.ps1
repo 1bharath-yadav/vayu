@@ -115,6 +115,21 @@ try {
     Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
 }
 
+try {
+    $RawBase = "https://raw.githubusercontent.com/$Repo/main"
+    $SkillsDir = Join-Path $HOME ".agents\skills"
+    $CoreSkillDir = Join-Path $SkillsDir "vayu"
+    $WinSkillDir = Join-Path $SkillsDir "vayu-windows"
+    New-Item -ItemType Directory -Force -Path $CoreSkillDir, $WinSkillDir | Out-Null
+    $CoreText = (Invoke-WebRequest -UseBasicParsing -Uri "$RawBase/SKILL.md").Content -replace '\.agents/vayu-windows/SKILL\.md', '../vayu-windows/SKILL.md'
+    $WinText = (Invoke-WebRequest -UseBasicParsing -Uri "$RawBase/.agents/vayu-windows/SKILL.md").Content -replace '\.\./\.\./SKILL\.md', '../vayu/SKILL.md'
+    Set-Content -Path (Join-Path $CoreSkillDir "SKILL.md") -Value $CoreText -Encoding UTF8
+    Set-Content -Path (Join-Path $WinSkillDir "SKILL.md") -Value $WinText -Encoding UTF8
+    Write-Output "skills: vayu, vayu-windows ($SkillsDir)"
+} catch {
+    # Non-fatal when offline or before skills are pushed to main.
+}
+
 Write-Output "status: ok"
 Write-Output "vayu: $(Get-InstalledVersion)"
 Write-Output "next: vayu setup --models"

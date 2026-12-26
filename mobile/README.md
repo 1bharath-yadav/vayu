@@ -9,7 +9,7 @@ Zero-Gradle Kotlin companion app (`dev.vayu.bubble`) with a ChatGPT-style dark U
 | Tab | Purpose |
 | --- | --- |
 | **Chat** | Minimal ChatGPT-style stream, quick chips, and floating rounded composer pill. |
-| **Voice** | **Choose only:** STT/TTS providers (`android`, `sarvam`, `termux`, `hex`/`phonon`), language, Sarvam key, live tests, and toggleable speech models. |
+| **Voice** | **Choose only:** STT/TTS providers (`android`, `sarvam`, `termux`, `sherpa-onnx`, `openai-http`), language, Sarvam key, live tests, and toggleable speech models. |
 | **Agents** | **Choose only:** active default agent + queue runtimes (`omp`, `claude`, `codex`, `opencode`) for `Setup`. |
 | **Device** | **Choose only:** desktop daemon bridge, bubble start/stop, GPU/Vulkan probe, compute preference, and CLI/LLM tool toggles. |
 | **Setup** | **One idempotent Termux runner:** live queue counts, `Pending Only` filter, manual `Mark done` toggle, script preview, and sticky bottom **`Run in Termux`** button. Always prefers prebuilt binaries / wheels / `pkg install` over source builds; re-running skips anything already installed. |
@@ -34,7 +34,7 @@ MISE_USE_VERSIONS_HOST=0 mise use -g 'github:1bharath-yadav/vayu[asset_pattern=v
 
 - `codex` installs via `pkg install -y codex` first (falls back to `@aryanxispe/codex-termux`).
 - `claude` installs via `curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash`.
-- `omp` enables `glibc-repo` before installing `glibc-runner`.
+- `omp` is desktop-only (unsupported on native `android-arm64`); use `codex` or `claude` in Termux.
 
 See [../docs/platforms.md](../docs/platforms.md) for the full feature matrix, Shizuku (`rish`) / root setup for `vayu observe` & `vayu act`, and avoiding port `7878` collisions with `adb reverse`.
 

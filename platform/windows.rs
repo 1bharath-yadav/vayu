@@ -15,6 +15,7 @@ impl WindowsBackend {
 #[cfg(not(target_os = "windows"))]
 impl PlatformBackend for WindowsBackend {
     fn name(&self) -> &'static str { "windows-stub" }
+    fn capture_method(&self) -> &'static str { "none" }
     fn list_windows(&self) -> Result<Vec<WindowInfo>> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn active_workspace(&self) -> Result<Option<String>> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn focus_window(&self, _id: &str) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
@@ -188,6 +189,7 @@ mod imp {
 
     impl PlatformBackend for WindowsBackend {
         fn name(&self) -> &'static str { "windows" }
+        fn capture_method(&self) -> &'static str { "gdi" }
 
         fn list_windows(&self) -> Result<Vec<WindowInfo>> {
             let mut state = EnumState { focused: unsafe { GetForegroundWindow() } as usize, windows: Vec::new() };
@@ -291,6 +293,58 @@ mod imp {
             let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
             if w <= 0 || h <= 0 { return Err(VayuError::Runtime("GetSystemMetrics returned invalid dimensions".into())); }
             Ok((w as u32, h as u32))
+        }
+
+        fn dump_accessibility_raw(&self) -> Result<Option<(String, String)>> {
+            let ps = r#"
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$hwnd = (Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();' -Name Win32Fg -Namespace Vayu -PassThru)::GetForegroundWindow()
+if ($hwnd -ne [IntPtr]::Zero) {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+} else {
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+}
+$cache = New-Object System.Windows.Automation.CacheRequest
+$cache.Add([System.Windows.Automation.AutomationElement]::NameProperty)
+$cache.Add([System.Windows.Automation.AutomationElement]::ControlTypeProperty)
+$cache.Add([System.Windows.Automation.AutomationElement]::BoundingRectangleProperty)
+$cache.Add([System.Windows.Automation.AutomationElement]::IsOffscreenProperty)
+$cache.Add([System.Windows.Automation.AutomationElement]::IsKeyboardFocusableProperty)
+$cache.Push() | Out-Null
+try {
+  $cond = [System.Windows.Automation.Condition]::TrueCondition
+  $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)
+  $out = foreach ($e in $els) {
+    $c = $e.Cached
+    if ($c.IsOffscreen) { continue }
+    $r = $c.BoundingRectangle
+    if ($r.Width -le 0 -or $r.Height -le 0) { continue }
+    [PSCustomObject]@{
+      name = $c.Name
+      x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height
+      interactive = [bool]$c.IsKeyboardFocusable
+    }
+  }
+  $out | ConvertTo-Json -Compress
+} finally {
+  $cache.Pop()
+}
+"#;
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .output();
+            match out {
+                Ok(o) if o.status.success() => {
+                    let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    if text.starts_with('[') || text.starts_with('{') {
+                        let json = if text.starts_with('{') { format!("[{text}]") } else { text };
+                        Ok(Some(("windows-uia-json".into(), json)))
+                    } else {
+                        Ok(None)
+                    }
+                }
+                _ => Ok(None),
+            }
         }
     }
 }
