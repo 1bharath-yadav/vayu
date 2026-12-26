@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -35,9 +37,14 @@ class MainActivity : Activity() {
         const val KEY_GPU_PREF = "gpu_backend_pref"
         private const val REQ_OVERLAY = 1001
         private const val REQ_AUDIO = 1002
+        private const val TRANSCRIPT_WAIT_MS = 3000L
     }
 
     private val io = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingVoiceParts = mutableListOf<String>()
+    private var pendingVoiceBubbleIdx: Int = -1
+    private var pendingVoiceFlush: Runnable? = null
     private val messages = mutableListOf<ChatMessage>()
     private var voiceEngine: VoiceEngine? = null
     private var endpointInput: EditText? = null
@@ -86,6 +93,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelPendingVoiceFlush(clearParts = true)
         voiceEngine?.shutdown()
         voiceEngine = null
         io.shutdownNow()
@@ -777,9 +785,74 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun cancelPendingVoiceFlush(clearParts: Boolean) {
+        pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
+        pendingVoiceFlush = null
+        if (clearParts) {
+            pendingVoiceParts.clear()
+            pendingVoiceBubbleIdx = -1
+        }
+    }
+
+    private fun queueVoiceTranscript(chunk: String) {
+        val text = chunk.trim()
+        if (text.isEmpty()) return
+        cancelPendingVoiceFlush(clearParts = false)
+        pendingVoiceParts.add(text)
+        val combined = pendingVoiceParts.joinToString(" ")
+        val pendingMsg = ChatMessage(
+            fromUser = true,
+            text = combined,
+            meta = "WAITING 3s — tap ◎ to add more",
+        )
+        if (pendingVoiceBubbleIdx in messages.indices) {
+            messages[pendingVoiceBubbleIdx] = pendingMsg
+        } else {
+            pendingVoiceBubbleIdx = messages.size
+            messages.add(pendingMsg)
+        }
+        if (activeTab != "chat") selectTab("chat") else renderRefresh()
+
+        val flush = Runnable {
+            val parts = pendingVoiceParts.toList()
+            val idx = pendingVoiceBubbleIdx
+            cancelPendingVoiceFlush(clearParts = true)
+            if (idx in messages.indices) messages.removeAt(idx)
+            val fullPrompt = parts.joinToString(" ").trim()
+            if (fullPrompt.isNotEmpty()) {
+                dispatchPromptNow(fullPrompt, fromVoice = true)
+            }
+        }
+        pendingVoiceFlush = flush
+        mainHandler.postDelayed(flush, TRANSCRIPT_WAIT_MS)
+    }
+
     private fun handleUserPrompt(raw: String, fromVoice: Boolean = false) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
+        val lower = trimmed.lowercase()
+
+        // Wait 3s after transcribed voice input so the user can add more before sending to the agent.
+        if (fromVoice && lower !in setOf("stop", "idle", "cancel", "abort", "hide", "show", "listen", "voice")) {
+            queueVoiceTranscript(trimmed)
+            return
+        }
+
+        // Flush/cancel any queued voice buffer on immediate typed or control command.
+        if (lower in setOf("stop", "idle", "cancel", "abort")) {
+            if (pendingVoiceBubbleIdx in messages.indices) messages.removeAt(pendingVoiceBubbleIdx)
+            cancelPendingVoiceFlush(clearParts = true)
+        } else if (!fromVoice && pendingVoiceParts.isNotEmpty() && lower !in setOf("listen", "voice")) {
+            val merged = (pendingVoiceParts + trimmed).joinToString(" ")
+            if (pendingVoiceBubbleIdx in messages.indices) messages.removeAt(pendingVoiceBubbleIdx)
+            cancelPendingVoiceFlush(clearParts = true)
+            dispatchPromptNow(merged, fromVoice = false)
+            return
+        }
+        dispatchPromptNow(trimmed, fromVoice = fromVoice)
+    }
+
+    private fun dispatchPromptNow(trimmed: String, fromVoice: Boolean = false) {
         val lower = trimmed.lowercase()
         messages.add(ChatMessage(fromUser = true, text = trimmed))
         if (activeTab != "chat") selectTab("chat") else renderRefresh()

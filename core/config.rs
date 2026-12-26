@@ -208,6 +208,7 @@ pub struct VoiceConfig {
     pub vad_end_prob: f32,
     pub stt_provider: String,
     pub stt_language: String,
+    pub transcript_wait_sec: f32,
     pub sarvam_stt_model: String,
     pub sarvam_stt_mode: String,
     pub sarvam_stt_language_code: String,
@@ -230,6 +231,7 @@ impl Default for VoiceConfig {
             vad_end_prob: 0.35,
             stt_provider: "hex".into(),
             stt_language: "auto".into(),
+            transcript_wait_sec: 3.0,
             sarvam_stt_model: "saaras:v4".into(),
             sarvam_stt_mode: "codemix".into(),
             sarvam_stt_language_code: "unknown".into(),
@@ -416,6 +418,11 @@ impl Config {
         if let Ok(v) = std::env::var("VAYU_STT_PROVIDER") {
             self.voice.stt_provider = v;
         }
+        if let Ok(v) = std::env::var("VAYU_TRANSCRIPT_WAIT_SEC")
+            && let Ok(n) = v.parse::<f32>()
+        {
+            self.voice.transcript_wait_sec = n.clamp(0.0, 15.0);
+        }
         if let Ok(v) = std::env::var("VAYU_TTS_PROVIDER") {
             self.tts.provider = v;
         }
@@ -506,5 +513,6 @@ max_keyframes = 60
         let parsed: Config = toml::from_str(&text).unwrap();
         assert_eq!(parsed.swarm.backend, "auto");
         assert_eq!(parsed.voice.stt_provider, "hex");
+        assert_eq!(parsed.voice.transcript_wait_sec, 3.0);
     }
 }

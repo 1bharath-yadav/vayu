@@ -15,11 +15,11 @@ object RuntimeCatalog {
         RuntimeSpec(
             id = "claude",
             title = "Claude Code (claude)",
-            androidMode = "PRoot Ubuntu / AVF Debian VM",
+            androidMode = "Termux direct (claude-code-termux)",
             remoteBridge = "claude -p <prompt> via SSH / Tailscale",
             installCmd = "",
-            launchCmd = "proot-distro login ubuntu -- claude",
-            note = "Uses official native binary inside PRoot Ubuntu or Android 15+ Linux Terminal.",
+            launchCmd = "claude",
+            note = "Installs directly via gtbuchanan/claude-code-termux without PRoot Ubuntu.",
         ),
         RuntimeSpec(
             id = "codex",

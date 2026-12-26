@@ -90,6 +90,13 @@ description: Cross-platform desktop automation, window/workspace control, ground
 
 Run `vayu` with no arguments for a compact live dashboard (`bin`, `platform`, `daemon`, `windows`, `swarm`, `voice`, and next-step hints).
 
+## Keyboard Shortcuts First
+
+Prefer `vayu act combo <chord>` / `vayu act press <key>` over GUI observation and clicking wherever a standard shortcut applies:
+- **Browser:** `ctrl+t` new tab, `ctrl+l` address bar, `ctrl+w` close tab, `ctrl+shift+t` reopen tab, `ctrl+tab` / `ctrl+shift+tab` switch tab, `ctrl+r` reload, `ctrl+f` find, `alt+left` / `alt+right` back/forward.
+- **Editing & General:** `ctrl+a` select all, `ctrl+c` / `ctrl+v` / `ctrl+x` copy/paste/cut, `ctrl+z` / `ctrl+shift+z` undo/redo, `ctrl+s` save, `Enter` confirm, `Escape` cancel/dismiss.
+- **Desktop:** `super+x` Spotlight launcher, `vayu window focus <id>` focus window, `vayu workspace switch <n>` switch workspace.
+
 ## Common Commands
 
 ```bash

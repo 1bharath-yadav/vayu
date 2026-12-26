@@ -49,10 +49,10 @@ object SetupCatalog {
             title = "Claude Code (claude)",
             badge = "BINARY",
             size = "~180 MB",
-            summary = "Official native binary inside PRoot Ubuntu (glibc userland).",
+            summary = "Direct Termux installer (gtbuchanan/claude-code-termux, no PRoot).",
             recommended = false,
-            probeCmd = "command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- command -v claude >/dev/null 2>&1",
-            installCmd = "pkg install -y proot-distro curl && { [ -d \"\$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu; } && proot-distro login ubuntu -- bash -lc 'command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash'",
+            probeCmd = "command -v claude >/dev/null 2>&1",
+            installCmd = "pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash",
         ),
         SetupItem(
             id = "opencode",
@@ -127,13 +127,13 @@ object SetupCatalog {
         SetupItem(
             id = "vayu-cli",
             group = "LLM & Tools",
-            title = "Vayu CLI (native bionic / release binary)",
+            title = "Vayu CLI (via mise)",
             badge = "BINARY",
             size = "~12 MB",
-            summary = "Downloads native aarch64-linux-android bionic tarball on Termux (no glibc-runner needed).",
+            summary = "Installs native bionic aarch64-linux-android release cleanly via mise (no /tmp issues).",
             recommended = true,
-            probeCmd = "command -v vayu >/dev/null 2>&1 || [ -x \"\$HOME/.local/bin/vayu\" ]",
-            installCmd = "ARCH=\$(uname -m); if [ -n \"\${TERMUX_VERSION:-}\" ] || [ \"\$(uname -o 2>/dev/null)\" = \"Android\" ]; then TARGET=\"aarch64-linux-android\"; else TARGET=\"\${ARCH}-unknown-linux-gnu\"; fi; VER=\$(curl -fsSL https://api.github.com/repos/1bharath-yadav/vayu/releases/latest | sed -n 's/.*\"tag_name\": *\"v\\([^\"]*\\)\".*/\\1/p'); [ -n \"\$VER\" ] || { echo 'error: could not resolve latest vayu version' >&2; exit 1; }; mkdir -p \"\$HOME/.local/bin\"; curl -fSL \"https://github.com/1bharath-yadav/vayu/releases/download/v\${VER}/vayu-\${VER}-\${TARGET}.tar.gz\" -o /tmp/vayu.tar.gz && tar -xzf /tmp/vayu.tar.gz -C /tmp && install -Dm755 \"/tmp/vayu-\${VER}-\${TARGET}/vayu\" \"\$HOME/.local/bin/vayu\" && rm -rf /tmp/vayu.tar.gz \"/tmp/vayu-\${VER}-\${TARGET}\"",
+            probeCmd = "command -v vayu >/dev/null 2>&1 || [ -x \"\$HOME/.local/share/mise/shims/vayu\" ]",
+            installCmd = "if [ -n \"\${TERMUX_VERSION:-}\" ] || [ \"\$(uname -o 2>/dev/null)\" = \"Android\" ]; then (command -v mise >/dev/null 2>&1 || pkg install -y mise) && mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'; else mise use -g 'github:1bharath-yadav/vayu[bin=vayu]@latest'; fi",
         ),
         SetupItem(
             id = "llama-cpp",
@@ -166,7 +166,7 @@ object SetupCatalog {
         sb.appendLine("mkdir -p \"\$(dirname \"\$STATE_FILE\")\" \"\$HOME/.local/bin\" \"\$HOME/.local/share/vayu/models\"")
         sb.appendLine("touch \"\$STATE_FILE\"")
         sb.appendLine("export PATH=\"\$HOME/.local/bin:\$PATH\"")
-        sb.appendLine("INSTALLED=0; SKIPPED=0")
+        sb.appendLine("INSTALLED=0; SKIPPED=0; FAILED=0")
         sb.appendLine("mark_done() { grep -qxF \"\$1\" \"\$STATE_FILE\" || echo \"\$1\" >> \"\$STATE_FILE\"; }")
         sb.appendLine()
 
@@ -185,23 +185,31 @@ object SetupCatalog {
         pending.forEach { item ->
             sb.appendLine("echo '==> [${item.badge}] ${item.id}'")
             if (forceReinstall) {
-                sb.appendLine("${item.installCmd}")
-                sb.appendLine("mark_done '${item.id}'")
-                sb.appendLine("INSTALLED=\$((INSTALLED + 1))")
+                sb.appendLine("if ${item.installCmd}; then")
+                sb.appendLine("  mark_done '${item.id}'")
+                sb.appendLine("  INSTALLED=\$((INSTALLED + 1))")
+                sb.appendLine("else")
+                sb.appendLine("  echo '  ✗ failed: ${item.id}'")
+                sb.appendLine("  FAILED=\$((FAILED + 1))")
+                sb.appendLine("fi")
             } else {
                 sb.appendLine("if ${item.probeCmd}; then")
                 sb.appendLine("  echo '  ✓ already installed (skip)'")
                 sb.appendLine("  mark_done '${item.id}'")
                 sb.appendLine("  SKIPPED=\$((SKIPPED + 1))")
                 sb.appendLine("else")
-                sb.appendLine("  ${item.installCmd}")
-                sb.appendLine("  mark_done '${item.id}'")
-                sb.appendLine("  INSTALLED=\$((INSTALLED + 1))")
+                sb.appendLine("  if ${item.installCmd}; then")
+                sb.appendLine("    mark_done '${item.id}'")
+                sb.appendLine("    INSTALLED=\$((INSTALLED + 1))")
+                sb.appendLine("  else")
+                sb.appendLine("    echo '  ✗ failed: ${item.id}'")
+                sb.appendLine("    FAILED=\$((FAILED + 1))")
+                sb.appendLine("  fi")
                 sb.appendLine("fi")
             }
             sb.appendLine()
         }
-        sb.appendLine("echo \"Done — installed: \$INSTALLED, skipped: \$SKIPPED\"")
+        sb.appendLine("echo \"Done — installed: \$INSTALLED, skipped: \$SKIPPED, failed: \$FAILED\"")
         return sb.toString()
     }
 }

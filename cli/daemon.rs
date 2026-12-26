@@ -573,6 +573,28 @@ async fn handle_voice_turn_rpc(
     if transcript.is_empty() {
         return RpcResponse::err(&req.id, "invalid_args", "no speech captured from mic", None);
     }
+    let wait_sec = {
+        let st = state.lock().await;
+        st.cfg.voice.transcript_wait_sec.clamp(0.0, 15.0)
+    };
+    if wait_sec > 0.0 {
+        let preview = preview_for_hud(&transcript);
+        let msg = format!("{preview} (waiting {:.0}s for more...)", wait_sec);
+        {
+            let mut st = state.lock().await;
+            st.aborted = false;
+            st.last_text = msg;
+            st.hub_seq += 1;
+            st.emit_state();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f32(wait_sec);
+        while std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if state.lock().await.aborted {
+                return RpcResponse::err(&req.id, "aborted_by_user", "cancelled during transcript wait window", None);
+            }
+        }
+    }
     let mut forwarded = req.clone();
     forwarded.method = "prompt".into();
     let mut params = forwarded.params.as_object().cloned().unwrap_or_default();
