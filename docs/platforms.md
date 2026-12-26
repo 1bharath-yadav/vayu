@@ -47,7 +47,8 @@ This page lists which `vayu` commands work natively on each platform, what requi
 - Releases include `vayu-<ver>-aarch64-linux-android.tar.gz` (no `glibc-runner` needed):
   ```bash
   pkg install -y mise
-  mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'
+  rm -rf ~/.cache/mise/github-1bharath-yadav-vayu ~/.cache/mise/github/*vayu*
+  MISE_USE_VERSIONS_HOST=0 mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'
   ```
 
 ### 3. Enable `vayu observe` on Android (3 options)

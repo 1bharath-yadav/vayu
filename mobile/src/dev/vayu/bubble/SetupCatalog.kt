@@ -144,7 +144,7 @@ object SetupCatalog {
             summary = "Installs native bionic aarch64-linux-android release cleanly via mise (no /tmp issues).",
             recommended = true,
             probeCmd = "command -v vayu >/dev/null 2>&1 || [ -x \"\$HOME/.local/share/mise/shims/vayu\" ]",
-            installCmd = "if [ -n \"\${TERMUX_VERSION:-}\" ] || [ \"\$(uname -o 2>/dev/null)\" = \"Android\" ]; then (command -v mise >/dev/null 2>&1 || pkg install -y mise) && mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'; else mise use -g 'github:1bharath-yadav/vayu[bin=vayu]@latest'; fi",
+            installCmd = "if [ -n \"\${TERMUX_VERSION:-}\" ] || [ \"\$(uname -o 2>/dev/null)\" = \"Android\" ]; then (command -v mise >/dev/null 2>&1 || pkg install -y mise) && MISE_USE_VERSIONS_HOST=0 mise use -g 'github:1bharath-yadav/vayu[asset_pattern=vayu-*-aarch64-linux-android.tar.gz,bin=vayu]@latest'; else MISE_USE_VERSIONS_HOST=0 mise use -g 'github:1bharath-yadav/vayu[bin=vayu]@latest'; fi",
         ),
         SetupItem(
             id = "llama-cpp",
