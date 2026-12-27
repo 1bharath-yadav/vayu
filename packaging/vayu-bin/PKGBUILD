@@ -3,7 +3,7 @@
 _pkgname=vayu
 pkgname="${_pkgname}-bin"
 pkgver=0.5.4 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
-pkgrel=1
+pkgrel=7
 pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune desktop app & overlay HUD"
 arch=('x86_64' 'aarch64')
 url="https://github.com/1bharath-yadav/vayu"
@@ -12,6 +12,7 @@ install="${pkgname}.install"
 depends=(
   'glibc'
   'libgcc'
+  'alsa-lib'
 )
 optdepends=(
   'chromium: open HTML artifacts in standalone --app window'
@@ -41,7 +42,7 @@ source_x86_64=(
 source_aarch64=(
   "${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz"
 )
-b2sums_x86_64=('55675744933ad8505e6babb7b99d7e979e4873b5dd88a4fee5aeaa3bf0b714628b3c7b3cf742f43f16eebb20ce7e62a7dd24ac4f8d81461dab82d5132a105793')
+b2sums_x86_64=('a441230926036a05d5162c1cf6922162014f15600d4289a225e442c45bd215ff613ffe40546422d7384475a0f03188b55a7c22c4b9b0f6e61577ec0eafd0e3d5')
 b2sums_aarch64=('eb2be045ab72cd1d9274d8c6c150aa357a9b37309d4ffc9be82c818ece2cfe47abc9db653047fde787f2453ff129d21bec8131d418b1f375c09cb2a67d252446')
 
 package() {

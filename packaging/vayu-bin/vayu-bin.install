@@ -1,23 +1,50 @@
+_run_user_systemctl() {
+  local action="$1"
+  local user="${SUDO_USER:-}"
+  if [[ -z "$user" && -n "${PKEXEC_UID:-}" ]]; then
+    user="$(id -nu "$PKEXEC_UID" 2>/dev/null || true)"
+  fi
+  if [[ -z "$user" || "$user" == "root" ]]; then
+    return 1
+  fi
+  local uid
+  uid="$(id -u "$user" 2>/dev/null || true)"
+  [[ -n "$uid" && -S "/run/user/${uid}/bus" ]] || return 1
+
+  local cmd="XDG_RUNTIME_DIR=/run/user/${uid} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus systemctl --user"
+  su -s /bin/sh "$user" -c "${cmd} daemon-reload && ${cmd} ${action} vayu.service" >/dev/null 2>&1
+}
+
 post_install() {
-  cat <<'EOF'
+  if _run_user_systemctl "enable --now"; then
+    echo "==> Vayu user daemon enabled and started (vayu.service)."
+  else
+    cat <<'EOF'
 ==> Vayu daemon systemd user unit installed to /usr/lib/systemd/user/vayu.service.
     Enable and start it for your user with:
       systemctl --user daemon-reload
       systemctl --user enable --now vayu.service
 EOF
+  fi
 }
 
 post_upgrade() {
-  cat <<'EOF'
+  if _run_user_systemctl "enable --now" && _run_user_systemctl "try-restart"; then
+    echo "==> Vayu user daemon reloaded and restarted (vayu.service)."
+  else
+    cat <<'EOF'
 ==> Reload and restart the Vayu user daemon after upgrade with:
       systemctl --user daemon-reload
       systemctl --user try-restart vayu.service
 EOF
+  fi
 }
 
 pre_remove() {
-  cat <<'EOF'
+  if ! _run_user_systemctl "disable --now"; then
+    cat <<'EOF'
 ==> Stop and disable the Vayu user daemon before removing if enabled:
       systemctl --user disable --now vayu.service
 EOF
+  fi
 }

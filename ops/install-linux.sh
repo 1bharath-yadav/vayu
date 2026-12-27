@@ -9,6 +9,7 @@ REQ_VER=""
 CHECK_ONLY=0
 FORCE_UPDATE=0
 METHOD="auto"   # auto | tarball | deb | mise
+INSTALL_SERVICE=1
 
 usage() {
   cat <<'EOF'
@@ -24,6 +25,7 @@ Options:
   --method <auto|tarball|deb|mise>
                                   Install method (default: auto)
   --bin-dir <dir>                 Install dir for tarball method (default: ~/.local/bin)
+  --no-service                    Do not enable/start the vayu user daemon
   -h, --help                      Show this help
 EOF
 }
@@ -38,6 +40,7 @@ while [[ $# -gt 0 ]]; do
     --method=*) METHOD="${1#*=}"; shift ;;
     --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
     --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
+    --no-service) INSTALL_SERVICE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
   esac
@@ -174,9 +177,50 @@ install_platform_skills() {
   echo "skills: vayu, vayu-linux (${skills_dir})"
 }
 
+start_user_service() {
+  [[ "$INSTALL_SERVICE" -eq 1 ]] || return 0
+  local bin_path
+  bin_path="$(command -v vayu 2>/dev/null || echo "${BIN_DIR}/vayu")"
+  [[ -x "$bin_path" ]] || return 0
+
+  # Prefer system-packaged unit when present (.deb / pacman); otherwise install user unit.
+  if [[ ! -f /usr/lib/systemd/user/vayu.service ]]; then
+    local unit_dir="${HOME}/.config/systemd/user"
+    mkdir -p "$unit_dir"
+    cat > "${unit_dir}/vayu.service" <<EOF
+[Unit]
+Description=Vayu Cross-Platform Automation Daemon
+After=graphical-session.target pipewire.service
+Wants=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=${bin_path} daemon start
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+  fi
+
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user enable --now vayu.service >/dev/null 2>&1 || true
+    systemctl --user try-restart vayu.service >/dev/null 2>&1 || true
+    echo "service: vayu.service enabled and started"
+  else
+    if ! pgrep -f "${bin_path} daemon start" >/dev/null 2>&1; then
+      nohup "$bin_path" daemon start >/dev/null 2>&1 &
+      echo "service: vayu daemon started (no systemd user bus detected)"
+    fi
+  fi
+}
+
 if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
   echo "vayu ${VER} is already installed (use --update to reinstall)."
   install_platform_skills
+  start_user_service
   exit 0
 fi
 
@@ -201,6 +245,7 @@ case "$METHOD" in
 esac
 
 install_platform_skills
+start_user_service
 
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"

@@ -268,12 +268,22 @@ EOF
   chmod 755 "${svc_dir}/log/run"
   rm -f "${svc_dir}/down"
 
+  if ! pgrep -x runsvdir >/dev/null 2>&1 && command -v runsvdir >/dev/null 2>&1; then
+    setsid runsvdir -P "${PREFIX_DIR}/var/service" >/dev/null 2>&1 < /dev/null &
+    sleep 1
+  fi
   if pgrep -x runsvdir >/dev/null 2>&1; then
     SVDIR="${PREFIX_DIR}/var/service" sv-enable vayu >/dev/null 2>&1 || true
+    SVDIR="${PREFIX_DIR}/var/service" sv up vayu >/dev/null 2>&1 || true
     SVDIR="${PREFIX_DIR}/var/service" sv restart vayu >/dev/null 2>&1 || true
-    echo "service: vayu (runit enabled; port ${port}, logs ${log_dir})"
+    echo "service: vayu (runit enabled and started; port ${port}, logs ${log_dir})"
   else
-    echo "service: vayu configured at ${svc_dir} (open a new Termux session or run 'runsvdir -P ${PREFIX_DIR}/var/service &' to start)"
+    if ! pgrep -f "vayu daemon start" >/dev/null 2>&1; then
+      setsid vayu daemon start --tcp "127.0.0.1:${port}" --allow-prompt >/dev/null 2>&1 < /dev/null &
+      echo "service: vayu daemon started directly (port ${port}; runsvdir unavailable)"
+    else
+      echo "service: vayu configured at ${svc_dir} (daemon already running)"
+    fi
   fi
 }
 

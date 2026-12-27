@@ -6,7 +6,8 @@ param(
     [switch]$Update,
     [string]$Version = "",
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA "Programs\vayu"),
-    [switch]$NoPath
+    [switch]$NoPath,
+    [switch]$NoService
 )
 
 Set-StrictMode -Version Latest
@@ -49,8 +50,27 @@ if ($Check) {
     exit 0
 }
 
+function Start-VayuDaemon {
+    param([string]$ExePath)
+    if ($NoService -or -not (Test-Path $ExePath)) { return }
+    # Register per-user startup entry (no admin rights required).
+    $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }
+    Set-ItemProperty -Path $RunKey -Name "VayuDaemon" -Value "`"$ExePath`" daemon start"
+
+    $Existing = Get-Process -Name "vayu" -ErrorAction SilentlyContinue
+    if (-not $Existing) {
+        Start-Process -FilePath $ExePath -ArgumentList "daemon", "start" -WindowStyle Hidden
+        Write-Output "service: VayuDaemon registered and started"
+    } else {
+        Write-Output "service: VayuDaemon registered (already running)"
+    }
+}
+
+$DestExe = Join-Path $Prefix "vayu.exe"
 if ($Cur -eq $Ver -and -not $Update) {
     Write-Output "vayu $Ver is already installed (use -Update to reinstall)."
+    Start-VayuDaemon -ExePath $DestExe
     exit 0
 }
 
@@ -98,9 +118,13 @@ try {
         $SrcExe = $Found.FullName
     }
 
+    # Stop running daemon before overwriting vayu.exe to avoid Windows file-lock errors.
+    Get-Process -Name "vayu" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+
     New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
-    Copy-Item -Path $SrcExe -Destination (Join-Path $Prefix "vayu.exe") -Force
-    Write-Output "Installed vayu $Ver -> $(Join-Path $Prefix 'vayu.exe')"
+    Copy-Item -Path $SrcExe -Destination $DestExe -Force
+    Write-Output "Installed vayu $Ver -> $DestExe"
 
     if (-not $NoPath) {
         $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -129,6 +153,8 @@ try {
 } catch {
     # Non-fatal when offline or before skills are pushed to main.
 }
+
+Start-VayuDaemon -ExePath $DestExe
 
 Write-Output "status: ok"
 Write-Output "vayu: $(Get-InstalledVersion)"
