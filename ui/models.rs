@@ -84,6 +84,7 @@ pub struct ChatMessage {
     /// Non-zero when streaming/finalized from `HudEvent::LiveTranscript` so barge-in overlaps
     /// update the matching turn bubble instead of colliding.
     pub turn_id: u64,
+    pub attachments: Vec<AttachmentRef>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -103,6 +104,57 @@ pub struct AttachmentRef {
     pub mime: String,
     #[serde(default)]
     pub bytes: u64,
+}
+
+impl AttachmentRef {
+    pub fn ext_badge(&self) -> String {
+        let ext = std::path::Path::new(&self.name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        match ext.as_str() {
+            "" => "FILE".into(),
+            "IPYNB" => "NB".into(),
+            "MARKDOWN" => "MD".into(),
+            "JPEG" => "JPG".into(),
+            other => other.chars().take(4).collect(),
+        }
+    }
+
+    pub fn display_subtitle(&self) -> String {
+        let ext = std::path::Path::new(&self.name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_text = matches!(
+            ext.as_str(),
+            "txt" | "md" | "rs" | "kt" | "py" | "js" | "ts" | "tsx" | "json" | "toml"
+                | "yaml" | "yml" | "ipynb" | "sh" | "csv" | "html" | "css" | "sql"
+        );
+        if is_text && self.bytes <= 2 * 1024 * 1024
+            && let Ok(content) = std::fs::read_to_string(&self.path)
+        {
+            let lines = content.lines().count().max(1);
+            return format!("{} lines", format_commas(lines));
+        }
+        if self.bytes >= 1024 * 1024 {
+            format!("{:.1} MB", self.bytes as f64 / (1024.0 * 1024.0))
+        } else {
+            format!("{} KB", (self.bytes / 1024).max(1))
+        }
+    }
+}
+
+fn format_commas(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 { out.push(','); }
+        out.push(ch);
+    }
+    out.chars().rev().collect()
 }
 
 #[derive(Debug, Clone, Default)]

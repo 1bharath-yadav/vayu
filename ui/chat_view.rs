@@ -4,6 +4,7 @@
 use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 
 use crate::composer::{COMPOSER_MAX_W, render_composer};
+use crate::composer_cards::render_attachment_strip;
 use crate::hud::render_chakra_orb;
 use crate::icons::{IC_CHEVRON, IC_CHEVRON_DOWN, IC_COPY, IC_QUOTE, IC_SHIELD};
 use crate::rpc::RpcCmd;
@@ -230,18 +231,29 @@ fn render_messages(s: &DesktopState) -> El {
     let mut list = col().w_full().gap(14.0).py(16.0).px(28.0);
     for (i, m) in s.messages.iter().enumerate() {
         if m.from_user {
-            list = list.child(
-                row().w_full().child(el().grow(1.0)).child(
-                    el().key(format!("msg-{i}"))
-                        .max_w(640.0)
-                        .px(16.0)
-                        .py(11.0)
-                        .radius(18.0)
-                        .fill(surface_alt())
-                        .border(1.0, border())
-                        .child(crate::theme::lbl(m.text.clone(), 14.0, text_col()).wrap().w_full()),
-                ),
-            );
+            let mut bubble_col = col().w_full().gap(6.0);
+            if !m.attachments.is_empty() {
+                bubble_col = bubble_col.child(
+                    row().w_full().child(el().grow(1.0)).child(
+                        render_attachment_strip(&m.attachments, 0, s.now, false).max_w(640.0),
+                    ),
+                );
+            }
+            if !m.text.is_empty() {
+                bubble_col = bubble_col.child(
+                    row().w_full().child(el().grow(1.0)).child(
+                        el().key(format!("msg-{i}"))
+                            .max_w(640.0)
+                            .px(16.0)
+                            .py(11.0)
+                            .radius(18.0)
+                            .fill(surface_alt())
+                            .border(1.0, border())
+                            .child(lbl(m.text.clone(), 14.0, text_col()).wrap().w_full()),
+                    ),
+                );
+            }
+            list = list.child(bubble_col);
         } else {
             let txt = m.text.clone();
             let q_txt = m.text.clone();

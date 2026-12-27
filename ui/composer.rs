@@ -4,15 +4,17 @@
 
 use rune::{Color, El, Icon, Shape, Tx, col, el, icon, row, text_input};
 
+use crate::composer_cards::render_attachment_strip;
 use crate::icons::{
-    IC_CHECK, IC_CHEVRON, IC_CHEVRON_DOWN, IC_CLOSE, IC_FILE, IC_FOLDER, IC_IMAGE, IC_MIC, IC_PLUS,
-    IC_QUOTE, IC_SEARCH, IC_SEND, IC_SETTINGS, IC_STOP, IC_TERMINAL, IC_WAVEFORM,
+    IC_CAMERA, IC_CHECK, IC_CHEVRON, IC_CHEVRON_DOWN, IC_CLOSE, IC_FILE, IC_FOLDER, IC_IMAGE,
+    IC_LIVE, IC_MIC, IC_PLUS, IC_QUOTE, IC_SEARCH, IC_SEND, IC_SETTINGS, IC_STOP, IC_TERMINAL,
+    IC_WAVEFORM,
 };
 use crate::models::{ActiveTab, ChatMessage, ComposerPopover, SettingsSubTab};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
-    accent, border, divider, ink, lbl, lbl_b, muted, red, search_bg, surface, surface_alt,
+    accent, border, divider, lbl, lbl_b, muted, red, search_bg, surface, surface_alt,
     text_col, white,
 };
 
@@ -122,13 +124,8 @@ pub fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
     } else {
         raw.clone()
     };
-    let display = if atts.is_empty() {
-        if quote.is_some() { payload.clone() } else { raw }
-    } else {
-        let names = atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
-        format!("{raw}\n[Attached: {names}]")
-    };
-    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0 });
+    let display = if quote.is_some() { payload.clone() } else { raw };
+    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0, attachments: atts.clone() });
     s.composer.clear();
     s.composer_popover = ComposerPopover::None;
     s.mention_files.clear();
@@ -218,17 +215,23 @@ fn menu_item(key: impl Into<String>, ic: &'static Icon, label: &str, hint: Optio
         .child(hint.map_or_else(el, |h| lbl(h.to_string(), 11.0, muted())))
 }
 
-fn render_add_menu() -> El {
+fn render_add_menu(live_running: bool) -> El {
     popover_shell(
-        244.0,
+        248.0,
         col().w_full().gap(1.0)
-            .child(menu_item("add-file", &IC_FILE, "Attach file…", None).on_press(|st: &mut DesktopState| {
+            .child(menu_item("add-capture", &IC_CAMERA, "Capture screenshot", Some("PNG")).on_press(|st: &mut DesktopState| {
                 st.composer_popover = ComposerPopover::None;
-                st.send_rpc(RpcCmd::PickFile { target: "chat_attach".into() });
+                st.staging_count += 1;
+                st.send_rpc(RpcCmd::StageScreenCapture);
             }))
             .child(menu_item("add-img", &IC_IMAGE, "Paste clipboard image", Some("PNG")).on_press(|st: &mut DesktopState| {
                 st.composer_popover = ComposerPopover::None;
+                st.staging_count += 1;
                 st.send_rpc(RpcCmd::StageClipboardImage);
+            }))
+            .child(menu_item("add-file", &IC_FILE, "Attach file…", None).on_press(|st: &mut DesktopState| {
+                st.composer_popover = ComposerPopover::None;
+                st.send_rpc(RpcCmd::PickFile { target: "chat_attach".into() });
             }))
             .child(menu_item("add-stage", &IC_TERMINAL, "Stage draft as file", None).on_press(|st: &mut DesktopState| {
                 st.composer_popover = ComposerPopover::None;
@@ -237,9 +240,14 @@ fn render_add_menu() -> El {
                     st.show_toast("Draft is empty");
                 } else {
                     st.composer.clear();
-                    st.staging_large_text = true;
+                    st.staging_count += 1;
                     st.send_rpc(RpcCmd::StageLargeText { text: txt, name: Some("draft.txt".into()) });
                 }
+            }))
+            .child(el().w_full().h(1.0).fill(divider()).my(3.0))
+            .child(menu_item("add-live", &IC_LIVE, if live_running { "Stop Live voice" } else { "Start Live voice" }, None).on_press(|st: &mut DesktopState| {
+                st.composer_popover = ComposerPopover::None;
+                if st.live_running { st.send_rpc(RpcCmd::LiveStop); } else { st.send_rpc(RpcCmd::LiveStart); }
             })),
     )
 }
@@ -454,22 +462,8 @@ fn render_quote_and_attachments(s: &DesktopState) -> El {
                     .on_press(|st: &mut DesktopState| { st.quoted_reply = None; })),
         );
     }
-    if !s.pending_attachments.is_empty() {
-        let mut chips = row().w_full().flex_wrap().gap(6.0);
-        for (i, a) in s.pending_attachments.iter().enumerate() {
-            let kb = (a.bytes / 1024).max(1);
-            chips = chips.child(
-                row().key(format!("att-{i}")).px(9.0).py(4.0).radius(8.0)
-                    .fill(surface_alt()).border(1.0, divider()).center_y().gap(6.0)
-                    .child(icon(&IC_FILE, 12.0).color(muted()))
-                    .child(lbl_b(format!("{} ({kb}KB)", a.name), 11.2, text_col()))
-                    .child(el().key(format!("att-rm-{i}")).role("button").child(icon(&IC_CLOSE, 11.5).color(red()))
-                        .on_press(move |st: &mut DesktopState| {
-                            if i < st.pending_attachments.len() { st.pending_attachments.remove(i); }
-                        })),
-            );
-        }
-        box_col = box_col.child(chips);
+    if !s.pending_attachments.is_empty() || s.staging_count > 0 {
+        box_col = box_col.child(render_attachment_strip(&s.pending_attachments, s.staging_count, s.now, true));
     }
     box_col
 }
@@ -564,8 +558,8 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                 })
         } else if has_content {
             el().key("comp-primary").role("button").w(32.0).h(32.0).radius(9.0)
-                .fill(white()).center()
-                .child(icon(&IC_SEND, 16.0).color(ink()))
+                .fill(accent()).center()
+                .child(icon(&IC_SEND, 16.0).color(Color::WHITE))
                 .on_press(send_composer)
         } else {
             flat_icon_btn("comp-primary", &IC_WAVEFORM, text_col())
@@ -588,11 +582,20 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                     }),
             )
             .child(el().grow(1.0))
+            .child(if has_content && !s.live_running {
+                flat_icon_btn("comp-live-inline", &IC_WAVEFORM, text_col()).on_press(|st: &mut DesktopState| {
+                    st.composer_popover = ComposerPopover::None;
+                    st.send_rpc(RpcCmd::LiveStart);
+                })
+            } else {
+                el()
+            })
             .child(flat_icon_btn("comp-mic", &IC_MIC, text_col()).on_press(trigger_dictation))
             .child(right_primary)
     };
 
-    let has_top_extras = s.quoted_reply.is_some() || !s.pending_attachments.is_empty();
+    let has_files = !s.pending_attachments.is_empty() || s.staging_count > 0;
+    let has_top_extras = s.quoted_reply.is_some() || has_files;
     let card_el = col()
         .key("chat-composer-pill")
         .w_full()
@@ -677,10 +680,11 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
         .child(model_pill)
         .child(perm_pill);
 
-    let extra_offset = if has_top_extras { 38.0 } else { 0.0 };
+    let extra_offset = (if s.quoted_reply.is_some() { 38.0 } else { 0.0 })
+        + (if has_files { 72.0 } else { 0.0 });
     let up_y = POPOVER_OFFSET_Y + extra_offset;
     let floating = match s.composer_popover {
-        ComposerPopover::AddMenu => Some(el().pin(Some(0.0), None, None, Some(up_y)).child(render_add_menu())),
+        ComposerPopover::AddMenu => Some(el().pin(Some(0.0), None, None, Some(up_y)).child(render_add_menu(s.live_running))),
         ComposerPopover::Model => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_model_popover(s))),
         ComposerPopover::Effort => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_effort_popover(s))),
         ComposerPopover::Project => {

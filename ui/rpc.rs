@@ -73,6 +73,7 @@ pub enum RpcCmd {
     PickFolder { target: String },
     PickFile { target: String },
     StageClipboardImage,
+    StageScreenCapture,
     StageLargeText { text: String, name: Option<String> },
     ListFiles { query: String, project_id: String },
 }
@@ -704,6 +705,18 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
                     }
                 }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Image paste: {e}"))); }
+            }
+        }
+        RpcCmd::StageScreenCapture => {
+            match rpc_call(ep, tok, "stage_attachment", json!({ "kind": "screen_capture" })) {
+                Ok(r) => {
+                    if let Some(a) = r.get("attachment").and_then(|v| serde_json::from_value::<AttachmentRef>(v.clone()).ok()) {
+                        let _ = ev_tx.send(UiEvent::AttachmentStaged(a));
+                    } else {
+                        let _ = ev_tx.send(UiEvent::Toast("Screen capture failed".into()));
+                    }
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Capture: {e}"))); }
             }
         }
         RpcCmd::StageLargeText { text, name } => {

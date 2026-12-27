@@ -43,7 +43,7 @@ pub struct DesktopState {
     pub mention_files: Vec<String>,
     pub last_mention_query: String,
     pub thinking_expanded: bool,
-    pub staging_large_text: bool,
+    pub staging_count: usize,
     pub pending_attachments: Vec<AttachmentRef>,
     pub prompt_busy: bool,
     pub voice_busy: bool,
@@ -185,7 +185,7 @@ impl DesktopState {
             mention_files: Vec::new(),
             last_mention_query: String::new(),
             thinking_expanded: false,
-            staging_large_text: false,
+            staging_count: 0,
             pending_attachments: Vec::new(),
             prompt_busy: false,
             voice_busy: false,
@@ -344,6 +344,7 @@ impl DesktopState {
                 text: text.to_string(),
                 meta,
                 turn_id,
+                attachments: Vec::new(),
             });
         }
     }
@@ -533,13 +534,13 @@ impl DesktopState {
 
     /// Runs lightweight composer triggers: `@` file search & Orca-style large-paste auto-staging.
     pub fn check_composer_triggers(&mut self) {
-        if !self.staging_large_text
+        if self.staging_count == 0
             && (self.composer.text.chars().count() > crate::composer::LARGE_PASTE_CHARS
                 || self.composer.text.lines().count() > crate::composer::LARGE_PASTE_LINES)
         {
             let big = self.composer.text.clone();
             self.composer.clear();
-            self.staging_large_text = true;
+            self.staging_count += 1;
             self.send_rpc(RpcCmd::StageLargeText { text: big, name: None });
             self.show_toast("Staging large paste as file…");
             return;
@@ -732,7 +733,7 @@ impl DesktopState {
                     self.prompt_busy = false;
                     let should_speak = std::mem::take(&mut self.speak_next_reply);
                     if ok {
-                        self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0 });
+                        self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0, attachments: Vec::new() });
                         if should_speak && !text.trim().is_empty() {
                             self.send_rpc(RpcCmd::VoiceSpeak {
                                 text,
@@ -744,7 +745,7 @@ impl DesktopState {
                             });
                         }
                     } else {
-                        self.messages.push(ChatMessage { from_user: false, text: format!("Error: {err}"), meta: "error".into(), turn_id: 0 });
+                        self.messages.push(ChatMessage { from_user: false, text: format!("Error: {err}"), meta: "error".into(), turn_id: 0, attachments: Vec::new() });
                     }
                     tx.scroll_to_bottom("chat-messages");
                 }
@@ -758,8 +759,8 @@ impl DesktopState {
                     self.sess_summary_in = TextEdit::new(&summary);
                     self.messages.clear();
                     for (u, a) in turns {
-                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0 }); }
-                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0 }); }
+                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0, attachments: Vec::new() }); }
+                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new() }); }
                     }
                     self.active_tab = ActiveTab::Chat;
                     self.chat_mode = "chat".into();
@@ -817,7 +818,7 @@ impl DesktopState {
                                 self.voice_status = format!("Transcribed: {text}");
                             }
                             "speech_send" => {
-                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: "speech".into(), turn_id: 0 });
+                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: "speech".into(), turn_id: 0, attachments: Vec::new() });
                                 self.prompt_busy = true;
                                 self.speak_next_reply = true;
                                 let ag = self.active_agent();
@@ -846,7 +847,7 @@ impl DesktopState {
                 }
                 UiEvent::Toast(m) => self.show_toast(m),
                 UiEvent::AttachmentStaged(att) => {
-                    self.staging_large_text = false;
+                    self.staging_count = self.staging_count.saturating_sub(1);
                     let name = att.name.clone();
                     if !self.pending_attachments.iter().any(|a| a.path == att.path) {
                         self.pending_attachments.push(att);
@@ -938,8 +939,8 @@ impl DesktopState {
         ];
         self.pulses = vec![LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 }];
         self.messages = vec![
-            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0 },
-            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0 },
+            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0, attachments: Vec::new() },
+            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new() },
         ];
         self.artifacts = vec![
             ArtifactItem {
@@ -1047,6 +1048,24 @@ impl DesktopState {
                 self.chat_mode = "chat".into();
                 self.messages.clear();
                 self.composer = TextEdit::new("/");
+            }
+            "comp-files" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.active_project_id = "p1".into();
+                let sent_atts = vec![
+                    AttachmentRef { name: "design_draft.md".into(), path: "/home/archer/projects/vayu/design_draft.md".into(), mime: "text/markdown".into(), bytes: 14_200 },
+                    AttachmentRef { name: "24f1001694_tables.pdf".into(), path: "/tmp/demo.pdf".into(), mime: "application/pdf".into(), bytes: 420_000 },
+                ];
+                self.messages = vec![
+                    ChatMessage { from_user: true, text: "Summarize both attached documents.".into(), meta: String::new(), turn_id: 0, attachments: sent_atts },
+                    ChatMessage { from_user: false, text: "Reviewed both files and extracted the key tables and action items.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new() },
+                ];
+                self.pending_attachments = vec![
+                    AttachmentRef { name: "23f2004169-notes.ipynb".into(), path: "/tmp/notes.ipynb".into(), mime: "application/json".into(), bytes: 185_000 },
+                    AttachmentRef { name: "USER.md".into(), path: "/tmp/USER.md".into(), mime: "text/markdown".into(), bytes: 4_800 },
+                ];
+                self.staging_count = 1;
             }
             "comp-mention" => {
                 self.active_tab = ActiveTab::Chat;

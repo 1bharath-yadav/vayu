@@ -14,6 +14,7 @@ mod artifacts_view;
 mod chat_view;
 mod components;
 mod composer;
+mod composer_cards;
 mod hud;
 mod icons;
 mod models;
@@ -837,8 +838,8 @@ fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
         s.last_job_poll = t;
         s.send_rpc(RpcCmd::PollJob(j.id.clone()));
     }
-    let busy = s.prompt_busy || s.voice_busy || s.live_running || s.formats_loading || job_running;
-    let delay = if s.voice_busy { 30 } else if s.live_running { 60 } else if busy { 120 } else { 300 };
+    let busy = s.prompt_busy || s.voice_busy || s.live_running || s.staging_count > 0 || s.formats_loading || job_running;
+    let delay = if s.voice_busy { 30 } else if s.live_running || s.staging_count > 0 { 60 } else if busy { 120 } else { 300 };
     tx.wake_after(Duration::from_millis(delay));
     dirty || busy
 }
