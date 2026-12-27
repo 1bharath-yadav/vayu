@@ -35,15 +35,16 @@ internal fun MainActivity.updateComposerActions() {
         if (micDictating) UiPalette.accent else UiPalette.composerMic,
         isFilled = micDictating,
     )
+    val activeSpeech = liveRunning || voiceLoopActive
     val kind = when {
-        voiceLoopActive -> "stop"
+        activeSpeech -> "stop"
         hasContent -> "arrow_up"
         else -> "waveform"
     }
-    val fill = if (voiceLoopActive) UiPalette.accent else UiPalette.white
-    val fg = if (voiceLoopActive) UiPalette.white else UiPalette.ink
+    val fill = if (activeSpeech) UiPalette.accent else UiPalette.white
+    val fg = if (activeSpeech) UiPalette.white else UiPalette.ink
     primaryActionBtn?.background = roundedBg(fill, dp(999).toFloat())
-    val iconView = NavIconView(this, kind, sizeDp = 19, color = fg, filled = voiceLoopActive)
+    val iconView = NavIconView(this, kind, sizeDp = 19, color = fg, filled = activeSpeech)
     primaryActionBtn?.removeAllViews()
     primaryActionBtn?.addView(iconView, FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER))
     primaryActionIcon = iconView

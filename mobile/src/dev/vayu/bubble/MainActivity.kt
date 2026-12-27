@@ -151,6 +151,14 @@ class MainActivity : Activity() {
     internal var swarmConfigSaving: Boolean = false
     internal var swarmConfigNote: String = ""
     internal var swarmConfigNoteColor: Int = UiPalette.muted
+    internal var liveRunning: Boolean = false
+    internal var liveFeatureWs: Boolean = false
+    internal var liveConfig: JSONObject = JSONObject().put("coordinate_grid", true).put("duplex_mode", "half_duplex")
+    internal var liveKeys: JSONObject = JSONObject()
+    internal var liveConfigDraft: JSONObject? = null
+    internal var liveConfigSaving: Boolean = false
+    internal var liveConfigNote: String = ""
+    internal var liveConfigNoteColor: Int = UiPalette.muted
     internal var artifactsList: List<ArtifactItem> = emptyList()
     internal var jobsList: List<JobItem> = emptyList()
     internal var selectedArtifact: ArtifactItem? = null
@@ -469,6 +477,7 @@ class MainActivity : Activity() {
         headerTitle?.text = when {
             inSettings && activeTab == "settings" -> "Settings"
             inSettings && activeTab == "voice" -> "Voice"
+            inSettings && activeTab == "live" -> "Live Providers"
             inSettings && activeTab == "agents" -> "Agents"
             inSettings && activeTab == "swarm" -> "Swarm"
             inSettings && activeTab == "plugins" -> "Plugins"
@@ -586,11 +595,20 @@ class MainActivity : Activity() {
             val active = if (snap.online && needHistory) DaemonClient.fetchActiveSession(endpoint, token) else null
             val sList = if (snap.online) DaemonClient.listSessions(endpoint, token) else emptyList()
             val pList = if (snap.online) DaemonClient.listProjects(endpoint, token) else emptyList()
+            val liveSnap = if (snap.online) DaemonClient.fetchLiveConfig(endpoint, token) else null
             runOnUiThread {
                 applySnapshot(snap)
                 if (snap.online) {
                     sessions = sList
                     projects = pList
+                    if (liveSnap != null) {
+                        liveRunning = liveSnap.running
+                        liveFeatureWs = liveSnap.featureLiveWs
+                        liveConfig = liveSnap.config
+                        liveKeys = liveSnap.keys
+                        if (activeTab != "live") liveConfigDraft = JSONObject(liveSnap.config.toString())
+                        updateComposerActions()
+                    }
                 }
                 if (active != null && messages.isEmpty()) {
                     activeSessionId = active.id

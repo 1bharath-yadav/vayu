@@ -638,6 +638,7 @@ internal fun MainActivity.selectTab(tab: String) {
             }
         }
         "voice" -> renderVoiceTab(box)
+        "live" -> renderLiveSettingsTab(box)
         "agents" -> renderAgentsTab(box)
         "swarm" -> renderSwarmSettingsTab(box)
         "plugins" -> PluginsView.render(

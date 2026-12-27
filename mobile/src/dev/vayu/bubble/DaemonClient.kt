@@ -44,6 +44,13 @@ data class AgentConfigSnapshot(
     val agents: JSONObject,
 )
 
+data class LiveConfigSnapshot(
+    val running: Boolean,
+    val featureLiveWs: Boolean,
+    val config: JSONObject,
+    val keys: JSONObject,
+)
+
 data class ActiveSessionState(
     val id: String,
     val title: String,
@@ -554,6 +561,59 @@ object DaemonClient {
                 snapshot = DaemonSnapshot.offline("Offline ($host:$port)"),
             )
         }
+    }
+
+    private fun parseLiveConfigSnapshot(raw: String): LiveConfigSnapshot? = runCatching {
+        val root = JSONObject(raw)
+        if (!root.optBoolean("ok", false)) return null
+        val res = root.optJSONObject("result") ?: return null
+        LiveConfigSnapshot(
+            running = res.optBoolean("running", false),
+            featureLiveWs = res.optBoolean("feature_live_ws", false),
+            config = res.optJSONObject("live") ?: JSONObject(),
+            keys = res.optJSONObject("keys") ?: JSONObject(),
+        )
+    }.getOrNull()
+
+    fun fetchLiveConfig(endpoint: String, token: String): LiveConfigSnapshot? {
+        val raw = rpcLine(endpoint, "get_live_config", token, "live-get") ?: return null
+        return parseLiveConfigSnapshot(raw.first)
+    }
+
+    fun saveLiveConfig(endpoint: String, token: String, patch: JSONObject): LiveConfigSnapshot? {
+        val raw = rpcLine(endpoint, "set_live_config", token, "live-set", JSONObject().put("live", patch)) ?: return null
+        return parseLiveConfigSnapshot(raw.first)
+    }
+
+    fun setApiKey(endpoint: String, token: String, name: String, value: String?, clear: Boolean = false): LiveConfigSnapshot? {
+        val params = JSONObject().apply {
+            put("name", name)
+            if (clear || value.isNullOrBlank()) {
+                put("clear", true)
+            } else {
+                put("value", value.trim())
+            }
+        }
+        val raw = rpcLine(endpoint, "set_api_key", token, "live-key", params) ?: return null
+        return parseLiveConfigSnapshot(raw.first)
+    }
+
+    fun liveStart(endpoint: String, token: String): Pair<Boolean, String> {
+        val raw = rpcLine(endpoint, "live_start", token, "live-start") ?: return false to "Daemon offline"
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (root.optBoolean("ok", false)) true to "Live session started"
+            else false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_start failed" })
+        }.getOrElse { false to (it.message ?: "live_start error") }
+    }
+
+    fun liveStop(endpoint: String, token: String): Pair<Boolean, String> {
+        val raw = rpcLine(endpoint, "live_stop", token, "live-stop") ?: return false to "Daemon offline"
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (root.optBoolean("ok", false)) true to "Live session stopped"
+            else false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_stop failed" })
+        }.getOrElse { false to (it.message ?: "live_stop error") }
     }
 
     private fun parseResponse(line: String, latencyMs: Long): DaemonSnapshot {

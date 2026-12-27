@@ -316,6 +316,135 @@ internal fun MainActivity.renderAgentsTab(box: LinearLayout) {
     )
 }
 
+internal fun MainActivity.renderLiveSettingsTab(box: LinearLayout) {
+    val draft = liveConfigDraft ?: JSONObject(liveConfig.toString()).also { liveConfigDraft = it }
+    LiveSettingsView.render(
+        ctx = this,
+        box = box,
+        online = lastSnapshot.online,
+        running = liveRunning,
+        featureLiveWs = liveFeatureWs,
+        draft = draft,
+        keys = liveKeys,
+        saving = liveConfigSaving,
+        statusNote = liveConfigNote,
+        statusColor = liveConfigNoteColor,
+        onRerender = { selectTab("live") },
+        onRefresh = { refreshLiveConfig() },
+        onStart = { startLiveFromUi() },
+        onStop = { stopLiveFromUi() },
+        onSave = { patch ->
+            val (endpoint, token) = savePrefs()
+            liveConfigSaving = true
+            selectTab("live")
+            io.execute {
+                val updated = DaemonClient.saveLiveConfig(endpoint, token, patch)
+                runOnUiThread {
+                    liveConfigSaving = false
+                    if (updated != null) {
+                        liveRunning = updated.running
+                        liveFeatureWs = updated.featureLiveWs
+                        liveConfig = updated.config
+                        liveKeys = updated.keys
+                        liveConfigDraft = JSONObject(updated.config.toString())
+                        liveConfigNote = "Saved live configuration to daemon"
+                        liveConfigNoteColor = UiPalette.green
+                    } else {
+                        liveConfigNote = "Failed to save (daemon offline or invalid config)"
+                        liveConfigNoteColor = UiPalette.amber
+                    }
+                    updateComposerActions()
+                    if (activeTab == "live") selectTab("live")
+                }
+            }
+        },
+        onSaveKey = { keyName, value ->
+            val (endpoint, token) = savePrefs()
+            io.execute {
+                val updated = DaemonClient.setApiKey(endpoint, token, keyName, value, clear = false)
+                runOnUiThread {
+                    if (updated != null) {
+                        liveKeys = updated.keys
+                        liveConfigNote = "Saved $keyName (0600)"
+                        liveConfigNoteColor = UiPalette.green
+                    } else {
+                        liveConfigNote = "Failed to save $keyName"
+                        liveConfigNoteColor = UiPalette.amber
+                    }
+                    if (activeTab == "live") selectTab("live")
+                }
+            }
+        },
+        onClearKey = { keyName ->
+            val (endpoint, token) = savePrefs()
+            io.execute {
+                val updated = DaemonClient.setApiKey(endpoint, token, keyName, null, clear = true)
+                runOnUiThread {
+                    if (updated != null) {
+                        liveKeys = updated.keys
+                        liveConfigNote = "Cleared $keyName"
+                        liveConfigNoteColor = UiPalette.muted
+                    } else {
+                        liveConfigNote = "Failed to clear $keyName"
+                        liveConfigNoteColor = UiPalette.amber
+                    }
+                    if (activeTab == "live") selectTab("live")
+                }
+            }
+        },
+    )
+}
+
+internal fun MainActivity.refreshLiveConfig() {
+    val (endpoint, token) = savePrefs()
+    io.execute {
+        val snap = DaemonClient.fetchLiveConfig(endpoint, token) ?: return@execute
+        runOnUiThread {
+            liveRunning = snap.running
+            liveFeatureWs = snap.featureLiveWs
+            liveConfig = snap.config
+            liveKeys = snap.keys
+            liveConfigDraft = JSONObject(snap.config.toString())
+            updateComposerActions()
+            if (activeTab == "live" && !liveConfigSaving) selectTab("live")
+        }
+    }
+}
+
+internal fun MainActivity.startLiveFromUi() {
+    val (endpoint, token) = savePrefs()
+    io.execute {
+        val (ok, msg) = DaemonClient.liveStart(endpoint, token)
+        runOnUiThread {
+            if (ok) {
+                liveRunning = true
+                liveConfigNote = msg
+                liveConfigNoteColor = UiPalette.green
+            } else {
+                liveConfigNote = msg
+                liveConfigNoteColor = UiPalette.amber
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            updateComposerActions()
+            if (activeTab == "live") selectTab("live")
+        }
+    }
+}
+
+internal fun MainActivity.stopLiveFromUi() {
+    val (endpoint, token) = savePrefs()
+    io.execute {
+        val (ok, msg) = DaemonClient.liveStop(endpoint, token)
+        runOnUiThread {
+            if (ok) liveRunning = false
+            liveConfigNote = msg
+            liveConfigNoteColor = if (ok) UiPalette.muted else UiPalette.amber
+            updateComposerActions()
+            if (activeTab == "live") selectTab("live")
+        }
+    }
+}
+
 internal fun MainActivity.refreshAgentConfig() {
     val (endpoint, token) = savePrefs()
     io.execute {
@@ -354,6 +483,17 @@ internal fun MainActivity.renderSettingsHome(box: LinearLayout) {
             "Preferences" to listOf(
                 SettingsNavRow("voice", "Voice", "Speech, TTS, language & VAD", "$stt · $lang") {
                     selectTab("voice")
+                },
+                SettingsNavRow(
+                    "live",
+                    "Live Providers",
+                    "Gemini Live, grid overlay & API keys",
+                    if (liveRunning) "Running" else liveConfig.optString("model", "gemini-4-live"),
+                    if (liveRunning) UiPalette.green else UiPalette.muted,
+                ) {
+                    liveConfigNote = ""
+                    refreshLiveConfig()
+                    selectTab("live")
                 },
                 SettingsNavRow("agents", "Agents", "Default agent & CLI flags", runtime) {
                     selectedAgentTab = runtime

@@ -4,15 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 
 /**
  * In-process AccessibilityService serving the active window hierarchy as XML
- * over loopback IPv4 (`127.0.0.1:7880/dump`) for sub-30 ms hybrid grounding in `vayu observe`.
+ * (`127.0.0.1:7880/dump`) and raw framed PCM16 duplex audio (`127.0.0.1:7880/audio`).
  */
 class VayuAccessibilityService : AccessibilityService() {
     companion object {
@@ -66,7 +65,11 @@ class VayuAccessibilityService : AccessibilityService() {
                     } catch (_: Exception) {
                         break
                     }
-                    handleClient(sock)
+                    // Dispatch per-connection so a long-lived /audio duplex stream never blocks /dump or /health.
+                    Thread({ handleClient(sock) }, "vayu-ax-conn").apply {
+                        isDaemon = true
+                        start()
+                    }
                 }
             } catch (_: Exception) {
                 // Port unavailable or service shutting down.
@@ -79,20 +82,57 @@ class VayuAccessibilityService : AccessibilityService() {
     }
 
     private fun stopLoopbackServer() {
+        AudioLoopbackBridge.stopActive()
         runCatching { serverSocket?.close() }
         serverSocket = null
         serverThread = null
     }
 
+    /** Read HTTP request headers byte-by-byte up to `\r\n\r\n` so /audio never loses binary bytes. */
+    private fun readHttpHead(inp: InputStream): String? {
+        val buf = java.io.ByteArrayOutputStream(256)
+        var state = 0
+        while (buf.size() < 4096) {
+            val b = inp.read()
+            if (b < 0) return if (buf.size() == 0) null else buf.toString(Charsets.ISO_8859_1.name())
+            buf.write(b)
+            state = when {
+                state == 0 && b == '\r'.code -> 1
+                state == 1 && b == '\n'.code -> 2
+                state == 2 && b == '\r'.code -> 3
+                state == 3 && b == '\n'.code -> return buf.toString(Charsets.ISO_8859_1.name())
+                b == '\r'.code -> 1
+                else -> 0
+            }
+        }
+        return buf.toString(Charsets.ISO_8859_1.name())
+    }
+
     private fun handleClient(sock: Socket) {
+        val head = try {
+            sock.soTimeout = 1000
+            readHttpHead(sock.getInputStream())
+        } catch (_: Exception) {
+            runCatching { sock.close() }
+            return
+        } ?: run {
+            runCatching { sock.close() }
+            return
+        }
+        val requestLine = head.lineSequence().firstOrNull() ?: run {
+            runCatching { sock.close() }
+            return
+        }
+        val fullPath = requestLine.split(' ').getOrNull(1) ?: "/"
+        val path = fullPath.substringBefore('?')
+        if (path == "/audio") {
+            AudioLoopbackBridge.handleUpgrade(this, sock, fullPath)
+            return
+        }
         sock.use { s ->
             runCatching {
-                s.soTimeout = 1000
-                val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-                val requestLine = reader.readLine() ?: return
-                val path = requestLine.split(' ').getOrNull(1)?.substringBefore('?') ?: "/"
                 val (status, contentType, body) = when (path) {
-                    "/health" -> Triple("200 OK", "application/json", """{"ok":true,"service":"ax"}""")
+                    "/health" -> Triple("200 OK", "application/json", """{"ok":true,"service":"ax","audio":true}""")
                     "/dump" -> {
                         val xml = dumpActiveWindowXml()
                         Triple("200 OK", "application/xml; charset=utf-8", xml)

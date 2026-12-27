@@ -113,5 +113,6 @@ if [[ "$INSTALL" -eq 1 ]]; then
     adb install "$APK_OUT"
   fi
   adb shell appops set dev.vayu.bubble SYSTEM_ALERT_WINDOW allow
+  adb shell pm grant dev.vayu.bubble android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
   adb shell am start -n dev.vayu.bubble/.MainActivity
 fi

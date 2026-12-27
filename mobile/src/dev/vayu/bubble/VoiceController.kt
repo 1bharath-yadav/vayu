@@ -210,6 +210,10 @@ internal fun MainActivity.startDuplexListen() {
 }
 
 internal fun MainActivity.handlePrimaryAction() {
+    if (liveRunning) {
+        stopLiveFromUi()
+        return
+    }
     if (voiceLoopActive) {
         stopVoiceMode(notifyDaemon = true)
         return
@@ -221,6 +225,13 @@ internal fun MainActivity.handlePrimaryAction() {
         composerInput?.setText("")
         updateComposerActions()
         handleUserPrompt(if (raw.isNotEmpty()) raw else "Review the attached file.")
+        return
+    }
+    // Primary speech/waveform button represents Live mode when connected to a live-ws daemon.
+    if (lastSnapshot.online && liveFeatureWs) {
+        if (!ensureMicReady()) return
+        if (micDictating) stopVoiceMode(notifyDaemon = false)
+        startLiveFromUi()
         return
     }
     if (!ensureMicReady()) return
