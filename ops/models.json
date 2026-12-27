@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "updated_at": "2026-12-26T09:40:00Z",
+  "schema_version": 2,
+  "updated_at": "2026-12-27T04:00:00Z",
   "runtimes": [
     {
       "id": "sherpa-onnx",
@@ -8,18 +8,44 @@
       "title": "sherpa-onnx v1.13.8",
       "badge": "BINARY",
       "size": "16 MB",
-      "kind": "stt+tts+vad",
+      "kind": "stt+tts+vad+denoise",
       "probe_bin": "sherpa-onnx-offline",
-      "install_cmd": "pkg install -y curl tar bzip2 && mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-version; do printf '#!/bin/sh\\nLD_LIBRARY_PATH=\"$HOME/.local/opt/sherpa-onnx/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" exec \"$HOME/.local/opt/sherpa-onnx/bin/%s\" \"$@\"\\n' \"$b\" > \"$HOME/.local/bin/$b\" && chmod +x \"$HOME/.local/bin/$b\"; done"
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/sherpa.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64-shared.tar.bz2 && tar -xjf /tmp/sherpa.tar.bz2 -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f /tmp/sherpa.tar.bz2 && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-offline-denoiser; do ln -sf \"$HOME/.local/opt/sherpa-onnx/bin/$b\" \"$HOME/.local/bin/$b\"; done",
+        "android": "pkg install -y curl tar bzip2 && mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-version sherpa-onnx-offline-denoiser; do printf '#!/bin/sh\\nLD_LIBRARY_PATH=\"$HOME/.local/opt/sherpa-onnx/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" exec \"$HOME/.local/opt/sherpa-onnx/bin/%s\" \"$@\"\\n' \"$b\" > \"$HOME/.local/bin/$b\" && chmod +x \"$HOME/.local/bin/$b\"; done"
+      },
+      "install_cmd": "pkg install -y curl tar bzip2 && mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\""
+    },
+    {
+      "id": "openvino",
+      "group": "Inferences",
+      "title": "OpenVINO (Iris Xe)",
+      "badge": "GPU",
+      "size": "~180 MB",
+      "kind": "vision+ocr",
+      "probe_bin": "oa-openvino",
+      "platforms": ["linux"],
+      "recommended_on": ["linux"],
+      "install_cmds": {
+        "linux": "echo 'Install openvino + intel-compute-runtime via uv venv or system packages (see docs/platforms.md)'"
+      }
     },
     {
       "id": "llama-cpp",
       "group": "Inferences",
-      "title": "llama.cpp",
+      "title": "llama.cpp (Vulkan / CPU)",
       "badge": "PKG",
       "size": "~40 MB",
       "kind": "vlm+llm",
       "probe_bin": "llama-mtmd-cli",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm llama.cpp || echo 'Install llama.cpp with Vulkan support'",
+        "android": "pkg install -y llama-cpp && (pkg install -y llama-cpp-backend-vulkan >/dev/null 2>&1 || true)"
+      },
       "install_cmd": "pkg install -y llama-cpp && (pkg install -y llama-cpp-backend-vulkan >/dev/null 2>&1 || true)"
     },
     {
@@ -30,6 +56,12 @@
       "size": "~3 MB",
       "kind": "ocr",
       "probe_bin": "tesseract",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "android"],
+      "install_cmds": {
+        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm tesseract tesseract-data-eng || sudo apt install -y tesseract-ocr",
+        "android": "pkg install -y tesseract"
+      },
       "install_cmd": "pkg install -y tesseract"
     },
     {
@@ -40,6 +72,12 @@
       "size": "Host",
       "kind": "vlm+audio+llm",
       "probe_bin": "ollama",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows"],
+      "install_cmds": {
+        "linux": "curl -fsSL https://ollama.com/install.sh | sh",
+        "android": "pkg install -y ollama"
+      },
       "install_cmd": "pkg install -y ollama"
     },
     {
@@ -50,6 +88,12 @@
       "size": "~15 MB",
       "kind": "stt",
       "probe_bin": "whisper-cli",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": [],
+      "install_cmds": {
+        "linux": "echo 'Install whisper.cpp or prefer sherpa-onnx for unified STT+TTS+VAD'",
+        "android": "pkg install -y whisper-cpp"
+      },
       "install_cmd": "pkg install -y whisper-cpp"
     },
     {
@@ -60,7 +104,45 @@
       "size": "~15 MB",
       "kind": "python",
       "probe_bin": "uv",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "curl -LsSf https://astral.sh/uv/install.sh | sh",
+        "android": "pkg install -y uv || pip install --prefer-binary uv"
+      },
       "install_cmd": "pkg install -y uv || pip install --prefer-binary uv"
+    },
+    {
+      "id": "ffmpeg",
+      "group": "Tools",
+      "title": "FFmpeg",
+      "badge": "PKG",
+      "size": "~45 MB",
+      "kind": "media",
+      "probe_bin": "ffmpeg",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm ffmpeg || sudo apt install -y ffmpeg",
+        "android": "pkg install -y ffmpeg"
+      },
+      "install_cmd": "pkg install -y ffmpeg"
+    },
+    {
+      "id": "yt-dlp",
+      "group": "Tools",
+      "title": "yt-dlp",
+      "badge": "BINARY",
+      "size": "~4 MB",
+      "kind": "media",
+      "probe_bin": "yt-dlp",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm yt-dlp || uv tool install --upgrade yt-dlp",
+        "android": "pkg install -y uv && uv tool install --upgrade yt-dlp || (pkg install -y python && pip install -U yt-dlp)"
+      },
+      "install_cmd": "pkg install -y uv && uv tool install --upgrade yt-dlp || (pkg install -y python && pip install -U yt-dlp)"
     },
     {
       "id": "termux-api",
@@ -69,7 +151,9 @@
       "badge": "PKG",
       "size": "~3 MB",
       "kind": "os",
-      "probe_bin": "termux-tts-speak",
+      "probe_bin": "termux-clipboard-set",
+      "platforms": ["android"],
+      "recommended_on": ["android"],
       "install_cmd": "pkg install -y termux-api"
     },
     {
@@ -77,20 +161,31 @@
       "group": "Tools",
       "title": "Vayu CLI",
       "badge": "BINARY",
-      "size": "~12 MB",
+      "size": "~4 MB",
       "kind": "cli",
       "probe_bin": "vayu",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash",
+        "android": "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash"
+      },
       "install_cmd": "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash"
     },
     {
       "id": "omp",
       "group": "Agents",
-      "title": "omp",
+      "title": "omp (Oh My Pi)",
       "badge": "BINARY",
       "size": "~45 MB",
       "kind": "agent",
       "probe_bin": "omp",
-      "install_cmd": "echo 'omp is desktop-only (unsupported on native android-arm64). Use codex or claude in Termux.'; exit 1"
+      "platforms": ["linux", "windows"],
+      "recommended_on": ["linux", "windows"],
+      "install_cmds": {
+        "linux": "echo 'Install omp from https://github.com/can1357/oh-my-pi'"
+      },
+      "install_cmd": "echo 'omp is desktop-only (unsupported on native android-arm64).'; exit 1"
     },
     {
       "id": "codex",
@@ -100,6 +195,12 @@
       "size": "~35 MB",
       "kind": "agent",
       "probe_bin": "codex",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "npm i -g @openai/codex",
+        "android": "pkg install -y codex || (pkg install -y nodejs-lts git && npm i -g @aryanxispe/codex-termux)"
+      },
       "install_cmd": "pkg install -y codex || (pkg install -y nodejs-lts git && npm i -g @aryanxispe/codex-termux)"
     },
     {
@@ -110,6 +211,12 @@
       "size": "~180 MB",
       "kind": "agent",
       "probe_bin": "claude",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "install_cmds": {
+        "linux": "curl -fsSL https://claude.ai/install.sh | bash",
+        "android": "pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash"
+      },
       "install_cmd": "pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash"
     },
     {
@@ -120,7 +227,28 @@
       "size": "~80 MB",
       "kind": "agent",
       "probe_bin": "opencode",
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows"],
+      "install_cmds": {
+        "linux": "curl -fsSL https://opencode.ai/install | bash",
+        "android": "pkg install -y proot-distro curl && ([ -d \"$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu) && proot-distro login ubuntu -- bash -lc 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash'"
+      },
       "install_cmd": "pkg install -y proot-distro curl && ([ -d \"$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu) && proot-distro login ubuntu -- bash -lc 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash'"
+    },
+    {
+      "id": "agy",
+      "group": "Agents",
+      "title": "agy (Antigravity CLI)",
+      "badge": "BINARY",
+      "size": "~95 MB",
+      "kind": "agent",
+      "probe_bin": "agy",
+      "platforms": ["linux", "windows"],
+      "recommended_on": ["linux", "windows"],
+      "install_cmds": {
+        "linux": "echo 'Install Google Antigravity CLI (agy)'"
+      },
+      "install_cmd": "echo 'agy is desktop-only unless installed inside proot/remote host.'; exit 1"
     }
   ],
   "models": [
@@ -131,8 +259,44 @@
       "label": "Silero VAD v5",
       "size": "2 MB",
       "languages": ["*"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
       "match": "silero_vad.onnx",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
+    },
+    {
+      "id": "gtcrn-simple",
+      "runtime": "sherpa-onnx",
+      "kind": "denoise",
+      "label": "GTCRN Speech Denoiser",
+      "size": "536 KB",
+      "languages": ["*"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "match": "gtcrn_simple.onnx",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/gtcrn_simple.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/gtcrn_simple.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx"
+      },
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/gtcrn_simple.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx"
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "runtime": "sherpa-onnx",
+      "kind": "stt",
+      "label": "Parakeet TDT 0.6B v3 int8",
+      "size": "460 MB",
+      "languages": ["en", "eu"],
+      "platforms": ["linux", "windows"],
+      "recommended_on": ["linux", "windows"],
+      "match": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/pk.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2 && tar -xjf /tmp/pk.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/pk.tar.bz2"
+      }
     },
     {
       "id": "sherpa-whisper-tiny",
@@ -141,7 +305,13 @@
       "label": "Whisper Tiny int8",
       "size": "111 MB",
       "languages": ["en", "te", "hi", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "sherpa-onnx-whisper-tiny",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/wt.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf /tmp/wt.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/wt.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\""
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\""
     },
     {
@@ -151,8 +321,28 @@
       "label": "Moonshine Tiny EN int8",
       "size": "103 MB",
       "languages": ["en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "sherpa-onnx-moonshine-tiny-en-int8",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/ms.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 && tar -xjf /tmp/ms.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/ms.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\""
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/ms.tar.bz2\""
+    },
+    {
+      "id": "kokoro-82m-int8",
+      "runtime": "sherpa-onnx",
+      "kind": "tts",
+      "label": "Kokoro 82M int8",
+      "size": "92 MB",
+      "languages": ["en", "multi"],
+      "platforms": ["linux", "windows"],
+      "recommended_on": ["linux", "windows"],
+      "match": "kokoro-int8-multi-lang",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/kokoro.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 && tar -xjf /tmp/kokoro.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/kokoro.tar.bz2"
+      }
     },
     {
       "id": "piper-en-lessac-int8",
@@ -161,7 +351,13 @@
       "label": "Piper EN (lessac int8)",
       "size": "20 MB",
       "languages": ["en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "vits-piper-en_US-lessac-medium-int8",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/pen.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2 && tar -xjf /tmp/pen.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/pen.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\""
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/pen.tar.bz2\""
     },
     {
@@ -171,7 +367,13 @@
       "label": "Piper HI (priyamvada int8)",
       "size": "20 MB",
       "languages": ["hi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "vits-piper-hi_IN-priyamvada-medium-int8",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/phi.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2 && tar -xjf /tmp/phi.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/phi.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\""
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/phi.tar.bz2\""
     },
     {
@@ -181,7 +383,13 @@
       "label": "SmolVLM2-500M Q8_0 (semantic)",
       "size": "521 MB",
       "languages": ["en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/mmproj-SmolVLM2-500M-Video-Instruct-Q8_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/SmolVLM2-500M-Video-Instruct-Q8_0.gguf\" https://huggingface.co/ggml-org/SmolVLM2-500M-Video-Instruct-GGUF/resolve/main/SmolVLM2-500M-Video-Instruct-Q8_0.gguf"
     },
     {
@@ -191,8 +399,27 @@
       "label": "Qwen2.5-VL-3B Q4_K_M",
       "size": "2.4 GB",
       "languages": ["en", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows"],
       "match": "Qwen2.5-VL-3B",
+      "install_cmds": {
+        "linux": "echo 'Download Qwen2.5-VL-3B GGUF + mmproj into ~/.local/share/vayu/models/'"
+      },
       "install_cmd": "echo 'Download Qwen2.5-VL-3B GGUF + mmproj into ~/.local/share/vayu/models/'"
+    },
+    {
+      "id": "qwen3-4b-instruct",
+      "runtime": "llama-cpp",
+      "kind": "llm",
+      "label": "Qwen3 4B Instruct Q4_K_M",
+      "size": "2.5 GB",
+      "languages": ["en", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows"],
+      "match": "Qwen3-4B",
+      "install_cmds": {
+        "linux": "echo 'Download Qwen3-4B-Instruct Q4_K_M GGUF into ~/.local/share/vayu/models/'"
+      }
     },
     {
       "id": "ollama-qwen2.5vl-3b",
@@ -201,7 +428,13 @@
       "label": "qwen2.5vl:3b",
       "size": "3.2 GB",
       "languages": ["en", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows"],
       "match": "qwen2.5vl:3b",
+      "install_cmds": {
+        "linux": "ollama pull qwen2.5vl:3b",
+        "android": "ollama pull qwen2.5vl:3b"
+      },
       "install_cmd": "ollama pull qwen2.5vl:3b"
     },
     {
@@ -211,7 +444,13 @@
       "label": "gemma3:4b",
       "size": "3.3 GB",
       "languages": ["en", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": [],
       "match": "gemma3:4b",
+      "install_cmds": {
+        "linux": "ollama pull gemma3:4b",
+        "android": "ollama pull gemma3:4b"
+      },
       "install_cmd": "ollama pull gemma3:4b"
     },
     {
@@ -221,7 +460,13 @@
       "label": "eng (TSV bboxes)",
       "size": "4 MB",
       "languages": ["en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "android"],
       "match": "tesseract-eng",
+      "install_cmds": {
+        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm tesseract tesseract-data-eng || sudo apt install -y tesseract-ocr",
+        "android": "pkg install -y tesseract"
+      },
       "install_cmd": "pkg install -y tesseract"
     },
     {
@@ -231,7 +476,13 @@
       "label": "tel+eng (Telugu)",
       "size": "5 MB",
       "languages": ["te", "en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
       "match": "tel.traineddata",
+      "install_cmds": {
+        "linux": "sudo mkdir -p /usr/share/tessdata && sudo curl -fSL -o /usr/share/tessdata/tel.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/tel.traineddata",
+        "android": "pkg install -y tesseract && mkdir -p \"$PREFIX/share/tessdata\" && curl -fSL -o \"$PREFIX/share/tessdata/tel.traineddata\" https://github.com/tesseract-ocr/tessdata_fast/raw/main/tel.traineddata"
+      },
       "install_cmd": "pkg install -y tesseract && mkdir -p \"$PREFIX/share/tessdata\" && curl -fSL -o \"$PREFIX/share/tessdata/tel.traineddata\" https://github.com/tesseract-ocr/tessdata_fast/raw/main/tel.traineddata"
     },
     {
@@ -241,7 +492,13 @@
       "label": "ggml-tiny.bin",
       "size": "75 MB",
       "languages": ["en", "te", "hi", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": [],
       "match": "ggml-tiny.bin",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+      },
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
     }
   ]

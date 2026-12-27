@@ -107,14 +107,80 @@ impl Default for WarmConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DispatchProfile {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DispatchRule {
+    pub when: String,
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+    pub why: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SwarmConfig {
     pub backend: String,
     pub default_agent: String,
     pub worktree_tool: String,
+    pub role: String,
+    pub default_delivery_mode: String,
+    pub default_yolo: bool,
+    pub branch_prefix: String,
+    pub calm: bool,
+    pub calm_ship: String,
+    pub supervision_model: String,
+    pub supervision_effort: String,
+    pub fast_wake: bool,
+    pub wait_no_turns: bool,
+    pub orphan_terminal_alarms: bool,
+    pub progress_sweep_sec: u64,
     pub max_workers: usize,
+    pub min_avail_gb: u64,
+    pub min_disk_gb: u64,
     pub stall_sec: u64,
+    pub startup_memory_budget: u64,
+    pub project_capacity: BTreeMap<String, usize>,
+    pub preferred_provider: String,
+    pub shared_quota: bool,
+    pub dispatch_rules: Vec<DispatchRule>,
+    pub default_profiles: Vec<DispatchProfile>,
+}
+
+impl SwarmConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        let role = self.role.trim().to_ascii_lowercase();
+        if !matches!(role.as_str(), "solo" | "captain" | "firstmate" | "") {
+            return Err(format!("invalid swarm.role '{role}' (use: solo, captain, firstmate)"));
+        }
+        let backend = self.backend.trim().to_ascii_lowercase();
+        if !matches!(backend.as_str(), "auto" | "herdr" | "tmux" | "") {
+            return Err(format!("invalid swarm.backend '{backend}' (use: auto, herdr, tmux)"));
+        }
+        let wt = self.worktree_tool.trim().to_ascii_lowercase();
+        if !matches!(wt.as_str(), "auto" | "git" | "treehouse" | "") {
+            return Err(format!("invalid swarm.worktree_tool '{wt}' (use: auto, git, treehouse)"));
+        }
+        let mode = self.default_delivery_mode.trim();
+        if !matches!(mode, "direct-PR" | "local-only" | "no-mistakes" | "") {
+            return Err(format!(
+                "invalid swarm.default_delivery_mode '{mode}' (use: direct-PR, local-only, no-mistakes)"
+            ));
+        }
+        let ship = self.calm_ship.trim().to_ascii_lowercase();
+        if !matches!(ship.as_str(), "boat" | "spaceship" | "") {
+            return Err(format!("invalid swarm.calm_ship '{ship}' (use: boat, spaceship)"));
+        }
+        Ok(())
+    }
 }
 
 impl Default for SwarmConfig {
@@ -123,8 +189,28 @@ impl Default for SwarmConfig {
             backend: "auto".into(),
             default_agent: "omp".into(),
             worktree_tool: "auto".into(),
+            role: "firstmate".into(),
+            default_delivery_mode: "direct-PR".into(),
+            default_yolo: false,
+            branch_prefix: "fm/".into(),
+            calm: false,
+            calm_ship: "boat".into(),
+            supervision_model: String::new(),
+            supervision_effort: String::new(),
+            fast_wake: true,
+            wait_no_turns: true,
+            orphan_terminal_alarms: true,
+            progress_sweep_sec: 120,
             max_workers: 3,
+            min_avail_gb: 2,
+            min_disk_gb: 10,
             stall_sec: 300,
+            startup_memory_budget: 7500,
+            project_capacity: BTreeMap::new(),
+            preferred_provider: String::new(),
+            shared_quota: false,
+            dispatch_rules: Vec::new(),
+            default_profiles: Vec::new(),
         }
     }
 }
@@ -274,14 +360,20 @@ pub struct OmpAgentConfig {
     pub profile: String,
     pub service_tier: String,
     pub tools: String,
+    pub approval_mode: String,
     pub auto_approve: bool,
     pub no_context_files: bool,
     pub no_rules: bool,
     pub no_skills: bool,
     pub no_judge: bool,
     pub no_spotlight: bool,
+    pub print_thoughts: bool,
+    pub no_session: bool,
+    pub max_time: String,
+    pub max_cost: String,
     pub session_dir: String,
     pub add_dirs: Vec<String>,
+    pub extra_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -292,6 +384,16 @@ pub struct CodexAgentConfig {
     pub service_tier: String,
     pub approval_policy: String,
     pub sandbox: String,
+    pub web_search: String,
+    pub reasoning_summary: String,
+    pub verbosity: String,
+    pub profile: String,
+    pub approve_for_me: bool,
+    pub bypass_approvals_and_sandbox: bool,
+    pub no_read_memories: bool,
+    pub no_subagents: bool,
+    pub oss: bool,
+    pub local_provider: String,
     pub ephemeral: bool,
     pub extra_args: Vec<String>,
 }
@@ -302,7 +404,13 @@ pub struct OpencodeAgentConfig {
     pub model: String,
     pub effort: String,
     pub mode: String,
+    pub agent: String,
     pub auto_approve: bool,
+    pub thinking: bool,
+    pub format: String,
+    pub archived: bool,
+    pub standalone: bool,
+    pub worktree: bool,
     pub cwd: String,
     pub log_level: String,
     pub extra_args: Vec<String>,
@@ -316,11 +424,35 @@ pub struct ClaudeAgentConfig {
     pub effort: String,
     pub bare: bool,
     pub permission_mode: String,
+    pub dangerously_skip_permissions: bool,
+    pub disable_slash_commands: bool,
+    pub no_session_persistence: bool,
+    pub max_budget_usd: String,
+    pub append_system_prompt: String,
     pub tools: String,
     pub allowed_tools: Vec<String>,
     pub disallowed_tools: Vec<String>,
     pub add_dirs: Vec<String>,
     pub persist_sessions: bool,
+    pub extra_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgyAgentConfig {
+    pub model: String,
+    pub effort: String,
+    pub mode: String,
+    pub dangerously_skip_permissions: bool,
+    pub sandbox: bool,
+    pub output_format: String,
+    pub print_timeout: String,
+    pub disable_slash_commands: bool,
+    pub no_server: bool,
+    pub project: String,
+    pub agent: String,
+    pub add_dirs: Vec<String>,
+    pub extra_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -330,6 +462,7 @@ pub struct AgentsConfig {
     pub codex: CodexAgentConfig,
     pub opencode: OpencodeAgentConfig,
     pub claude: ClaudeAgentConfig,
+    pub agy: AgyAgentConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -402,6 +535,21 @@ impl Config {
 
     pub fn to_toml_string(&self) -> String {
         toml::to_string_pretty(self).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&Self::default_path())
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, body)?;
+        std::fs::rename(&tmp, path)
     }
 
     fn apply_env(&mut self) {

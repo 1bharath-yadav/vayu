@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use vayu_core::config::SwarmConfig;
+use vayu_core::config::{DispatchProfile, SwarmConfig};
 use vayu_core::protocol::SwarmNode;
 use vayu_core::{Result, VayuError};
 
@@ -111,6 +111,169 @@ impl SwarmManager {
         }
     }
 
+    /// Resolves the best crew dispatch profile (`agent`, `model`, `effort`) for `task`
+    /// using `config.dispatch_rules`, `config.preferred_provider`, and `config.default_profiles`.
+    pub fn resolve_dispatch_profile(&self, task: &str) -> DispatchProfile {
+        let stop = ["the", "and", "for", "with", "that", "this", "from", "task", "into", "when", "work", "are", "not"];
+        let tokens: Vec<String> = task
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 3 && !stop.contains(w))
+            .map(String::from)
+            .collect();
+        let pref = self.config.preferred_provider.trim().to_ascii_lowercase();
+        let mut best: Option<(usize, bool, DispatchProfile)> = None;
+        for rule in &self.config.dispatch_rules {
+            let cond = rule.when.to_ascii_lowercase();
+            let hits = tokens.iter().filter(|t| cond.contains(t.as_str())).count();
+            if hits == 0 {
+                continue;
+            }
+            let is_pref = !pref.is_empty() && rule.agent.trim().eq_ignore_ascii_case(&pref);
+            let better = match &best {
+                None => true,
+                Some((b_hits, b_pref, _)) => hits > *b_hits || (hits == *b_hits && is_pref && !*b_pref),
+            };
+            if better {
+                best = Some((
+                    hits,
+                    is_pref,
+                    DispatchProfile {
+                        agent: if rule.agent.trim().is_empty() {
+                            self.config.default_agent.clone()
+                        } else {
+                            rule.agent.trim().to_string()
+                        },
+                        model: rule.model.trim().to_string(),
+                        effort: rule.effort.trim().to_string(),
+                    },
+                ));
+            }
+        }
+        if let Some((_, _, profile)) = best {
+            return profile;
+        }
+        if let Some(def) = self.config.default_profiles.first() {
+            return DispatchProfile {
+                agent: if def.agent.trim().is_empty() {
+                    self.config.default_agent.clone()
+                } else {
+                    def.agent.trim().to_string()
+                },
+                model: def.model.trim().to_string(),
+                effort: def.effort.trim().to_string(),
+            };
+        }
+        DispatchProfile {
+            agent: self.config.default_agent.clone(),
+            model: String::new(),
+            effort: String::new(),
+        }
+    }
+
+    /// Formats a launch CLI string applying optional `model` and `effort` flags per harness.
+    pub fn build_worker_cmd(profile: &DispatchProfile) -> String {
+        let agent = profile.agent.trim();
+        let mut parts = vec![agent.to_string()];
+        let model = profile.model.trim();
+        let effort = profile.effort.trim();
+        match agent {
+            "omp" => {
+                if !model.is_empty() { parts.push(format!("--model={model}")); }
+                if !effort.is_empty() { parts.push(format!("--thinking={effort}")); }
+            }
+            "codex" | "claude" => {
+                if !model.is_empty() { parts.push(format!("--model \"{model}\"")); }
+                if !effort.is_empty() { parts.push(format!("--effort {effort}")); }
+            }
+            "agy" => {
+                if !model.is_empty() { parts.push(format!("--model \"{model}\"")); }
+                if !effort.is_empty() { parts.push(format!("--effort {effort}")); }
+            }
+            "opencode" => {
+                if !model.is_empty() { parts.push(format!("--model \"{model}\"")); }
+            }
+            _ => {}
+        }
+        parts.join(" ")
+    }
+
+    /// Checks per-project capacity (`config.project_capacity`) by repo directory name.
+    pub fn check_project_capacity(&self, repo: &Path) -> Result<()> {
+        let Some(name) = repo.file_name().and_then(|s| s.to_str()) else {
+            return Ok(());
+        };
+        let Some(&cap) = self.config.project_capacity.get(name) else {
+            return Ok(());
+        };
+        if cap == 0 {
+            return Ok(());
+        }
+        let active = self
+            .registry
+            .list()
+            .iter()
+            .filter(|w| {
+                !is_terminal_status(&w.status)
+                    && Path::new(&w.repo).file_name().and_then(|s| s.to_str()) == Some(name)
+            })
+            .count();
+        if active >= cap {
+            return Err(VayuError::Denied(format!(
+                "project_capacity limit ({cap}) reached for '{name}'"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Compact Firstmate operating contract injected into daemon turns when `role == "firstmate"`.
+    pub fn render_firstmate_context(&mut self) -> String {
+        let crew_summary = {
+            let active_workers = self.list();
+            if active_workers.is_empty() {
+                "none".to_string()
+            } else {
+                active_workers
+                    .iter()
+                    .take(8)
+                    .map(|w| {
+                        let st = if w.stalled { "stalled" } else { w.status.as_str() };
+                        format!("{} ({} · {})", w.id, w.agent, st)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let c = &self.config;
+        let rules_summary = if c.dispatch_rules.is_empty() {
+            "default crew agent only".to_string()
+        } else {
+            c.dispatch_rules
+                .iter()
+                .take(6)
+                .map(|r| format!("[{}] -> {} {} {}", r.when.trim(), r.agent, r.model, r.effort).trim().to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let yolo_note = if c.default_yolo {
+            "yolo=on (explicit standing merge consent enabled)"
+        } else {
+            "yolo=off (ask captain before merging/destructive actions)"
+        };
+        format!(
+            "Firstmate mode active (role={}):\n\
+             - Coordinate crew via `vayu swarm spawn|list|peek|send|stop`; keep direct repo edits in isolated worktrees.\n\
+             - Backend={}, worktree_tool={}, default_agent={}, max_workers={}, stall_sec={}, delivery_mode={}, branch_prefix={}, {}.\n\
+             - Calm={}, wait_no_turns={}, fast_wake={}, shared_quota={}, startup_memory_budget={}.\n\
+             - Active crew: {}.\n\
+             - Dispatch rules: {}.",
+            c.role, c.backend, c.worktree_tool, c.default_agent, c.max_workers, c.stall_sec,
+            c.default_delivery_mode, c.branch_prefix, yolo_note,
+            c.calm, c.wait_no_turns, c.fast_wake, c.shared_quota, c.startup_memory_budget,
+            crew_summary, rules_summary
+        )
+    }
+
     /// Creates a disposable worktree, spawns a worker tab/window, and persists its record.
     pub fn spawn(
         &mut self,
@@ -133,12 +296,21 @@ impl SwarmManager {
                 self.config.max_workers
             )));
         }
+        self.check_project_capacity(repo)?;
         let backend = self.resolve_backend()?;
         let (wt_path, branch) = worktree::create_worktree(repo, id, &self.config.worktree_tool)?;
+        let resolved = self.resolve_dispatch_profile(task);
         let agent_name = agent
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&self.config.default_agent);
-        let launch_cmd = cmd.unwrap_or(agent_name);
+            .unwrap_or(&resolved.agent)
+            .to_string();
+        let launch_profile = DispatchProfile {
+            agent: agent_name.clone(),
+            model: if agent.is_some() { String::new() } else { resolved.model },
+            effort: if agent.is_some() { String::new() } else { resolved.effort },
+        };
+        let default_cmd = Self::build_worker_cmd(&launch_profile);
+        let launch_cmd = cmd.unwrap_or(&default_cmd);
 
         let target = match backend {
             "herdr" => herdr::spawn_tab(&self.session, id, &wt_path, launch_cmd)?,
@@ -358,6 +530,45 @@ mod tests {
             .unwrap();
         let done = mgr.wait("ext-1", 1, 50).unwrap();
         assert_eq!(done.status, "done");
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn resolves_dispatch_profile_and_enforces_project_capacity() {
+        let path = std::env::temp_dir().join(format!(
+            "vayu-swarm-dispatch-test-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let reg = SwarmRegistry::load(&path).unwrap();
+        let mut cfg = SwarmConfig {
+            default_agent: "codex".into(),
+            preferred_provider: "claude".into(),
+            dispatch_rules: vec![vayu_core::config::DispatchRule {
+                when: "frontend UI components styling design".into(),
+                agent: "agy".into(),
+                model: "Gemini Helium (High)".into(),
+                effort: "medium".into(),
+                why: "UI work".into(),
+            }],
+            ..SwarmConfig::default()
+        };
+        cfg.project_capacity.insert("vayu".into(), 1);
+        let mut mgr = SwarmManager::with_registry(cfg, reg);
+        let prof = mgr.resolve_dispatch_profile("polish frontend UI components");
+        assert_eq!(prof.agent, "agy");
+        assert_eq!(prof.model, "Gemini Helium (High)");
+        assert_eq!(
+            SwarmManager::build_worker_cmd(&prof),
+            "agy --model \"Gemini Helium (High)\" --effort medium"
+        );
+        let ctx = mgr.render_firstmate_context();
+        assert!(ctx.contains("Firstmate mode active"));
+
+        mgr.link("w1", "tmux", "%1", Some("codex"), Some(Path::new("/tmp/vayu")), Some("fix")).unwrap();
+        assert!(mgr.check_project_capacity(Path::new("/tmp/vayu")).is_err());
+        assert!(mgr.check_project_capacity(Path::new("/tmp/other")).is_ok());
 
         let _ = std::fs::remove_file(&path);
     }

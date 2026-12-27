@@ -1,7 +1,7 @@
 //! Cross-platform modular voice adapter discovery:
 //! primary `sherpa-onnx` (STT+TTS+VAD, Kokoro-82M / Piper te_IN / Parakeet / Whisper int8),
 //! `silero-vad`, `moonshine`, optional `whisper-cli`, OpenAI-compatible HTTP (`Speaches`/LAN/`Phonon`),
-//! `sarvam` (Telugu+English codemix cloud), and `termux-api` (Android fallback).
+//! and `sarvam` (Telugu+English codemix cloud). Native Android STT/TTS run in the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,8 +56,7 @@ pub fn probe_voice_adapters() -> Vec<VoiceAdapterInfo> {
     let whisper_bin = find_bin("whisper-cli");
     let whisper_model = find_whisper_model_in(&model_roots());
     let sarvam = crate::sarvam::resolve_sarvam_api_key().is_some();
-    let termux_stt = find_bin("termux-speech-to-text").is_some();
-    let audio_http = crate::providers::probe_tcp("127.0.0.1", 8880, std::time::Duration::from_millis(120));
+    let audio_http = crate::ollama::is_ollama_reachable(crate::ollama::DEFAULT_OLLAMA_URL);
 
     vec![
         VoiceAdapterInfo {
@@ -99,13 +98,13 @@ pub fn probe_voice_adapters() -> Vec<VoiceAdapterInfo> {
             },
         },
         VoiceAdapterInfo {
-            id: "openai-http".into(),
+            id: "ollama".into(),
             role: "stt+tts".into(),
             available: audio_http,
             note: if audio_http {
-                "Reachable on 127.0.0.1:8880 (/v1/audio/speech)".into()
+                "Reachable on 127.0.0.1:11434 (query /api/show for audio/speech)".into()
             } else {
-                "Optional LAN/local server: Speaches, Phonon, or Ollama audio (:8880)".into()
+                "Start Ollama (:11434) with an audio/speech model (gemma4:e2b / lfm3-omni)".into()
             },
         },
         VoiceAdapterInfo {
@@ -118,17 +117,25 @@ pub fn probe_voice_adapters() -> Vec<VoiceAdapterInfo> {
                 "Set SARVAM_API_KEY for cloud Telugu/Indic codemix".into()
             },
         },
-        VoiceAdapterInfo {
-            id: "termux-api".into(),
-            role: "stt+tts".into(),
-            available: termux_stt,
-            note: if termux_stt {
-                "termux-speech-to-text / termux-tts-speak ready".into()
-            } else {
-                "Android zero-download fallback (Termux:API)".into()
-            },
-        },
     ]
+}
+
+fn short_stderr(bytes: &[u8]) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("OfflineRecognizerConfig(") && !l.starts_with("OfflineTtsConfig("))
+        .rev()
+        .find(|l| l.contains("what():") || l.contains("error") || l.contains("Error") || l.len() > 3)
+        .unwrap_or("unknown error");
+    // Strip verbose C++ source location prefixes like `/home/runner/work/.../file.cc:Func:123 `.
+    let cleaned = if line.starts_with('/') {
+        line.split_once(' ').map(|(_, rest)| rest.trim()).filter(|r| !r.is_empty()).unwrap_or(line)
+    } else {
+        line
+    };
+    cleaned.chars().take(180).collect()
 }
 
 /// Transcribe a WAV audio file using `whisper-cli` (`whisper.cpp`).
@@ -167,15 +174,23 @@ pub fn find_sherpa_whisper_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf
             if !dir.is_dir() {
                 continue;
             }
+            let dname = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            // Never mistake a NeMo/Parakeet transducer dir (encoder+decoder+joiner) for a Whisper model.
+            if dname.contains("parakeet") || dname.contains("nemo") {
+                continue;
+            }
             let (mut enc, mut dec, mut tok): (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) =
                 (None, None, None);
+            let mut has_joiner = false;
             let mut enc_is_int8 = false;
             let mut dec_is_int8 = false;
             if let Ok(files) = std::fs::read_dir(&dir) {
                 for f in files.flatten() {
                     let p = f.path();
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-                    if name.ends_with("tokens.txt") {
+                    if name.ends_with(".onnx") && name.contains("joiner") {
+                        has_joiner = true;
+                    } else if name.ends_with("tokens.txt") {
                         tok = Some(p);
                     } else if name.ends_with(".onnx") && name.contains("encoder") {
                         let i8 = name.contains("int8");
@@ -191,6 +206,9 @@ pub fn find_sherpa_whisper_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf
                         }
                     }
                 }
+            }
+            if has_joiner {
+                continue;
             }
             if let (Some(e), Some(d), Some(t)) = (enc, dec, tok) {
                 return Some((e, d, t));
@@ -233,28 +251,116 @@ pub fn find_sherpa_tts_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf, Op
     None
 }
 
-/// Transcribe a 16 kHz mono WAV file using `sherpa-onnx-offline` (Whisper int8).
+/// Locate a `sherpa-onnx` Transducer model directory (e.g. Parakeet TDT) with encoder/decoder/joiner + tokens.txt.
+pub fn find_sherpa_transducer_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf, PathBuf, PathBuf, bool)> {
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(root) else { continue };
+        for entry in rd.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() { continue; }
+            let dname = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            let (mut enc, mut dec, mut join, mut tok) = (None, None, None, None);
+            let (mut enc_i8, mut dec_i8, mut join_i8) = (false, false, false);
+            if let Ok(files) = std::fs::read_dir(&dir) {
+                for f in files.flatten() {
+                    let p = f.path();
+                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+                    let i8 = name.contains("int8");
+                    if name.ends_with("tokens.txt") {
+                        tok = Some(p);
+                    } else if name.ends_with(".onnx") && name.contains("encoder") && (enc.is_none() || (i8 && !enc_i8)) {
+                        enc = Some(p); enc_i8 = i8;
+                    } else if name.ends_with(".onnx") && name.contains("decoder") && (dec.is_none() || (i8 && !dec_i8)) {
+                        dec = Some(p); dec_i8 = i8;
+                    } else if name.ends_with(".onnx") && name.contains("joiner") && (join.is_none() || (i8 && !join_i8)) {
+                        join = Some(p); join_i8 = i8;
+                    }
+                }
+            }
+            if let (Some(e), Some(d), Some(j), Some(t)) = (enc, dec, join, tok) {
+                return Some((e, d, j, t, dname.contains("parakeet") || dname.contains("nemo")));
+            }
+        }
+    }
+    None
+}
+
+/// Locate a `sherpa-onnx` Kokoro TTS model directory (`model*.onnx`, `voices.bin`, `tokens.txt`, `espeak-ng-data`).
+pub fn find_sherpa_kokoro_dir_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf, PathBuf, Option<PathBuf>, Option<PathBuf>)> {
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(root) else { continue };
+        for entry in rd.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() { continue; }
+            let dname = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !dname.contains("kokoro") { continue; }
+            let voices = dir.join("voices.bin");
+            let tokens = dir.join("tokens.txt");
+            if !voices.is_file() || !tokens.is_file() { continue; }
+            let model = std::fs::read_dir(&dir).ok()?.flatten().find_map(|f| {
+                let p = f.path();
+                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+                (n.ends_with(".onnx") && !n.contains("encoder") && !n.contains("decoder")).then_some(p)
+            });
+            if let Some(m) = model {
+                let data_dir = dir.join("espeak-ng-data");
+                let lex = dir.join("lexicon-us-en.txt");
+                return Some((m, voices, tokens, data_dir.is_dir().then_some(data_dir), lex.is_file().then_some(lex)));
+            }
+        }
+    }
+    None
+}
+
+/// Transcribe a 16 kHz mono WAV file using `sherpa-onnx-offline` (Parakeet/NeMo transducer or Whisper int8).
 pub fn transcribe_with_sherpa_onnx(wav_path: &Path) -> Result<String> {
+    transcribe_with_sherpa_onnx_model(wav_path, None)
+}
+
+/// Variant honoring an explicit model hint (`"whisper"` or `"parakeet"` / `"nemo"`).
+pub fn transcribe_with_sherpa_onnx_model(wav_path: &Path, model_hint: Option<&str>) -> Result<String> {
     let bin = find_bin("sherpa-onnx-offline")
         .ok_or_else(|| VayuError::Unsupported("sherpa-onnx-offline not found on PATH".into()))?;
-    let (enc, dec, tokens) = find_sherpa_whisper_dir_in(&model_roots()).ok_or_else(|| {
-        VayuError::NotFound(
-            "no sherpa-onnx whisper model dir found in ~/.local/share/vayu/models/ (expected encoder/decoder .onnx + tokens.txt)".into(),
-        )
-    })?;
-    let out = Command::new(bin)
-        .args([
+    let roots = model_roots();
+    let hint = model_hint.unwrap_or("").trim().to_ascii_lowercase();
+    let prefer_whisper = hint.contains("whisper");
+    let mut cmd = Command::new(bin);
+    if prefer_whisper {
+        if let Some((enc, dec, tokens)) = find_sherpa_whisper_dir_in(&roots) {
+            cmd.args([
+                format!("--whisper-encoder={}", enc.display()),
+                format!("--whisper-decoder={}", dec.display()),
+                format!("--tokens={}", tokens.display()),
+            ]);
+        } else {
+            return Err(VayuError::NotFound("no sherpa-onnx whisper model dir found in ~/.local/share/vayu/models/".into()));
+        }
+    } else if let Some((enc, dec, join, tokens, is_nemo)) = find_sherpa_transducer_dir_in(&roots) {
+        cmd.args([
+            format!("--encoder={}", enc.display()),
+            format!("--decoder={}", dec.display()),
+            format!("--joiner={}", join.display()),
+            format!("--tokens={}", tokens.display()),
+        ]);
+        if is_nemo {
+            cmd.arg("--model-type=nemo_transducer");
+        }
+    } else if let Some((enc, dec, tokens)) = find_sherpa_whisper_dir_in(&roots) {
+        cmd.args([
             format!("--whisper-encoder={}", enc.display()),
             format!("--whisper-decoder={}", dec.display()),
             format!("--tokens={}", tokens.display()),
-        ])
-        .arg(wav_path)
-        .output()
-        .map_err(VayuError::Io)?;
+        ]);
+    } else {
+        return Err(VayuError::NotFound(
+            "no sherpa-onnx STT model dir found in ~/.local/share/vayu/models/ (expected Parakeet transducer or Whisper + tokens.txt)".into(),
+        ));
+    }
+    let out = cmd.arg(wav_path).output().map_err(VayuError::Io)?;
     if !out.status.success() {
         return Err(VayuError::Runtime(format!(
             "sherpa-onnx-offline failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            short_stderr(&out.stderr)
         )));
     }
     let text = String::from_utf8_lossy(&out.stdout);
@@ -276,30 +382,64 @@ pub fn transcribe_with_sherpa_onnx(wav_path: &Path) -> Result<String> {
     Ok(transcript)
 }
 
-/// Synthesize speech to `out_wav` using `sherpa-onnx-offline-tts` (VITS/Piper, v1.13.8 flags).
+/// Parse an integer speaker ID from `"3"` or `"3:af_heart"`.
+pub fn parse_voice_sid(raw: Option<&str>) -> Option<u32> {
+    let s = raw?.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let head = s.split(':').next().unwrap_or(s).trim();
+    head.parse::<u32>().ok()
+}
+
+/// Synthesize speech to `out_wav` using `sherpa-onnx-offline-tts` (default speaker ID).
 pub fn synthesize_with_sherpa_onnx(text: &str, out_wav: &Path) -> Result<Vec<u8>> {
+    synthesize_with_sherpa_onnx_voice(text, out_wav, None)
+}
+
+/// Synthesize speech to `out_wav` using `sherpa-onnx-offline-tts` (Kokoro or VITS/Piper, v1.13.8 flags)
+/// with an optional speaker ID (`"3"` or `"3:af_heart"`).
+pub fn synthesize_with_sherpa_onnx_voice(text: &str, out_wav: &Path, voice: Option<&str>) -> Result<Vec<u8>> {
     let bin = find_bin("sherpa-onnx-offline-tts")
         .ok_or_else(|| VayuError::Unsupported("sherpa-onnx-offline-tts not found on PATH".into()))?;
-    let (model, tokens, data_dir) = find_sherpa_tts_dir_in(&model_roots()).ok_or_else(|| {
-        VayuError::NotFound(
-            "no sherpa-onnx TTS model dir found in ~/.local/share/vayu/models/ (expected piper/vits .onnx + tokens.txt)".into(),
-        )
-    })?;
+    let roots = model_roots();
     let mut cmd = Command::new(bin);
-    cmd.args([
-        format!("--vits-model={}", model.display()),
-        format!("--vits-tokens={}", tokens.display()),
-        format!("--output-filename={}", out_wav.display()),
-    ]);
-    if let Some(d) = data_dir {
-        cmd.arg(format!("--vits-data-dir={}", d.display()));
+    if let Some((model, voices, tokens, data_dir, lex)) = find_sherpa_kokoro_dir_in(&roots) {
+        cmd.args([
+            format!("--kokoro-model={}", model.display()),
+            format!("--kokoro-voices={}", voices.display()),
+            format!("--kokoro-tokens={}", tokens.display()),
+            format!("--output-filename={}", out_wav.display()),
+        ]);
+        if let Some(d) = data_dir {
+            cmd.arg(format!("--kokoro-data-dir={}", d.display()));
+        }
+        if let Some(l) = lex {
+            cmd.arg(format!("--kokoro-lexicon={}", l.display()));
+        }
+    } else if let Some((model, tokens, data_dir)) = find_sherpa_tts_dir_in(&roots) {
+        cmd.args([
+            format!("--vits-model={}", model.display()),
+            format!("--vits-tokens={}", tokens.display()),
+            format!("--output-filename={}", out_wav.display()),
+        ]);
+        if let Some(d) = data_dir {
+            cmd.arg(format!("--vits-data-dir={}", d.display()));
+        }
+    } else {
+        return Err(VayuError::NotFound(
+            "no sherpa-onnx TTS model dir found in ~/.local/share/vayu/models/ (expected Kokoro or Piper/VITS + tokens.txt)".into(),
+        ));
+    }
+    if let Some(sid) = parse_voice_sid(voice) {
+        cmd.arg(format!("--sid={sid}"));
     }
     cmd.arg(text);
     let out = cmd.output().map_err(VayuError::Io)?;
     if !out.status.success() {
         return Err(VayuError::Runtime(format!(
             "sherpa-onnx-offline-tts failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            short_stderr(&out.stderr)
         )));
     }
     std::fs::read(out_wav).map_err(VayuError::Io)
@@ -325,10 +465,37 @@ mod tests {
         let list = probe_voice_adapters();
         let ids: Vec<&str> = list.iter().map(|a| a.id.as_str()).collect();
         assert!(!ids.contains(&"hex"));
+        assert!(!ids.contains(&"openai-http"));
         assert!(ids.contains(&"sherpa-onnx"));
-        assert!(ids.contains(&"openai-http"));
+        assert!(ids.contains(&"ollama"));
         assert!(ids.contains(&"sarvam"));
-        assert!(ids.contains(&"termux-api"));
+        assert!(!ids.contains(&"termux-api"));
+    }
+
+    #[test]
+    fn whisper_finder_skips_parakeet_transducer_dirs() {
+        let base = std::env::temp_dir().join(format!("vayu-whisper-skip-pk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let pk = base.join("a-sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8");
+        let wh = base.join("z-sherpa-onnx-whisper-tiny");
+        std::fs::create_dir_all(&pk).unwrap();
+        std::fs::create_dir_all(&wh).unwrap();
+        for p in [
+            pk.join("encoder.int8.onnx"),
+            pk.join("decoder.int8.onnx"),
+            pk.join("joiner.int8.onnx"),
+            pk.join("tokens.txt"),
+            wh.join("tiny-encoder.int8.onnx"),
+            wh.join("tiny-decoder.int8.onnx"),
+            wh.join("tiny-tokens.txt"),
+        ] {
+            std::fs::write(p, b"stub").unwrap();
+        }
+        let (enc, _, _) = find_sherpa_whisper_dir_in(&[base.clone()]).unwrap();
+        assert!(enc.to_string_lossy().contains("whisper-tiny"), "picked {enc:?} instead of whisper-tiny");
+        let cleaned = short_stderr(b"/home/runner/work/sherpa-onnx/csrc/foo.cc:Init:355 'n_mels' missing\n");
+        assert_eq!(cleaned, "'n_mels' missing");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -358,6 +525,35 @@ mod tests {
         assert!(m.ends_with("en_US-lessac-medium.onnx"));
         assert!(mtok.ends_with("tokens.txt"));
         assert!(data.is_some());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn discovers_parakeet_transducer_and_kokoro_dirs() {
+        let base = std::env::temp_dir().join(format!("vayu-pk-kok-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let pk = base.join("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8");
+        let ko = base.join("kokoro-int8-multi-lang-v1_0");
+        std::fs::create_dir_all(&pk).unwrap();
+        std::fs::create_dir_all(ko.join("espeak-ng-data")).unwrap();
+        for p in [
+            pk.join("encoder.int8.onnx"),
+            pk.join("decoder.int8.onnx"),
+            pk.join("joiner.int8.onnx"),
+            pk.join("tokens.txt"),
+            ko.join("model.int8.onnx"),
+            ko.join("voices.bin"),
+            ko.join("tokens.txt"),
+            ko.join("lexicon-us-en.txt"),
+        ] {
+            std::fs::write(p, b"stub").unwrap();
+        }
+        let (_, _, _, _, is_nemo) = find_sherpa_transducer_dir_in(&[base.clone()]).unwrap();
+        assert!(is_nemo);
+        let (km, _, _, kd, kl) = find_sherpa_kokoro_dir_in(&[base.clone()]).unwrap();
+        assert!(km.ends_with("model.int8.onnx"));
+        assert!(kd.is_some());
+        assert!(kl.is_some());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -15,6 +15,7 @@ INSTALL_DEPS=1
 WITH_UV=0
 WITH_TESSERACT=0
 WITH_API=0
+INSTALL_SERVICE=1
 
 usage() {
   cat <<'EOF'
@@ -34,6 +35,7 @@ Options:
   --with-api               Also install `termux-api` package (idempotent)
   --with-tesseract         Also install `tesseract` package for OCR labels
   --with-uv                Also install `uv` (pkg -> pip --prefer-binary)
+  --no-service             Skip installing/configuring `termux-services` (runit) daemon service
   -h, --help               Show this help
 EOF
 }
@@ -52,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --with-api) WITH_API=1; shift ;;
     --with-tesseract) WITH_TESSERACT=1; shift ;;
     --with-uv) WITH_UV=1; shift ;;
+    --no-service) INSTALL_SERVICE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
   esac
@@ -175,7 +178,7 @@ else
 fi
 
 install_optional_pkgs() {
-  if [[ "$WITH_API" -eq 1 ]] && ! command -v termux-tts-speak >/dev/null 2>&1; then
+  if [[ "$WITH_API" -eq 1 ]] && ! command -v termux-clipboard-set >/dev/null 2>&1; then
     pkg install -y termux-api
   fi
   if [[ "$WITH_TESSERACT" -eq 1 ]] && ! command -v tesseract >/dev/null 2>&1; then
@@ -225,8 +228,60 @@ install_platform_skills() {
 
 install_platform_skills
 
+setup_runit_service() {
+  [[ "$INSTALL_SERVICE" -eq 1 ]] || return 0
+  if [[ -z "${TERMUX_VERSION:-}" ]] && [[ "$(uname -o 2>/dev/null || true)" != "Android" ]]; then
+    return 0
+  fi
+  if ! command -v sv >/dev/null 2>&1 || ! command -v runsvdir >/dev/null 2>&1; then
+    if command -v pkg >/dev/null 2>&1; then
+      pkg install -y termux-services
+    else
+      echo "hint: install termux-services manually for runit supervision" >&2
+      return 0
+    fi
+  fi
+
+  local port="${VAYU_TCP_PORT:-7878}"
+  local svc_dir="${PREFIX_DIR}/var/service/vayu"
+  local log_dir="${PREFIX_DIR}/var/log/sv/vayu"
+  mkdir -p "${svc_dir}/log" "${log_dir}"
+
+  cat > "${svc_dir}/run" <<EOF
+#!${PREFIX_DIR}/bin/sh
+exec 2>&1
+export PREFIX="${PREFIX_DIR}"
+export HOME="${HOME}"
+export TMPDIR="\${TMPDIR:-${PREFIX_DIR}/tmp}"
+export PATH="\$HOME/.local/bin:\$HOME/.local/share/mise/shims:\$PREFIX/bin:\$PATH"
+mkdir -p "\$TMPDIR"
+command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock || true
+exec vayu daemon start --tcp 127.0.0.1:${port} --allow-prompt
+EOF
+  chmod 755 "${svc_dir}/run"
+
+  cat > "${svc_dir}/log/run" <<EOF
+#!${PREFIX_DIR}/bin/sh
+mkdir -p "${log_dir}"
+exec svlogd -tt "${log_dir}"
+EOF
+  chmod 755 "${svc_dir}/log/run"
+  rm -f "${svc_dir}/down"
+
+  if pgrep -x runsvdir >/dev/null 2>&1; then
+    SVDIR="${PREFIX_DIR}/var/service" sv-enable vayu >/dev/null 2>&1 || true
+    SVDIR="${PREFIX_DIR}/var/service" sv restart vayu >/dev/null 2>&1 || true
+    echo "service: vayu (runit enabled; port ${port}, logs ${log_dir})"
+  else
+    echo "service: vayu configured at ${svc_dir} (open a new Termux session or run 'runsvdir -P ${PREFIX_DIR}/var/service &' to start)"
+  fi
+}
+
+setup_runit_service
+
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"
 echo "vayu: ${FINAL}"
+echo "next: sv status vayu       # check runit service (requires new Termux session or runsvdir)"
 echo "next: vayu observe --raw   # requires Self-ADB (Vayu Device tab) or Shizuku rish"
 echo "next: vayu setup --models  # inspect perception & voice adapter readiness"

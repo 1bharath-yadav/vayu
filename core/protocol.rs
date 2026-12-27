@@ -133,6 +133,9 @@ pub enum HudEvent {
     HudHidden {
         hide: bool,
     },
+    Level {
+        value: f32,
+    },
     Audit {
         op: String,
         ctx: String,

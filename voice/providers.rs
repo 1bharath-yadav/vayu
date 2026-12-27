@@ -19,7 +19,6 @@ pub struct VoiceProviderStatus {
     pub stt: String,
     pub tts: String,
     pub sherpa_available: bool,
-    pub termux_api_available: bool,
     pub sarvam_key_set: bool,
     pub audio_http_reachable: bool,
     pub models_dir_found: bool,
@@ -45,12 +44,6 @@ pub fn is_sherpa_available() -> bool {
         || vayu_core::env::venv_has_module("sherpa_onnx")
 }
 
-/// Check whether Termux:API speech helpers are available on `PATH`.
-pub fn is_termux_api_available() -> bool {
-    vayu_core::env::has_binary("termux-speech-to-text")
-        || vayu_core::env::has_binary("termux-tts-speak")
-}
-
 fn find_models_dir() -> bool {
     if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
         let base = Path::new(&xdg);
@@ -73,7 +66,6 @@ pub fn probe_providers(cfg: &Config) -> VoiceProviderStatus {
         stt: cfg.voice.stt_provider.clone(),
         tts: cfg.tts.provider.clone(),
         sherpa_available: is_sherpa_available(),
-        termux_api_available: is_termux_api_available(),
         sarvam_key_set: resolve_sarvam_api_key().is_some(),
         audio_http_reachable: probe_tcp(&cfg.tts.host, cfg.tts.port, Duration::from_millis(250)),
         models_dir_found: find_models_dir(),
