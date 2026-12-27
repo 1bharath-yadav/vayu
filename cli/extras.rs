@@ -254,8 +254,22 @@ pub fn install_hypr_snippet() -> Result<Value> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let snippet = "-- Managed by `vayu setup --hypr`\n\
-                   -- Layer-shell HUD toggle binding suggestion:\n\
+    let snippet = "-- Managed by `vayu setup --hypr` (verified on Hyprland 0.57.2 Lua config)\n\
+                   -- Do NOT set no_screen_share = true (draws a black box in grim captures);\n\
+                   -- capture hiding uses SuspendOverlay -> overlay_suspended (80 ms) -> ResumeOverlay.\n\
+                   hl.layer_rule({\n\
+                       name = \"vayu-hud-overlay\",\n\
+                       match = { namespace = \"^Vayu HUD$\" },\n\
+                       no_anim = true,\n\
+                       blur = false,\n\
+                   })\n\
+                   hl.layer_rule({\n\
+                       name = \"vayu-annotate-overlay\",\n\
+                       match = { namespace = \"^vayu-annotate$\" },\n\
+                       no_anim = true,\n\
+                       blur = false,\n\
+                   })\n\
+                   -- Optional keybind:\n\
                    -- bind = SUPER SHIFT, V, exec, vayu hud toggle\n";
     let unchanged = std::fs::read_to_string(&path).ok().as_deref() == Some(snippet);
     if !unchanged {

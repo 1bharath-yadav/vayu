@@ -1,20 +1,21 @@
 //! Unified NDJSON RPC + HUD event bus daemon over `$XDG_RUNTIME_DIR/vayu.sock` (`0600`)
 //! and optional allowlisted loopback TCP listener for the Android/Waydroid bubble.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, broadcast, oneshot};
 use vayu_core::config::{Config, state_dir};
 #[cfg(unix)]
 use vayu_core::config::runtime_socket_path;
 use vayu_core::fsm::{VoiceFsm, VoicePhase};
-use vayu_core::protocol::{HudEvent, RpcRequest, RpcResponse, SwarmNode};
+use vayu_core::protocol::{HudEvent, OverlayKind, OverlayShape, RpcRequest, RpcResponse, SwarmNode};
 use vayu_core::{Result, SafetyPolicy, VayuError};
 use vayu_platform::android::is_bubble_method_allowed;
 use vayu_platform::{PlatformBackend, default_backend};
@@ -24,6 +25,7 @@ const MAX_SESSION_TURNS: usize = 10;
 const MAX_TURN_CHARS: usize = 600;
 const MAX_RPC_LINE_BYTES: usize = 256 * 1024;
 const MAX_SWARM_LINKS: usize = 24;
+pub const SUSPEND_ACK_TIMEOUT_MS: u64 = 80;
 
 pub struct DaemonState {
     pub cfg: Config,
@@ -42,6 +44,13 @@ pub struct DaemonState {
     pub steer_queue: Vec<String>,
     pub swarm_link_seq: u64,
     pub swarm_links: Vec<(String, String, u64)>,
+    pub active_annotations: HashMap<String, Option<Instant>>,
+    pub suspend_ack_seq: u64,
+    pub pending_suspend_acks: HashMap<u64, oneshot::Sender<()>>,
+    pub pending_confirms: HashMap<String, oneshot::Sender<bool>>,
+    pub live_running: bool,
+    pub live_zoom_bounds: Option<[f32; 4]>,
+    pub live_stop_tx: Option<oneshot::Sender<()>>,
     pub jobs: crate::jobs::JobStore,
     pub artifact_http_token: String,
     pub platform: Box<dyn PlatformBackend>,
@@ -68,10 +77,45 @@ impl DaemonState {
             steer_queue: Vec::new(),
             swarm_link_seq: 0,
             swarm_links: Vec::new(),
+            active_annotations: HashMap::new(),
+            suspend_ack_seq: 0,
+            pending_suspend_acks: HashMap::new(),
+            pending_confirms: HashMap::new(),
+            live_running: false,
+            live_zoom_bounds: None,
+            live_stop_tx: None,
             jobs: crate::jobs::JobStore::default(),
             artifact_http_token: crate::artifact_http::generate_session_token(),
             platform: default_backend(),
             tx,
+        }
+    }
+
+    pub fn prune_expired_annotations(&mut self) {
+        let now = Instant::now();
+        self.active_annotations.retain(|_, exp| exp.is_none_or(|d| d > now));
+    }
+
+    pub fn has_active_annotations(&mut self) -> bool {
+        self.prune_expired_annotations();
+        !self.active_annotations.is_empty()
+    }
+
+    pub fn track_annotation(&mut self, shape: &OverlayShape) {
+        self.prune_expired_annotations();
+        let exp = (shape.ttl_ms > 0).then(|| Instant::now() + Duration::from_millis(shape.ttl_ms));
+        self.active_annotations.insert(shape.id.clone(), exp);
+    }
+
+    pub fn clear_annotations(&mut self, id: Option<&str>) -> usize {
+        self.prune_expired_annotations();
+        match id {
+            Some(target) => usize::from(self.active_annotations.remove(target).is_some()),
+            None => {
+                let n = self.active_annotations.len();
+                self.active_annotations.clear();
+                n
+            }
         }
     }
 
@@ -223,6 +267,7 @@ impl DaemonState {
             ducked: self.ducked,
             turn_id: self.fsm.turn_id,
             text: self.last_text.clone(),
+            user_text: String::new(),
             hub_seq: self.hub_seq,
         });
     }
@@ -428,6 +473,84 @@ pub fn apply_agent_config_patch(cfg: &mut Config, params: &Value) -> Result<()> 
     let updated: vayu_core::config::AgentsConfig = serde_json::from_value(agents_val)
         .map_err(|e| VayuError::InvalidArgs(format!("invalid agent config field: {e}")))?;
     cfg.agents = updated;
+    Ok(())
+}
+
+const ALLOWED_API_KEYS: &[&str] = &[
+    "GEMINI_API_KEY",
+    "VAYU_LIVE_API_KEY",
+    "OPENAI_API_KEY",
+    "SARVAM_API_KEY",
+];
+
+pub fn live_config_snapshot_json(state: &DaemonState) -> Value {
+    json!({
+        "live": state.cfg.live,
+        "feature_live_ws": cfg!(feature = "live-ws"),
+        "running": state.live_running,
+        "env_file": vayu_core::config::env_file_path().display().to_string(),
+        "keys": {
+            "GEMINI_API_KEY": vayu_core::config::api_key_status("GEMINI_API_KEY"),
+            "VAYU_LIVE_API_KEY": vayu_core::config::api_key_status("VAYU_LIVE_API_KEY"),
+            "OPENAI_API_KEY": vayu_core::config::api_key_status("OPENAI_API_KEY"),
+            "SARVAM_API_KEY": vayu_core::config::api_key_status("SARVAM_API_KEY"),
+        },
+    })
+}
+
+pub fn apply_live_config_patch(cfg: &mut Config, params: &Value) -> Result<()> {
+    let src = params.get("live").unwrap_or(params);
+    if let Some(v) = src.get("enabled").and_then(Value::as_bool) {
+        cfg.live.enabled = v;
+    }
+    if let Some(v) = src.get("provider").and_then(Value::as_str) {
+        let p = v.trim().to_ascii_lowercase();
+        if !matches!(p.as_str(), "gemini" | "openai") {
+            return Err(VayuError::InvalidArgs(format!("unsupported live provider '{p}' (use gemini or openai)")));
+        }
+        cfg.live.provider = p;
+    }
+    if let Some(v) = src.get("model").and_then(Value::as_str) {
+        let m = v.trim();
+        if m.is_empty() {
+            return Err(VayuError::InvalidArgs("live model cannot be empty".into()));
+        }
+        cfg.live.model = m.to_string();
+    }
+    if let Some(v) = src.get("thinking_level").and_then(Value::as_str) {
+        let tl = v.trim().to_ascii_lowercase();
+        if !matches!(tl.as_str(), "minimal" | "low" | "medium" | "high") {
+            return Err(VayuError::InvalidArgs(format!("unsupported thinking_level '{tl}'")));
+        }
+        cfg.live.thinking_level = tl;
+    }
+    if let Some(v) = src.get("max_frame_edge").and_then(Value::as_u64) {
+        cfg.live.max_frame_edge = v.clamp(256, 4096) as u32;
+    }
+    if let Some(v) = src.get("jpeg_quality").and_then(Value::as_u64) {
+        cfg.live.jpeg_quality = v.clamp(30, 100) as u8;
+    }
+    if let Some(v) = src.get("default_ttl_ms").and_then(Value::as_u64) {
+        cfg.live.default_ttl_ms = v.min(600_000);
+    }
+    if let Some(v) = src.get("post_action_delay_ms").and_then(Value::as_u64) {
+        cfg.live.post_action_delay_ms = v.min(5000);
+    }
+    if let Some(v) = src.get("proactive_video").and_then(Value::as_bool) {
+        cfg.live.proactive_video = v;
+    }
+    if let Some(v) = src.get("coordinate_grid").and_then(Value::as_bool) {
+        cfg.live.coordinate_grid = v;
+    }
+    if let Some(v) = src.get("duplex_mode").and_then(Value::as_str) {
+        let dm = v.trim().to_ascii_lowercase();
+        if !matches!(dm.as_str(), "half_duplex" | "full_duplex") {
+            return Err(VayuError::InvalidArgs(format!(
+                "unsupported duplex_mode '{dm}' (use half_duplex or full_duplex)"
+            )));
+        }
+        cfg.live.duplex_mode = dm;
+    }
     Ok(())
 }
 
@@ -1106,13 +1229,212 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             let d = pol.evaluate(app, title, cmd, text);
             RpcResponse::ok(&req.id, serde_json::to_value(d).unwrap_or(Value::Null))
         }
+        "draw" => {
+            let kind = match req.params.get("kind").and_then(Value::as_str) {
+                Some(raw) => match OverlayKind::parse(raw) {
+                    Some(k) => k,
+                    None => {
+                        return RpcResponse::err(
+                            &req.id,
+                            "invalid_args",
+                            format!("unknown overlay kind '{raw}'"),
+                            Some("Valid kinds: box, circle, arrow, underline, text, badge, pointer".into()),
+                        );
+                    }
+                },
+                None => OverlayKind::Box,
+            };
+            let coord = |key: &str, default: f32| -> std::result::Result<f32, RpcResponse> {
+                let v = req.params.get(key).and_then(Value::as_f64).unwrap_or(default as f64) as f32;
+                if !v.is_finite() {
+                    return Err(RpcResponse::err(&req.id, "invalid_args", format!("'{key}' must be finite"), None));
+                }
+                Ok(v.clamp(0.0, 1000.0))
+            };
+            let (x, y, w, h) = match (coord("x", 100.0), coord("y", 100.0), coord("w", 200.0), coord("h", 80.0)) {
+                (Ok(x), Ok(y), Ok(w), Ok(h)) => (x, y, w, h),
+                (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => return e,
+            };
+            let id = req
+                .params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| format!("ann-{}", crate::sessions::now_ms()));
+            let explicit_ttl = req.params.get("ttl_ms").and_then(Value::as_u64);
+            let ttl_ms = crate::reflex::resolve_overlay_ttl_ms(&state.cfg, explicit_ttl);
+            let shape = OverlayShape {
+                id: id.clone(),
+                kind,
+                x,
+                y,
+                w,
+                h,
+                label: req.params.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                color: req.params.get("color").and_then(Value::as_str).unwrap_or("#D97757").to_string(),
+                ttl_ms,
+            };
+            state.track_annotation(&shape);
+            let active_count = state.active_annotations.len();
+            let _ = state.tx.send(HudEvent::DrawOverlay(shape));
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "ok": true,
+                    "id": id,
+                    "kind": kind.as_str(),
+                    "ttl_ms": ttl_ms,
+                    "active_count": active_count,
+                }),
+            )
+        }
+        "clear_overlay" => {
+            let id = req
+                .params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let cleared = state.clear_annotations(id.as_deref());
+            let active_count = state.active_annotations.len();
+            let _ = state.tx.send(HudEvent::ClearOverlay { id: id.clone() });
+            RpcResponse::ok(
+                &req.id,
+                json!({ "ok": true, "id": id, "cleared": cleared, "active_count": active_count }),
+            )
+        }
+        "overlay_status" => {
+            state.prune_expired_annotations();
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "active_count": state.active_annotations.len(),
+                    "suspend_ack_seq": state.suspend_ack_seq,
+                }),
+            )
+        }
+        "overlay_suspended" => {
+            let ack_id = req.params.get("ack_id").and_then(Value::as_u64).unwrap_or(0);
+            let matched = if let Some(tx) = state.pending_suspend_acks.remove(&ack_id) {
+                let _ = tx.send(());
+                true
+            } else {
+                false
+            };
+            RpcResponse::ok(&req.id, json!({ "ok": true, "ack_id": ack_id, "matched": matched }))
+        }
+        "resume_overlay" => {
+            let _ = state.tx.send(HudEvent::ResumeOverlay);
+            RpcResponse::ok(&req.id, json!({ "ok": true }))
+        }
+        "confirm_reply" => {
+            let req_id = req.params.get("req_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let approved = req.params.get("approved").and_then(Value::as_bool).unwrap_or(false);
+            let matched = if let Some(tx) = state.pending_confirms.remove(&req_id) {
+                let _ = tx.send(approved);
+                true
+            } else {
+                false
+            };
+            RpcResponse::ok(&req.id, json!({ "ok": true, "req_id": req_id, "approved": approved, "matched": matched }))
+        }
+        "live_status" => RpcResponse::ok(&req.id, crate::live_runner::live_status_json(state)),
+        "live_stop" => RpcResponse::ok(&req.id, crate::live_runner::stop_live_session(state)),
+        "get_live_config" => RpcResponse::ok(&req.id, live_config_snapshot_json(state)),
+        "set_live_config" => {
+            let mut next = state.cfg.clone();
+            if let Err(e) = apply_live_config_patch(&mut next, &req.params) {
+                return RpcResponse::err(&req.id, e.code(), e.to_string(), None);
+            }
+            if let Err(e) = next.save() {
+                return RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None);
+            }
+            state.cfg = next;
+            let mut out = live_config_snapshot_json(state);
+            out["saved"] = json!(true);
+            RpcResponse::ok(&req.id, out)
+        }
+        "set_api_key" => {
+            let name = req.params.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if !ALLOWED_API_KEYS.contains(&name) {
+                return RpcResponse::err(
+                    &req.id,
+                    "invalid_args",
+                    format!("unsupported API key '{name}'"),
+                    Some(format!("Allowed: {}", ALLOWED_API_KEYS.join(", "))),
+                );
+            }
+            let clear = req.params.get("clear").and_then(Value::as_bool).unwrap_or(false);
+            let value = if clear {
+                None
+            } else {
+                req.params.get("value").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            };
+            let path = vayu_core::config::env_file_path();
+            if let Err(e) = vayu_core::config::set_env_file_key_at(&path, name, value) {
+                return RpcResponse::err(&req.id, "io_error", format!("failed to save env file: {e}"), None);
+            }
+            let mut out = live_config_snapshot_json(state);
+            out["saved"] = json!(true);
+            out["name"] = json!(name);
+            out["status"] = json!(vayu_core::config::api_key_status(name));
+            RpcResponse::ok(&req.id, out)
+        }
         other => RpcResponse::err(
             &req.id,
             "unknown_method",
             format!("unknown RPC method '{other}'"),
-            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, swarm_link, windows, safety_check".into()),
+            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, swarm_link, windows, safety_check".into()),
         ),
     }
+}
+
+/// Request `vayu-ui` to hide active annotations before screen capture (`80 ms` fail-open).
+/// Short-circuits with `0 ms` overhead when no annotations are active.
+/// Always pair with [`resume_overlay_after_capture`] (or call on timeout automatically).
+pub async fn suspend_overlay_for_capture(state: &Arc<Mutex<DaemonState>>) -> (Option<u64>, bool) {
+    let (ack_id, rx) = {
+        let mut st = state.lock().await;
+        if !st.has_active_annotations() {
+            return (None, false);
+        }
+        st.suspend_ack_seq = st.suspend_ack_seq.wrapping_add(1).max(1);
+        let id = st.suspend_ack_seq;
+        let (tx, rx) = oneshot::channel();
+        st.pending_suspend_acks.insert(id, tx);
+        let _ = st.tx.send(HudEvent::SuspendOverlay { ack_id: id });
+        (id, rx)
+    };
+    match tokio::time::timeout(Duration::from_millis(SUSPEND_ACK_TIMEOUT_MS), rx).await {
+        Ok(Ok(())) => (Some(ack_id), false),
+        _ => {
+            let mut st = state.lock().await;
+            st.pending_suspend_acks.remove(&ack_id);
+            (Some(ack_id), true)
+        }
+    }
+}
+
+pub async fn resume_overlay_after_capture(state: &Arc<Mutex<DaemonState>>, ack_id: Option<u64>) {
+    if ack_id.is_some() {
+        let st = state.lock().await;
+        let _ = st.tx.send(HudEvent::ResumeOverlay);
+    }
+}
+
+#[allow(dead_code)]
+pub async fn with_overlay_suspended<F, Fut, T>(state: &Arc<Mutex<DaemonState>>, capture: F) -> T
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let (ack_id, _) = suspend_overlay_for_capture(state).await;
+    let out = capture().await;
+    resume_overlay_after_capture(state, ack_id).await;
+    out
 }
 
 async fn handle_stream<R, W>(
@@ -1169,6 +1491,7 @@ async fn handle_stream<R, W>(
                     ducked: st.ducked,
                     turn_id: st.fsm.turn_id,
                     text: st.last_text.clone(),
+                    user_text: String::new(),
                     hub_seq: st.hub_seq,
                 };
                 let w = load_swarm_nodes(&st.cfg);
@@ -1216,6 +1539,54 @@ async fn handle_stream<R, W>(
 
         if req.method == "speak" {
             let resp = handle_speak_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "live_start" {
+            let token_ok = {
+                let st = state.lock().await;
+                (!is_tcp || is_bubble_method_allowed(&req.method)) && verify_token(&st.cfg, req.token.as_deref())
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else {
+                match crate::live_runner::start_live_session(&state).await {
+                    Ok(v) => RpcResponse::ok(&req.id, v),
+                    Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+                }
+            };
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "suspend_overlay" && !is_tcp {
+            let token_ok = {
+                let st = state.lock().await;
+                verify_token(&st.cfg, req.token.as_deref())
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else {
+                let (ack_id, timed_out) = suspend_overlay_for_capture(&state).await;
+                if timed_out {
+                    // Fail-open guardrail: ensure ResumeOverlay still fires so UI never stays hidden.
+                    resume_overlay_after_capture(&state, ack_id).await;
+                }
+                RpcResponse::ok(
+                    &req.id,
+                    json!({
+                        "ok": true,
+                        "suspended": ack_id.is_some() && !timed_out,
+                        "ack_id": ack_id,
+                        "timed_out": timed_out,
+                    }),
+                )
+            };
             if write_json_line(&mut writer, &resp).await.is_err() {
                 break;
             }
@@ -1979,5 +2350,168 @@ mod tests {
         );
         assert!(resp.ok);
         assert_eq!(resp.result.unwrap()["swarm"]["backend"], "herdr");
+    }
+
+    #[test]
+    fn draw_and_clear_overlay_track_active_count_and_ttl() {
+        let mut st = DaemonState::new(Config::default());
+        let d_default = dispatch_rpc(
+            &mut st,
+            &RpcRequest {
+                id: "d1".into(),
+                method: "draw".into(),
+                params: json!({ "id": "b1", "kind": "box", "x": 100, "y": 200, "w": 300, "h": 120, "label": "Target" }),
+                token: None,
+            },
+            false,
+        );
+        assert!(d_default.ok);
+        let r = d_default.result.unwrap();
+        assert_eq!(r["ttl_ms"], 5000);
+        assert_eq!(r["active_count"], 1);
+
+        let d_persist = dispatch_rpc(
+            &mut st,
+            &RpcRequest {
+                id: "d2".into(),
+                method: "draw".into(),
+                params: json!({ "id": "p1", "kind": "pointer", "x": 500, "y": 500, "ttl_ms": 0 }),
+                token: None,
+            },
+            false,
+        );
+        assert!(d_persist.ok);
+        assert_eq!(d_persist.result.unwrap()["ttl_ms"], 0);
+        assert_eq!(st.active_annotations.len(), 2);
+
+        let bad_kind = dispatch_rpc(
+            &mut st,
+            &RpcRequest {
+                id: "d3".into(),
+                method: "draw".into(),
+                params: json!({ "kind": "triangle" }),
+                token: None,
+            },
+            false,
+        );
+        assert!(!bad_kind.ok);
+
+        let c_one = dispatch_rpc(
+            &mut st,
+            &RpcRequest { id: "c1".into(), method: "clear_overlay".into(), params: json!({ "id": "b1" }), token: None },
+            false,
+        );
+        assert_eq!(c_one.result.unwrap()["active_count"], 1);
+
+        let c_all = dispatch_rpc(
+            &mut st,
+            &RpcRequest { id: "c2".into(), method: "clear_overlay".into(), params: json!({}), token: None },
+            false,
+        );
+        assert_eq!(c_all.result.unwrap()["active_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn suspend_overlay_short_circuits_empty_and_fails_open_on_timeout() {
+        let state = Arc::new(Mutex::new(DaemonState::new(Config::default())));
+        let (ack_empty, timed_out_empty) = suspend_overlay_for_capture(&state).await;
+        assert_eq!(ack_empty, None);
+        assert!(!timed_out_empty);
+
+        {
+            let mut st = state.lock().await;
+            let _ = dispatch_rpc(
+                &mut st,
+                &RpcRequest {
+                    id: "d".into(),
+                    method: "draw".into(),
+                    params: json!({ "id": "a1", "kind": "box", "x": 10, "y": 10, "ttl_ms": 0 }),
+                    token: None,
+                },
+                false,
+            );
+        }
+        let (ack_timeout, timed_out) = suspend_overlay_for_capture(&state).await;
+        assert!(ack_timeout.is_some());
+        assert!(timed_out);
+        assert!(state.lock().await.pending_suspend_acks.is_empty());
+
+        let stale = {
+            let mut st = state.lock().await;
+            dispatch_rpc(
+                &mut st,
+                &RpcRequest {
+                    id: "ack".into(),
+                    method: "overlay_suspended".into(),
+                    params: json!({ "ack_id": ack_timeout.unwrap() }),
+                    token: None,
+                },
+                false,
+            )
+        };
+        assert_eq!(stale.result.unwrap()["matched"], false);
+    }
+
+    #[test]
+    fn confirm_reply_resolves_pending_channel() {
+        let mut st = DaemonState::new(Config::default());
+        let (tx, mut rx) = oneshot::channel();
+        st.pending_confirms.insert("req-42".into(), tx);
+        let resp = dispatch_rpc(
+            &mut st,
+            &RpcRequest {
+                id: "cr1".into(),
+                method: "confirm_reply".into(),
+                params: json!({ "req_id": "req-42", "approved": true }),
+                token: None,
+            },
+            false,
+        );
+        assert_eq!(resp.result.unwrap()["matched"], true);
+        assert_eq!(rx.try_recv(), Ok(true));
+    }
+
+    #[test]
+    fn live_config_patch_validates_and_clamps_and_api_key_allowlist() {
+        let mut cfg = Config::default();
+        apply_live_config_patch(
+            &mut cfg,
+            &json!({
+                "live": {
+                    "enabled": true,
+                    "provider": "gemini",
+                    "model": "gemini-3.8-live",
+                    "thinking_level": "low",
+                    "max_frame_edge": 9999,
+                    "jpeg_quality": 10,
+                    "default_ttl_ms": 0,
+                    "post_action_delay_ms": 300,
+                    "proactive_video": true
+                }
+            }),
+        )
+        .unwrap();
+        assert!(cfg.live.enabled);
+        assert_eq!(cfg.live.model, "gemini-3.8-live");
+        assert_eq!(cfg.live.thinking_level, "low");
+        assert_eq!(cfg.live.max_frame_edge, 4096);
+        assert_eq!(cfg.live.jpeg_quality, 30);
+        assert_eq!(cfg.live.default_ttl_ms, 0);
+        assert_eq!(cfg.live.post_action_delay_ms, 300);
+        assert!(cfg.live.proactive_video);
+        assert!(apply_live_config_patch(&mut cfg, &json!({ "provider": "bogus" })).is_err());
+
+        let mut st = DaemonState::new(cfg);
+        let bad_key = dispatch_rpc(
+            &mut st,
+            &RpcRequest {
+                id: "k1".into(),
+                method: "set_api_key".into(),
+                params: json!({ "name": "PATH", "value": "/evil" }),
+                token: None,
+            },
+            false,
+        );
+        assert!(!bad_key.ok);
     }
 }

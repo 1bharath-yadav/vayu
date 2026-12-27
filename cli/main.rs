@@ -7,12 +7,16 @@ mod artifact_inferences;
 mod artifacts;
 mod audit;
 mod axi;
+mod capture;
 mod catalog;
 mod commands;
 mod config_cmd;
 mod daemon;
 mod extras;
 mod jobs;
+mod live_audio;
+mod live_runner;
+mod reflex;
 mod sessions;
 mod skills;
 mod voice_io;
@@ -146,6 +150,37 @@ enum Commands {
     Hud {
         #[command(subcommand)]
         action: HudCmd,
+    },
+    /// Control the bidirectional Live Reflex voice/vision session (`--features live-ws`)
+    Live {
+        #[command(subcommand)]
+        action: LiveCmd,
+    },
+    /// Draw or clear normalized [0..1000] annotations on the click-through overlay
+    Draw {
+        /// Shape kind: box, circle, arrow, underline, text, badge, pointer
+        #[arg(default_value = "box")]
+        kind: String,
+        #[arg(long, default_value_t = 100.0)]
+        x: f32,
+        #[arg(long, default_value_t = 100.0)]
+        y: f32,
+        #[arg(long, default_value_t = 200.0)]
+        w: f32,
+        #[arg(long, default_value_t = 80.0)]
+        h: f32,
+        #[arg(long, default_value = "")]
+        label: String,
+        #[arg(long, default_value = "#D97757")]
+        color: String,
+        #[arg(long)]
+        id: Option<String>,
+        /// Lifetime in ms (defaults to `[live].default_ttl_ms` = 5000; 0 = persistent until `--clear`)
+        #[arg(long)]
+        ttl_ms: Option<u64>,
+        /// Clear one annotation by `--id`, or all annotations when `--id` is omitted
+        #[arg(long)]
+        clear: bool,
     },
     /// Send a prompt directly to an agent CLI (`codex`, `omp`, `claude`, `opencode`)
     Ask {
@@ -467,6 +502,16 @@ enum HudCmd {
 }
 
 #[derive(Subcommand)]
+enum LiveCmd {
+    /// Start the speech-gated live WebSocket session (requires `--features live-ws` + GEMINI_API_KEY)
+    Start,
+    /// Stop the active live WebSocket session
+    Stop,
+    /// Inspect live session status and configured model
+    Status,
+}
+
+#[derive(Subcommand)]
 enum DaemonCmd {
     /// Start unified Unix socket daemon (+ optional allowlisted TCP)
     Start {
@@ -649,7 +694,8 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             };
 
             let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
-            let (obs_w, obs_h, obs_bytes, obs_dhash, png_bytes, elements, ocr_note, provider) = loop {
+            let auth_tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+            let (obs_w, obs_h, obs_lw, obs_lh, obs_origin, obs_scale, obs_bytes, obs_dhash, png_bytes, elements, ocr_note, provider) = loop {
                 // Stage 1: OS accessibility fast path (Android Fast AX :7880 / uiautomator / Windows UIA; never Linux AT-SPI).
                 let (ax_elements, ax_label, ax_root_dims) = if !raw && !no_ax {
                     match backend.dump_accessibility_raw() {
@@ -697,7 +743,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         if let Some(needle) = wait_text.as_deref() {
                             let needle_l = needle.to_lowercase();
                             if ax_elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
-                                break (sw, sh, 0usize, None, Vec::new(), ax_elements, None, prov);
+                                break (sw, sh, sw, sh, (0, 0), 1.0f32, 0usize, None, Vec::new(), ax_elements, None, prov);
                             }
                             if std::time::Instant::now() >= deadline {
                                 return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
@@ -705,17 +751,17 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                             std::thread::sleep(std::time::Duration::from_millis(250));
                             continue;
                         }
-                        break (sw, sh, 0usize, None, Vec::new(), ax_elements, None, prov);
+                        break (sw, sh, sw, sh, (0, 0), 1.0f32, 0usize, None, Vec::new(), ax_elements, None, prov);
                     }
                 }
 
-                // Stage 2: Capture frame and run vision/OCR when AX is absent, sparse, or enrichment requested.
-                let frame = backend.capture_frame(cap.clone())?;
+                // Stage 2: Capture frame via shared CaptureCoordinator (suspends vayu-annotate on Linux).
+                let frame = capture::capture_from_cli(backend.as_ref(), cap.clone(), auth_tok)?;
                 let hash_val = dhash.then(|| format!("{:016x}", compute_dhash(&frame)));
                 let need_vision = !raw && (
                     deep
                     || ax_elements.is_empty()
-                    || is_ax_sparse(&ax_elements, frame.width, frame.height)
+                    || is_ax_sparse(&ax_elements, frame.width(), frame.height())
                     || ax_elements.iter().any(|e| e.label.trim().is_empty())
                 );
                 let png_bytes = if save.is_some() || need_vision {
@@ -743,7 +789,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     && let Some(p) = ocr_path
                 {
                     if deep {
-                        match run_llama_mtmd_vlm(p, frame.width, frame.height) {
+                        match run_llama_mtmd_vlm(p, frame.width(), frame.height()) {
                             Ok(found) => {
                                 vision_elements = found;
                                 vision_provider = "llama-mtmd-vlm";
@@ -754,7 +800,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         }
                     }
                     if vision_elements.is_empty() {
-                        match run_tesseract_ocr(p, frame.width, frame.height) {
+                        match run_tesseract_ocr(p, frame.width(), frame.height()) {
                             Ok(found) => {
                                 vision_elements = found;
                                 vision_provider = "tesseract-tsv";
@@ -792,24 +838,57 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 if let Some(needle) = wait_text.as_deref() {
                     let needle_l = needle.to_lowercase();
                     if elements.iter().any(|e| e.label.to_lowercase().contains(&needle_l)) {
-                        break (frame.width, frame.height, frame.pixels.len(), hash_val, png_bytes, elements, ocr_note, provider);
+                        break (
+                            frame.width(),
+                            frame.height(),
+                            frame.logical_size.0,
+                            frame.logical_size.1,
+                            frame.origin,
+                            frame.scale_factor,
+                            frame.pixels.len(),
+                            hash_val,
+                            png_bytes,
+                            elements,
+                            ocr_note,
+                            provider,
+                        );
                     }
                     if std::time::Instant::now() >= deadline {
                         return Err(VayuError::Runtime(format!("timed out waiting for text '{needle}'")));
                     }
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 } else {
-                    break (frame.width, frame.height, frame.pixels.len(), hash_val, png_bytes, elements, ocr_note, provider);
+                    break (
+                        frame.width(),
+                        frame.height(),
+                        frame.logical_size.0,
+                        frame.logical_size.1,
+                        frame.origin,
+                        frame.scale_factor,
+                        frame.pixels.len(),
+                        hash_val,
+                        png_bytes,
+                        elements,
+                        ocr_note,
+                        provider,
+                    );
                 }
             };
 
             let mut out = json!({
                 "width": obs_w,
                 "height": obs_h,
+                "logical_width": obs_lw,
+                "logical_height": obs_lh,
+                "origin": [obs_origin.0, obs_origin.1],
+                "scale_factor": obs_scale,
                 "bytes": obs_bytes,
                 "platform": backend.name(),
                 "capture_method": backend.capture_method(),
             });
+            if let Some(transport) = backend.capture_transport() {
+                out["capture_transport"] = json!(transport);
+            }
             if let Some(c) = cell {
                 out["cell"] = json!(c.to_ascii_uppercase());
             }
@@ -950,44 +1029,13 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         commands::check_action_gate(&cfg, backend.as_ref(), "click", &text)?;
                     }
                     let btn = parse_button(&button)?;
-                    let needle = text.trim().to_ascii_lowercase();
-                    if needle.is_empty() {
-                        return Err(VayuError::InvalidArgs("click-text query cannot be empty".into()));
-                    }
-                    let mut found_el = None;
-                    let mut used_provider = "none";
-                    if let Ok(Some((fmt, payload))) = backend.dump_accessibility_raw() {
-                        let ax = parse_accessibility_payload(&fmt, &payload);
-                        found_el = ax.into_iter().find(|e| e.label.to_ascii_lowercase().contains(&needle));
-                        if found_el.is_some() {
-                            used_provider = if fmt == "android-xml" { "ax-android" } else { "ax-win-uia" };
-                        }
-                    }
-                    if found_el.is_none() {
-                        let frame = backend.capture_frame(CaptureTarget::Screen)?;
-                        let png = encode_png(&frame)?;
-                        let tmp = vayu_core::config::writable_temp_dir().join(format!("vayu-ct-{}.png", std::process::id()));
-                        std::fs::write(&tmp, &png)?;
-                        let ocr = run_tesseract_ocr(&tmp, frame.width, frame.height)
-                            .or_else(|_| run_rapidocr_uv(&tmp))
-                            .unwrap_or_default();
-                        let _ = std::fs::remove_file(&tmp);
-                        found_el = ocr.into_iter().find(|e| e.label.to_ascii_lowercase().contains(&needle));
-                        if found_el.is_some() {
-                            used_provider = "ocr";
-                        }
-                    }
-                    let el = found_el.ok_or_else(|| {
-                        VayuError::NotFound(format!("no visible element matching '{text}'"))
-                    })?;
-                    let cx = el.x + (el.w as i32 / 2);
-                    let cy = el.y + (el.h as i32 / 2);
+                    let (used_provider, matched, cx, cy) = capture::locate_text_element(backend.as_ref(), &text)?;
                     backend.click(cx, cy, btn, 1)?;
                     audit::record_audit_with_args("click_text", "", "ok", Some(json!({"text":text,"x":cx,"y":cy})));
                     Ok((
                         json!({
                             "ok": true,
-                            "matched": el.label,
+                            "matched": matched,
                             "x": cx,
                             "y": cy,
                             "button": button,
@@ -1198,6 +1246,21 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 }
             }
         },
+        Commands::Live { action } => {
+            let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+            let method = match action {
+                LiveCmd::Start => "live_start",
+                LiveCmd::Stop => "live_stop",
+                LiveCmd::Status => "live_status",
+            };
+            let resp = daemon::call_daemon(method, json!({}), tok)?;
+            if resp.ok {
+                Ok((resp.result.unwrap_or(json!({ "ok": true })), vec![]))
+            } else {
+                let msg = resp.error.map(|e| e.message).unwrap_or_else(|| "daemon error".into());
+                Err(VayuError::Runtime(msg))
+            }
+        }
         Commands::Hud { action } => {
             let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
             let method = match action {
@@ -1209,6 +1272,32 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 HudCmd::Stop => "stop",
             };
             let resp = daemon::call_daemon(method, json!({}), tok)?;
+            if resp.ok {
+                Ok((resp.result.unwrap_or(json!({ "ok": true })), vec![]))
+            } else {
+                let msg = resp.error.map(|e| e.message).unwrap_or_else(|| "daemon error".into());
+                Err(VayuError::Runtime(msg))
+            }
+        }
+        Commands::Draw { kind, x, y, w, h, label, color, id, ttl_ms, clear } => {
+            let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+            let (method, params) = if clear {
+                ("clear_overlay", json!({ "id": id }))
+            } else {
+                let resolved_ttl = reflex::resolve_overlay_ttl_ms(&cfg, ttl_ms);
+                ("draw", json!({
+                    "kind": kind,
+                    "x": x,
+                    "y": y,
+                    "w": w,
+                    "h": h,
+                    "label": label,
+                    "color": color,
+                    "id": id,
+                    "ttl_ms": resolved_ttl,
+                }))
+            };
+            let resp = daemon::call_daemon(method, params, tok)?;
             if resp.ok {
                 Ok((resp.result.unwrap_or(json!({ "ok": true })), vec![]))
             } else {
@@ -1469,6 +1558,8 @@ fn main() {
                 "audit" => "valid subcommands: tail, compile",
                 "safety" => "valid subcommands: status, rules, check",
                 "hud" => "valid subcommands: status, show, hide, toggle, listen, stop",
+                "live" => "valid subcommands: start, stop, status (rebuild with `--features live-ws` to connect)",
+                "draw" => "usage: vayu draw [box|circle|arrow|underline|text|badge|pointer] --x 100 --y 100 [--w 200 --h 80 --label \"...\"] [--ttl-ms 5000|0] | vayu draw --clear [--id <id>]",
                 "setup" => "valid flags: --claude, --codex, --opencode, --systemd, --hypr, --models, --check (or `hooks`)",
                 _ => "Run `vayu <subcommand> --help` for valid flags and usage.",
             };

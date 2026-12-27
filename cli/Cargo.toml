@@ -8,15 +8,24 @@ license.workspace = true
 name = "vayu"
 path = "main.rs"
 
+[features]
+default = []
+live-ws = ["dep:vayu-live", "dep:cpal", "dep:rtrb"]
+
 [dependencies]
 vayu-core.workspace = true
 vayu-platform.workspace = true
 vayu-perception.workspace = true
 vayu-voice.workspace = true
 vayu-swarm.workspace = true
+vayu-live = { workspace = true, optional = true }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
+rtrb = { version = "0.4.1", optional = true }
