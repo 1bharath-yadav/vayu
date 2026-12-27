@@ -126,8 +126,21 @@ pub struct DesktopState {
     pub live_key_in: BTreeMap<String, TextEdit>,
     pub cfg_endpoint: TextEdit,
     pub cfg_token: TextEdit,
-    pub cfg_sarvam: TextEdit,
     pub cfg_outdir: TextEdit,
+    pub settings_search: TextEdit,
+    pub shortcut_quick_in: TextEdit,
+    pub shortcut_dict_in: TextEdit,
+    pub system_info: Value,
+    pub readiness: Value,
+    pub readiness_loading: bool,
+    pub app_config: Value,
+    pub artifact_storage: Value,
+    pub jobs_list: Vec<JobItem>,
+    pub proj_edit_id: Option<String>,
+    pub pending_confirm: Option<(String, String, String)>, // (req_id, summary, reason)
+    pub confirm_state: crate::components::ConfirmState,
+    pub palette_open: bool,
+    pub palette_query: TextEdit,
     pub last_ping: f64,
 }
 
@@ -137,8 +150,9 @@ impl DesktopState {
         let output_dir = prefs.output_dir.clone();
         let ep = prefs.endpoint.clone();
         let tok = prefs.token.clone();
-        let sarvam = prefs.sarvam_key.clone();
         let def_agent = prefs.default_agent.clone();
+        let sc_quick = prefs.quick_entry_shortcut.clone();
+        let sc_dict = prefs.dictation_shortcut.clone();
         Self {
             rpc,
             ev_rx: Arc::new(Mutex::new(ev_rx)),
@@ -251,8 +265,26 @@ impl DesktopState {
             live_key_in: BTreeMap::new(),
             cfg_endpoint: TextEdit::new(&ep),
             cfg_token: TextEdit::new(&tok).secure(),
-            cfg_sarvam: TextEdit::new(&sarvam).secure(),
             cfg_outdir: TextEdit::new(&output_dir),
+            settings_search: TextEdit::new(""),
+            shortcut_quick_in: TextEdit::new(&sc_quick),
+            shortcut_dict_in: TextEdit::new(&sc_dict),
+            system_info: json!({}),
+            readiness: json!({}),
+            readiness_loading: false,
+            app_config: json!({
+                "gate": { "mode": "smart", "strict_exit": false, "prompt_timeout_sec": 30 },
+                "execution": { "action_speed": "fast" },
+                "observe": { "full_screen": false },
+                "warm": { "omp": "warm", "codex": "lazy", "opencode": "off", "claude": "off", "ptts": "lazy", "perception": "warm" }
+            }),
+            artifact_storage: json!({}),
+            jobs_list: Vec::new(),
+            proj_edit_id: None,
+            pending_confirm: None,
+            confirm_state: crate::components::ConfirmState::default(),
+            palette_open: false,
+            palette_query: TextEdit::new(""),
             last_ping: -10.0,
         }
     }
@@ -554,6 +586,34 @@ impl DesktopState {
                     self.apply_live_transcript(turn_id, &role, &text, is_final);
                     tx.scroll_to_bottom("chat-messages");
                 }
+                UiEvent::ConfirmRequest { req_id, summary, reason } => {
+                    self.pending_confirm = Some((req_id, summary, reason));
+                }
+                UiEvent::ConfirmResolved { req_id } => {
+                    if self.pending_confirm.as_ref().is_some_and(|(id, _, _)| id == &req_id) {
+                        self.pending_confirm = None;
+                    }
+                }
+                UiEvent::SystemInfo(v) => self.system_info = v,
+                UiEvent::Readiness(v) => {
+                    self.readiness = v;
+                    self.readiness_loading = false;
+                }
+                UiEvent::AppConfig(v) => self.app_config = v,
+                UiEvent::Autostart(v) => {
+                    if !self.system_info.is_object() {
+                        self.system_info = json!({});
+                    }
+                    if let Some(m) = self.system_info.as_object_mut() {
+                        m.insert("autostart".into(), v);
+                    }
+                }
+                UiEvent::DiagnosticsExported(pretty) => {
+                    tx.copy(pretty);
+                    self.show_toast("Copied redacted diagnostics JSON");
+                }
+                UiEvent::ArtifactStorage(v) => self.artifact_storage = v,
+                UiEvent::JobsList(jobs) => self.jobs_list = jobs,
                 UiEvent::PromptReply { ok, agent, text, err } => {
                     self.prompt_busy = false;
                     let should_speak = std::mem::take(&mut self.speak_next_reply);
@@ -801,6 +861,17 @@ impl DesktopState {
             },
         ];
         match tab {
+            "chat-empty" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+            }
+            "palette" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.palette_open = true;
+            }
             "swarm" => { self.active_tab = ActiveTab::Chat; self.chat_mode = "swarm".into(); }
             "projects" => self.active_tab = ActiveTab::Projects,
             "plugins" => self.active_tab = ActiveTab::Plugins,
@@ -833,7 +904,45 @@ impl DesktopState {
                     logs: Vec::new(),
                 });
             }
-            "settings" => self.active_tab = ActiveTab::Settings,
+            "settings" => {
+                self.active_tab = ActiveTab::Settings;
+                self.settings_tab = SettingsSubTab::Appearance;
+            }
+            "settings-about" => {
+                self.active_tab = ActiveTab::Settings;
+                self.settings_tab = SettingsSubTab::About;
+                self.system_info = json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                    "platform": "linux",
+                    "features": ["live-ws"],
+                    "config_path": "~/.config/vayu/config.toml",
+                    "env_path": "~/.config/vayu/env",
+                    "sessions_count": 2,
+                    "artifacts_bytes": 148_200_000u64,
+                    "autostart": { "supported": true, "enabled": true, "state": "enabled", "unit": "vayu.service" }
+                });
+            }
+            "settings-safety" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Safety; }
+            "settings-readiness" => {
+                self.active_tab = ActiveTab::Settings;
+                self.settings_tab = SettingsSubTab::Readiness;
+                self.readiness = json!({
+                    "passed": 7, "total": 9, "platform": "linux",
+                    "checks": [
+                        { "id": "grim", "label": "Screen capture (grim)", "ok": true, "detail": "grim found in PATH", "fix_hint": "" },
+                        { "id": "ydotool", "label": "Pointer control (ydotool)", "ok": true, "detail": "ydotool found in PATH", "fix_hint": "" },
+                        { "id": "ollama", "label": "Local Ollama CLI", "ok": false, "detail": "ollama not found", "fix_hint": "Install Ollama if using local models" }
+                    ]
+                });
+            }
+            "settings-apikeys" => {
+                self.active_tab = ActiveTab::Settings;
+                self.settings_tab = SettingsSubTab::ApiKeys;
+                self.live_keys = json!({ "GEMINI_API_KEY": "env", "VAYU_LIVE_API_KEY": "unset", "OPENAI_API_KEY": "unset", "SARVAM_API_KEY": "env_file" });
+            }
+            "settings-shortcuts" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Shortcuts; }
             "settings-voice" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Voice; }
             "settings-live" => {
                 self.active_tab = ActiveTab::Settings;

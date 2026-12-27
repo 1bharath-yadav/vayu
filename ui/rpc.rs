@@ -28,8 +28,11 @@ pub enum RpcCmd {
     RenameSession { id: String, title: String },
     PinSession { id: String, pinned: bool },
     UpdateSessionMemory { id: String, summary: Option<String>, add_note: Option<String>, remove_note_idx: Option<usize> },
+    SearchSessions(String),
     ExportSession(String),
+    AbortRun,
     CreateProject { name: String, cwd: String, instructions: String, agent: String },
+    UpdateProject { id: String, name: String, cwd: String, instructions: String, agent: String },
     DeleteProject(String),
     ToggleSkill { id: String, enabled: bool },
     DeleteSkill(String),
@@ -44,6 +47,16 @@ pub enum RpcCmd {
     GetCatalog,
     InstallCatalogItem(String),
     ToggleHud,
+    GetSystemInfo,
+    CheckReadiness { refresh: bool },
+    GetAppConfig,
+    SaveAppConfig(Value),
+    SetAutostart(bool),
+    ExportDiagnostics,
+    GetArtifactStorage,
+    CleanArtifactStorage,
+    ListJobs,
+    ConfirmReply { req_id: String, approved: bool },
     VoiceListen { target: String, stt_provider: String, stt_model: String, lang: String, sarvam_key: String, seconds: u32 },
     VoiceSpeak { text: String, tts_provider: String, tts_model: String, tts_voice: String, lang: String, sarvam_key: String },
     GetArtifact(String),
@@ -75,6 +88,15 @@ pub enum UiEvent {
     SwarmConfig(Value),
     LiveConfig { live: Value, keys: Value, running: bool, feature_live_ws: bool },
     LiveTranscript { turn_id: u64, role: String, text: String, is_final: bool },
+    ConfirmRequest { req_id: String, summary: String, reason: String },
+    ConfirmResolved { req_id: String },
+    SystemInfo(Value),
+    Readiness(Value),
+    AppConfig(Value),
+    Autostart(Value),
+    DiagnosticsExported(String),
+    ArtifactStorage(Value),
+    JobsList(Vec<JobItem>),
     PromptReply { ok: bool, agent: String, text: String, err: String },
     SessionHistory { session_id: String, title: String, pinned: bool, summary: String, notes: Vec<String>, turns: Vec<(String, String)> },
     SessionExported { markdown: String },
@@ -202,6 +224,20 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
             }
             if let Ok(r) = rpc_call(ep, tok, "get_catalog", json!({})) {
                 let _ = ev_tx.send(UiEvent::Catalog(parse_catalog(&r)));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "get_app_config", json!({})) {
+                let _ = ev_tx.send(UiEvent::AppConfig(r));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "get_system_info", json!({})) {
+                let _ = ev_tx.send(UiEvent::SystemInfo(r));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "artifact_storage", json!({})) {
+                let _ = ev_tx.send(UiEvent::ArtifactStorage(r));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "list_jobs", json!({})) {
+                let jobs = r.get("jobs").and_then(Value::as_array)
+                    .map(|a| a.iter().map(parse_job).collect()).unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::JobsList(jobs));
             }
         }
         RpcCmd::SendPrompt { text, agent, project_id, attachments } => {
@@ -559,6 +595,94 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
             if let Some(p) = pick_native_path(true) {
                 let _ = ev_tx.send(UiEvent::PickedPath { target, path: p });
             }
+        }
+        RpcCmd::SearchSessions(query) => {
+            if let Ok(r) = rpc_call(ep, tok, "search_sessions", json!({ "query": query })) {
+                let _ = ev_tx.send(UiEvent::Sessions(parse_sessions(&r)));
+            }
+        }
+        RpcCmd::AbortRun => {
+            match rpc_call(ep, tok, "abort", json!({})) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Aborted active run".into())); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Abort failed: {e}"))); }
+            }
+        }
+        RpcCmd::UpdateProject { id, name, cwd, instructions, agent } => {
+            match rpc_call(ep, tok, "update_project", json!({
+                "id": id, "name": name, "cwd": cwd, "instructions": instructions, "default_agent": agent
+            })) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Project updated".into())); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Update failed: {e}"))); }
+            }
+            if let Ok(r) = rpc_call(ep, tok, "list_projects", json!({})) { let _ = ev_tx.send(UiEvent::Projects(parse_projects(&r))); }
+        }
+        RpcCmd::GetSystemInfo => {
+            if let Ok(r) = rpc_call(ep, tok, "get_system_info", json!({})) {
+                let _ = ev_tx.send(UiEvent::SystemInfo(r));
+            }
+        }
+        RpcCmd::CheckReadiness { refresh } => {
+            match rpc_call(ep, tok, "check_readiness", json!({ "refresh": refresh })) {
+                Ok(r) => { let _ = ev_tx.send(UiEvent::Readiness(r)); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Readiness check failed: {e}"))); }
+            }
+        }
+        RpcCmd::GetAppConfig => {
+            if let Ok(r) = rpc_call(ep, tok, "get_app_config", json!({})) {
+                let _ = ev_tx.send(UiEvent::AppConfig(r));
+            }
+        }
+        RpcCmd::SaveAppConfig(patch) => {
+            match rpc_call(ep, tok, "set_app_config", patch) {
+                Ok(r) => {
+                    let _ = ev_tx.send(UiEvent::AppConfig(r));
+                    let _ = ev_tx.send(UiEvent::Toast("Saved safety & runtime settings".into()));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}"))); }
+            }
+        }
+        RpcCmd::SetAutostart(enabled) => {
+            match rpc_call(ep, tok, "set_autostart", json!({ "enabled": enabled })) {
+                Ok(r) => {
+                    let _ = ev_tx.send(UiEvent::Autostart(r));
+                    let _ = ev_tx.send(UiEvent::Toast(if enabled { "Autostart enabled" } else { "Autostart disabled" }.into()));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Autostart error: {e}"))); }
+            }
+        }
+        RpcCmd::ExportDiagnostics => {
+            match rpc_call(ep, tok, "export_config", json!({})) {
+                Ok(r) => {
+                    let pretty = serde_json::to_string_pretty(&r).unwrap_or_default();
+                    let _ = ev_tx.send(UiEvent::DiagnosticsExported(pretty));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Export failed: {e}"))); }
+            }
+        }
+        RpcCmd::GetArtifactStorage => {
+            if let Ok(r) = rpc_call(ep, tok, "artifact_storage", json!({})) {
+                let _ = ev_tx.send(UiEvent::ArtifactStorage(r));
+            }
+        }
+        RpcCmd::CleanArtifactStorage => {
+            match rpc_call(ep, tok, "clean_artifact_storage", json!({})) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Cleaned temporary artifact cache".into())); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Cleanup failed: {e}"))); }
+            }
+            if let Ok(r) = rpc_call(ep, tok, "artifact_storage", json!({})) {
+                let _ = ev_tx.send(UiEvent::ArtifactStorage(r));
+            }
+        }
+        RpcCmd::ListJobs => {
+            if let Ok(r) = rpc_call(ep, tok, "list_jobs", json!({})) {
+                let jobs = r.get("jobs").and_then(Value::as_array)
+                    .map(|a| a.iter().map(parse_job).collect()).unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::JobsList(jobs));
+            }
+        }
+        RpcCmd::ConfirmReply { req_id, approved } => {
+            let _ = rpc_call(ep, tok, "confirm_reply", json!({ "req_id": req_id, "approved": approved }));
+            let _ = ev_tx.send(UiEvent::ConfirmResolved { req_id });
         }
         RpcCmd::PickFile { target } => {
             if let Some(p) = pick_native_path(false) {

@@ -9,26 +9,32 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row, text_input};
 use serde_json::{Value, json};
 
 use crate::artifact_panel::render_concepts_panel;
+use crate::components::{
+    PAGE_PAD, confirm_pill, content_rail, empty_state, group_heading, page_header,
+    segmented_groove, segmented_item, settings_group, settings_row, status_badge, tone_ok,
+    tone_warn,
+};
+use crate::icons::{IC_ARTIFACTS, IC_GRID, IC_LIST, IC_SEARCH};
 use crate::models::{ActiveTab, ArtifactItem, JobItem};
 use crate::rpc::{RpcCmd, open_external};
 use crate::state::DesktopState;
 use crate::theme::{
-    accent, amber, bg, border, green, IC_BACK, IC_CHECK, IC_CHEVRON, IC_CLOSE, IC_PANEL, ink,
-    mint, muted, red, surface, surface_alt, text_col, white, card, chip_row, icon_btn, input_box,
-    multiline_input, pill_badge, primary_pill, secondary_pill, section_label, tab_chip,
+    accent, amber, bg, border, divider, green, IC_BACK, IC_CHECK, IC_CHEVRON, IC_CLOSE, IC_PANEL,
+    ink, mint, muted, red, search_bg, surface, surface_alt, text_col, white, card, chip_row,
+    icon_btn, input_box, multiline_input, pill_badge, primary_pill, secondary_pill, section_label,
+    tab_chip,
 };
 
 fn render_gallery(s: &DesktopState) -> El {
     let q = s.artifact_search.text.trim().to_lowercase();
     let cats = ["all", "Inference", "DevStack", "Media", "Audio", "Utility"];
-    let mut cat_row = chip_row();
-    for c in cats {
-        let cs = c.to_string();
-        cat_row = cat_row.child(
-            tab_chip(format!("art-cat-{c}"), if c == "all" { "All" } else { c }, s.artifact_cat == c)
-                .on_press(move |st: &mut DesktopState| { st.artifact_cat = cs.clone(); }),
-        );
-    }
+    let cat_seg = segmented_groove(
+        cats.into_iter().map(|c| {
+            let cs = c.to_string();
+            segmented_item(format!("art-cat-{c}"), if c == "all" { "All" } else { c }, s.artifact_cat == c)
+                .on_press(move |st: &mut DesktopState| { st.artifact_cat = cs.clone(); })
+        }).collect(),
+    );
 
     let items: Vec<&ArtifactItem> = s
         .artifacts
@@ -37,21 +43,23 @@ fn render_gallery(s: &DesktopState) -> El {
         .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
         .collect();
 
-    let mut body = col().w_full().gap(9.0).padding(18.0);
-    body = body.child(
-        row().w_full().center_y().gap(8.0)
-            .child(crate::theme::lbl_b("Artifacts", 24.0, white()).grow(1.0))
-            .child(secondary_pill("art-view-mode", if s.artifact_grid { "List" } else { "Grid" }, text_col())
-                .on_press(|st: &mut DesktopState| { st.artifact_grid = !st.artifact_grid; }))
-            .child(secondary_pill("art-import-btn", "Import", text_col())
-                .on_press(|st: &mut DesktopState| { st.import_open = !st.import_open; }))
-            .child(primary_pill("art-make-btn", "Make your own")
+    let mut body = col().w_full().gap(16.0);
+    body = body.child(page_header(
+        "Artifacts",
+        Some("Interactive local tool studios and Inference engines"),
+        vec![
+            icon_btn("art-view-mode", if s.artifact_grid { &IC_LIST } else { &IC_GRID }, 34.0, surface_alt(), text_col())
+                .on_press(|st: &mut DesktopState| { st.artifact_grid = !st.artifact_grid; }),
+            secondary_pill("art-import-btn", "Import", text_col())
+                .on_press(|st: &mut DesktopState| { st.import_open = !st.import_open; }),
+            primary_pill("art-make-btn", "Make your own")
                 .on_press(|st: &mut DesktopState| {
                     st.composer = rune::TextEdit::new("Create a Vayu artifact JSON manifest (concepts, presets, parameterized argv[] actions) for: ");
                     st.active_tab = ActiveTab::Chat;
                     st.chat_mode = "chat".into();
-                })),
-    );
+                }),
+        ],
+    ));
 
     if s.import_open {
         body = body.child(
@@ -77,52 +85,97 @@ fn render_gallery(s: &DesktopState) -> El {
     }
 
     body = body.child(
-        row().w_full().gap(10.0).center_y()
+        row().w_full().h(36.0).px(12.0).gap(8.0).radius(10.0)
+            .fill(search_bg()).border(1.0, divider()).center_y()
+            .child(icon(&IC_SEARCH, 15.0).color(muted()))
             .child(
-                text_input(&s.artifact_search, rune::tok::type_::BODY).key("art-search").label("Search artifacts")
-                    .placeholder("Search artifacts…", muted()).color(text_col()).grow(1.0).py(9.0)
-                    .px(12.0).radius(12.0).fill(surface()).border(1.0, border())
+                text_input(&s.artifact_search, rune::tok::type_::BODY).key("art-search").single_line().py(5.0)
+                    .label("Search artifacts").placeholder("Search artifacts…", muted())
+                    .color(text_col()).grow(1.0)
                     .on_edit(|st: &mut DesktopState| &mut st.artifact_search),
             ),
     );
-    body = body.child(cat_row);
+    body = body.child(row().w_full().child(cat_seg));
 
     if items.is_empty() {
-        body = body.child(card().child(crate::theme::lbl("No artifacts match. Connect daemon or import one.", 13.0, muted())));
+        body = body.child(empty_state(
+            &IC_ARTIFACTS,
+            "No artifacts match",
+            "Connect daemon or import an artifact manifest JSON bundle.",
+            None,
+        ));
     } else if s.artifact_grid {
         let mut r = row().w_full().gap(10.0);
         for (idx, a) in items.iter().enumerate() {
             let aid = a.id.clone();
             r = r.child(
-                col().key(format!("ag-{aid}")).role("button").grow(1.0).min_w(220.0).padding(14.0).radius(16.0)
-                    .fill(surface()).border(1.0, border()).gap(6.0)
-                    .child(pill_badge(if a.has_html { "HTML" } else { &a.category }, accent(), surface_alt()))
-                    .child(crate::theme::lbl_b(a.name.clone(), 14.5, white()))
-                    .child(crate::theme::lbl(a.description.clone(), 12.0, muted()))
+                col().key(format!("ag-{aid}")).role("button").grow(1.0).min_w(220.0).padding(14.0).radius(14.0)
+                    .fill(surface()).border(1.0, divider()).gap(6.0)
+                    .child(status_badge(if a.has_html { "HTML" } else { &a.category }, accent(), tone_warn()))
+                    .child(crate::theme::lbl_b(a.name.clone(), 14.0, white()))
+                    .child(crate::theme::lbl(a.description.clone(), 11.8, muted()))
                     .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
             );
             if idx % 2 == 1 { body = body.child(r); r = row().w_full().gap(10.0); }
         }
         if items.len() % 2 == 1 { body = body.child(r.child(el().grow(1.0))); }
     } else {
-        for a in items {
+        let rows: Vec<El> = items.into_iter().map(|a| {
             let aid = a.id.clone();
-            body = body.child(
-                row().key(format!("al-{aid}")).role("button").w_full().padding(14.0).radius(16.0)
-                    .fill(surface()).border(1.0, border()).center_y().gap(12.0)
-                    .child(pill_badge(if a.has_html { "Web" } else { &a.category }, accent(), surface_alt()))
-                    .child(
-                        col().grow(1.0).gap(2.0)
-                            .child(crate::theme::lbl_b(a.name.clone(), 15.0, white()))
-                            .child(crate::theme::lbl(a.description.clone(), 12.0, muted())),
-                    )
-                    .child(icon(&IC_CHEVRON, 16.0).color(muted()))
-                    .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
-            );
-        }
+            settings_row(
+                Some(format!("al-{aid}")),
+                Some(&IC_ARTIFACTS),
+                a.name.clone(),
+                a.description.clone(),
+                muted(),
+                row().center_y().gap(8.0)
+                    .child(status_badge(if a.has_html { "Web" } else { &a.category }, accent(), tone_warn()))
+                    .child(icon(&IC_CHEVRON, 15.0).color(muted())),
+            )
+            .role("button")
+            .on_press(move |st: &mut DesktopState| st.open_artifact(&aid))
+        }).collect();
+        body = body.child(settings_group(rows));
     }
 
-    col().key("art-gal-scroll").w_full().h_full().fill(bg()).scroll(ScrollSpec { stick_bottom: false }).child(body)
+    if !s.jobs_list.is_empty() {
+        let jrows: Vec<El> = s.jobs_list.iter().take(4).map(|j| {
+            settings_row(
+                None,
+                None,
+                j.label.clone(),
+                j.status_line.clone(),
+                muted(),
+                status_badge(j.status.clone(), if j.status == "done" { green() } else { accent() }, if j.status == "done" { tone_ok() } else { tone_warn() }),
+            )
+        }).collect();
+        body = body.child(col().w_full().child(group_heading("Recent Jobs")).child(settings_group(jrows)));
+    }
+
+    let bytes = s.artifact_storage.get("total_bytes").and_then(Value::as_u64).unwrap_or(0);
+    if bytes > 0 {
+        let armed = s.confirm_state.is_armed("art-clean-cache", s.now);
+        let mb = bytes as f64 / 1_048_576.0;
+        body = body.child(settings_group(vec![
+            settings_row(
+                None,
+                None,
+                "Artifact storage cache",
+                format!("{mb:.1} MB used on disk"),
+                muted(),
+                confirm_pill("art-clean-btn", "Clean cache", "Confirm?", armed).on_press(
+                    |st: &mut DesktopState, tx: &mut rune::Tx| {
+                        if st.confirm_state.press("art-clean-cache", st.now, tx) {
+                            st.send_rpc(RpcCmd::CleanArtifactStorage);
+                        }
+                    },
+                ),
+            ),
+        ]));
+    }
+
+    col().key("art-gal-scroll").w_full().h_full().fill(bg()).scroll(ScrollSpec { stick_bottom: false })
+        .child(el().w_full().padding(PAGE_PAD).child(content_rail(body)))
 }
 
 fn render_deps_card(_s: &DesktopState, art: &ArtifactItem) -> El {

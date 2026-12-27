@@ -17,15 +17,52 @@ pub enum ActiveTab {
     Settings,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSubTab {
     Home,
+    Appearance,
+    Shortcuts,
     Voice,
     Live,
+    ApiKeys,
     Agents,
     Swarm,
     Device,
+    Safety,
     Setup,
+    Readiness,
+    About,
+}
+
+impl SettingsSubTab {
+    /// Static keyword index so Settings search jumps directly to the matching pane
+    /// (e.g., typing `"grid"` opens Live Providers, `"denoise"` opens Voice & Audio).
+    pub fn keywords(self) -> &'static [&'static str] {
+        match self {
+            Self::Home => &[],
+            Self::Appearance => &["theme", "dark", "light", "black", "white", "system", "hud", "overlay", "tray", "appearance"],
+            Self::Shortcuts => &["hotkey", "shortcut", "keybind", "quick entry", "dictation", "keyboard"],
+            Self::Voice => &["voice", "audio", "mic", "stt", "tts", "vad", "denoise", "sherpa", "ollama", "sarvam", "language"],
+            Self::Live => &["live", "gemini", "duplex", "grid", "coordinate", "thinking", "jpeg", "frame", "ttl", "stream"],
+            Self::ApiKeys => &["api", "key", "secret", "gemini", "openai", "sarvam", "token", "env"],
+            Self::Agents => &["agent", "codex", "claude", "opencode", "omp", "agy", "model", "cli", "flags"],
+            Self::Swarm => &["swarm", "firstmate", "worker", "capacity", "dispatch", "crew", "branch"],
+            Self::Device => &["device", "daemon", "endpoint", "socket", "token", "output", "folder", "storage", "cleanup"],
+            Self::Safety => &["safety", "gate", "confirm", "strict", "smart", "speed", "warm", "observe", "fullscreen"],
+            Self::Setup => &["setup", "models", "catalog", "install", "runtime", "download", "weights"],
+            Self::Readiness => &["readiness", "permissions", "doctor", "health", "grim", "ydotool", "wtype", "tesseract", "pipewire"],
+            Self::About => &["about", "version", "diagnostics", "export", "config", "autostart", "startup", "systemd"],
+        }
+    }
+
+    pub fn matches_query(self, label: &str, q: &str) -> bool {
+        let needle = q.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return true;
+        }
+        label.to_ascii_lowercase().contains(&needle)
+            || self.keywords().iter().any(|k| k.contains(&needle))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +226,9 @@ pub struct UiPrefs {
     pub voice_lang: String,
     pub sarvam_key: String,
     pub theme: String,
+    pub close_to_tray: bool,
+    pub quick_entry_shortcut: String,
+    pub dictation_shortcut: String,
     pub hud_x: Option<f32>,
     pub hud_y: Option<f32>,
 }
@@ -216,6 +256,9 @@ impl Default for UiPrefs {
             voice_lang: "auto".into(),
             sarvam_key: String::new(),
             theme: "system".into(),
+            close_to_tray: true,
+            quick_entry_shortcut: "Super+Alt+V".into(),
+            dictation_shortcut: "Super+Alt+Space".into(),
             hud_x: None,
             hud_y: None,
         }

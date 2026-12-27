@@ -12,8 +12,11 @@ mod annotate;
 mod artifact_panel;
 mod artifacts_view;
 mod chat_view;
+mod components;
 mod hud;
+mod icons;
 mod models;
+mod palette;
 mod plugins_view;
 mod projects_view;
 mod rpc;
@@ -365,6 +368,9 @@ enum IncomingEvent {
         summary: String,
         #[serde(default)] reason: String,
     },
+    ConfirmResolved {
+        req_id: String,
+    },
     LiveTranscript {
         #[serde(default)] turn_id: u64,
         #[serde(default)] role: String,
@@ -496,10 +502,21 @@ fn spawn_hud_listener(
                                         push_level = Some(v);
                                     }
                                     IncomingEvent::ConfirmRequest { req_id, summary, reason } => {
-                                        st.confirm = Some(ConfirmPrompt { req_id, summary, reason });
+                                        st.confirm = Some(ConfirmPrompt { req_id: req_id.clone(), summary: summary.clone(), reason: reason.clone() });
+                                        if let Some(tx) = &ui_ev_tx {
+                                            let _ = tx.send(rpc::UiEvent::ConfirmRequest { req_id, summary, reason });
+                                        }
                                         if st.hidden {
                                             st.hidden = false;
                                             hide_change = Some(false);
+                                        }
+                                    }
+                                    IncomingEvent::ConfirmResolved { req_id, .. } => {
+                                        if st.confirm.as_ref().is_some_and(|c| c.req_id == req_id) {
+                                            st.confirm = None;
+                                        }
+                                        if let Some(tx) = &ui_ev_tx {
+                                            let _ = tx.send(rpc::UiEvent::ConfirmResolved { req_id });
                                         }
                                     }
                                     IncomingEvent::LiveTranscript { turn_id, role, text, is_final } => {
@@ -732,33 +749,60 @@ fn hud_poll(state: &mut HudState, t: f64, tx: &mut Tx) -> bool {
 
 fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
     theme::apply_theme(&s.prefs.theme, cx.system_dark());
+    let win_w = cx.window_size().0;
     let content = match s.active_tab {
         ActiveTab::Chat => chat_view::render_chat_view(s),
         ActiveTab::Projects => projects_view::render_projects_view(s),
         ActiveTab::Plugins => plugins_view::render_plugins_view(s),
         ActiveTab::Artifacts => artifacts_view::render_artifacts_view(s),
-        ActiveTab::Settings => settings_view::render_settings_view(s),
+        ActiveTab::Settings => settings_view::render_settings_view(s, win_w),
     };
     let mut shell = row().w_full().h_full().fill(bg());
-    if s.sidebar_open {
+    // Hide the outer app sidebar inside Settings so only one left rail appears (matching reference).
+    if s.sidebar_open && s.active_tab != ActiveTab::Settings {
         shell = shell.child(sidebar::render_sidebar(s));
     }
     shell = shell.child(el().grow(1.0).min_w(0.0).h_full().child(content));
 
+    let mut root = el().w_full().h_full().fill(bg()).child(shell);
+    if s.palette_open {
+        root = root.child(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .child(palette::render_palette(s)),
+        );
+    }
     if !s.toast.is_empty() && s.now < s.toast_until {
         let msg: String = s.toast.chars().take(160).collect();
         let toast_pill = el()
             .max_w(640.0).px(16.0).py(8.0).radius(18.0).fill(white())
             .child(crate::theme::lbl_b(msg, 12.5, ink()).wrap());
-        return el().w_full().h_full().fill(bg())
-            .child(shell)
-            .child(
-                el().pin(None, Some(0.0), Some(14.0), Some(0.0))
-                    .center()
-                    .child(toast_pill),
-            );
+        root = root.child(
+            el().pin(None, Some(0.0), Some(14.0), Some(0.0))
+                .center()
+                .child(toast_pill),
+        );
     }
-    shell
+    root.on_key(|st: &mut DesktopState, ev: &rune::KeyEvent, _tx: &mut Tx| {
+        if ev.key == rune::Key::Escape {
+            if st.palette_open {
+                st.palette_open = false;
+                return true;
+            }
+            if st.confirm_state.disarm() {
+                return true;
+            }
+        }
+        if (ev.mods.ctrl || ev.mods.cmd)
+            && matches!(&ev.key, rune::Key::Text(c) if c.eq_ignore_ascii_case("k"))
+        {
+            st.palette_open = !st.palette_open;
+            if st.palette_open {
+                st.palette_query.clear();
+            }
+            return true;
+        }
+        false
+    })
 }
 
 fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
@@ -766,6 +810,9 @@ fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
     let mut dirty = s.drain_events(tx);
     if s.voice_busy && let Ok(lv) = s.shared_levels.lock() && !lv.is_empty() && *lv != s.mic_levels {
         s.mic_levels.clone_from(&lv);
+        dirty = true;
+    }
+    if s.confirm_state.has_active() && s.confirm_state.tick(t) {
         dirty = true;
     }
     if !s.toast.is_empty() && t >= s.toast_until {

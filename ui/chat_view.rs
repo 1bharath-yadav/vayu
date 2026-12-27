@@ -8,11 +8,14 @@ use crate::models::ChatMessage;
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::swarm_view::worker_color;
+use crate::components::status_badge;
+use crate::icons::{IC_FOLDER, IC_SHIELD};
+use crate::models::ActiveTab;
 use crate::theme::{
-    accent, bg, border, green, IC_CLOSE, IC_MENU, IC_MIC, IC_NEW, IC_PANEL, IC_PIN, IC_PLUS,
-    IC_SEND, IC_STOP, IC_WAVEFORM, ink, muted, red, surface, surface_alt, text_col, white, card,
-    chip_row, icon_btn, input_box, lbl, lbl_b, pill_badge, primary_pill, secondary_pill,
-    section_label, status_dot,
+    accent, bg, border, divider, green, IC_CLOSE, IC_MENU, IC_MIC, IC_NEW, IC_PANEL, IC_PIN,
+    IC_PLUS, IC_SEND, IC_STOP, IC_WAVEFORM, ink, muted, red, surface, surface_alt, text_col,
+    white, card, chip_row, icon_btn, input_box, lbl, lbl_b, pill_badge, primary_pill,
+    secondary_pill, section_label, status_dot,
 };
 
 fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
@@ -368,7 +371,9 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                     }),
             )
     } else {
-        let (primary_ic, primary_bg, primary_fg) = if has_content {
+        let (primary_ic, primary_bg, primary_fg) = if s.prompt_busy {
+            (&IC_STOP, red(), rune::Color::WHITE)
+        } else if has_content {
             (&IC_SEND, white(), ink())
         } else if s.live_running {
             (&IC_STOP, accent(), rune::Color::WHITE)
@@ -427,7 +432,10 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                     .child(icon(primary_ic, 17.0).color(primary_fg))
                     .on_press(|st: &mut DesktopState, tx: &mut Tx| {
                         let has_text = !st.composer.text.trim().is_empty() || !st.pending_attachments.is_empty();
-                        if has_text {
+                        if st.prompt_busy {
+                            st.send_rpc(RpcCmd::AbortRun);
+                            st.prompt_busy = false;
+                        } else if has_text {
                             send_composer(st, tx);
                         } else if st.live_running {
                             st.send_rpc(RpcCmd::LiveStop);
@@ -436,6 +444,70 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                         }
                     }),
             )
+    };
+
+    let proj_label = if s.active_project_id.is_empty() {
+        "No project".to_string()
+    } else {
+        s.projects.iter().find(|p| p.id == s.active_project_id).map(|p| p.name.clone()).unwrap_or_else(|| "Project".into())
+    };
+    let gate_mode = s.app_config.pointer("/gate/mode").and_then(serde_json::Value::as_str).unwrap_or("smart");
+    let selector_strip = row()
+        .w_full()
+        .max_w(820.0)
+        .pt(8.0)
+        .px(8.0)
+        .center_y()
+        .gap(8.0)
+        .child(
+            row().key("comp-proj-chip").role("button").px(9.0).py(4.0).radius(8.0).gap(5.0).center_y()
+                .fill(surface_alt())
+                .child(icon(&IC_FOLDER, 12.5).color(muted()))
+                .child(lbl(proj_label, 11.4, text_col()))
+                .on_press(|st: &mut DesktopState| { st.active_tab = ActiveTab::Projects; }),
+        )
+        .child(el().grow(1.0))
+        .child(
+            el().key("comp-agent-chip").role("button")
+                .child(status_badge(s.active_agent(), text_col(), surface_alt()))
+                .on_press(|st: &mut DesktopState| {
+                    st.active_tab = ActiveTab::Settings;
+                    st.settings_tab = crate::models::SettingsSubTab::Agents;
+                }),
+        )
+        .child(
+            row().key("comp-gate-chip").role("button").px(9.0).py(4.0).radius(8.0).gap(5.0).center_y()
+                .fill(surface_alt())
+                .child(icon(&IC_SHIELD, 12.5).color(if gate_mode == "strict" { accent() } else { muted() }))
+                .child(lbl(format!("Gate: {gate_mode}"), 11.2, muted()))
+                .on_press(|st: &mut DesktopState| {
+                    st.active_tab = ActiveTab::Settings;
+                    st.settings_tab = crate::models::SettingsSubTab::Safety;
+                }),
+        );
+
+    let confirm_banner = if let Some((req_id, summary, reason)) = &s.pending_confirm {
+        let id_yes = req_id.clone();
+        let id_no = req_id.clone();
+        el().w_full().max_w(820.0).pb(8.0).child(
+            row().w_full().padding(12.0).radius(12.0).fill(surface()).border(1.0, accent()).center_y().gap(10.0)
+                .child(icon(&IC_SHIELD, 18.0).color(accent()))
+                .child(
+                    col().grow(1.0).min_w(0.0).gap(2.0)
+                        .child(lbl_b(format!("Confirm action: {summary}"), 12.8, white()))
+                        .child(lbl(reason.clone(), 11.3, muted())),
+                )
+                .child(secondary_pill("chat-conf-deny", "Deny", red()).on_press(move |st: &mut DesktopState| {
+                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_no.clone(), approved: false });
+                    st.pending_confirm = None;
+                }))
+                .child(primary_pill("chat-conf-allow", "Allow").on_press(move |st: &mut DesktopState| {
+                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_yes.clone(), approved: true });
+                    st.pending_confirm = None;
+                })),
+        )
+    } else {
+        el()
     };
 
     let att_strip = if s.pending_attachments.is_empty() {
@@ -457,6 +529,27 @@ pub fn render_chat_view(s: &DesktopState) -> El {
         el().w_full().center().child(r)
     };
 
+    let _ = divider();
+    let is_empty_chat = s.chat_mode != "swarm" && s.messages.is_empty() && !s.voice_busy;
+    if is_empty_chat {
+        // Reference Image 10: center greeting + composer + subtle selector strip together.
+        return col()
+            .w_full()
+            .h_full()
+            .fill(bg())
+            .child(render_header(s))
+            .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
+            .child(
+                col().w_full().grow(1.0).center().px(24.0).pb(48.0).gap(16.0)
+                    .child(render_chakra_orb(&s.voice_state, s.now, 60.0))
+                    .child(lbl_b("How can I help?", 24.0, white()))
+                    .child(confirm_banner)
+                    .child(att_strip)
+                    .child(composer)
+                    .child(selector_strip),
+            );
+    }
+
     col()
         .w_full()
         .h_full()
@@ -466,7 +559,9 @@ pub fn render_chat_view(s: &DesktopState) -> El {
         .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s) })
         .child(
             col().w_full().px(24.0).pb(16.0).pt(6.0).center()
+                .child(confirm_banner)
                 .child(att_strip)
-                .child(composer),
+                .child(composer)
+                .child(selector_strip),
         )
 }
