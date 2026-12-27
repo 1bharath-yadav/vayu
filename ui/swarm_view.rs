@@ -1,7 +1,9 @@
-//! Clean ChatGPT-style monochrome SwarmGraph child nodes with animated lightning bolt pulses.
+//! Unified warm-charcoal SwarmGraph child pills with animated lightning bolt pulses.
 
-use rune::{Color, El, Icon, col, el, icon, row, text};
+use rune::{Color, El, Icon, Spring, Transition, col, el, icon, row, text};
 use serde::{Deserialize, Serialize};
+
+use crate::hud::{AMBER, GREEN, MINT, MUTED, RED, SURFACE_GLASS, TEXT};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerNode {
@@ -43,11 +45,11 @@ static BOLT_CORE_RIGHT: Icon = Icon {
 
 pub fn worker_color(status: &str) -> Color {
     match status {
-        "working" | "running" => Color { r: 0.06, g: 0.64, b: 0.50, a: 1.0 }, // #10A37F
-        "blocked" | "stalled" => Color { r: 0.96, g: 0.62, b: 0.04, a: 1.0 },
-        "done" | "idle" => Color { r: 0.21, g: 0.79, b: 0.65, a: 1.0 }, // #36C9A7
-        "error" | "failed" => Color { r: 0.94, g: 0.27, b: 0.27, a: 1.0 },
-        _ => Color { r: 0.56, g: 0.56, b: 0.63, a: 1.0 }, // #8E8EA0
+        "working" | "running" => GREEN,
+        "blocked" | "stalled" => AMBER,
+        "done" | "idle" => MINT,
+        "error" | "failed" => RED,
+        _ => MUTED,
     }
 }
 
@@ -78,12 +80,6 @@ fn node_pill(worker: &WorkerNode, accent: Color, pulse: f32, now: f64) -> El {
     } else {
         worker.id.as_str()
     };
-    let rim_top = if pulse > 0.15 {
-        accent.alpha(0.35 + 0.45 * pulse)
-    } else {
-        Color { r: 0.29, g: 0.29, b: 0.33, a: 0.85 }
-    };
-    let rim_bottom = Color { r: 0.16, g: 0.16, b: 0.19, a: 0.9 };
     let card_scale = 1.0 + 0.03 * pulse;
 
     row()
@@ -95,8 +91,9 @@ fn node_pill(worker: &WorkerNode, accent: Color, pulse: f32, now: f64) -> El {
         .center()
         .scale(card_scale)
         .radius(999.0)
-        .fill(Color { r: 0.09, g: 0.09, b: 0.10, a: 0.94 })
-        .border_gradient(1.0, rim_top, rim_bottom)
+        .fill(SURFACE_GLASS)
+        .transition(Transition::scale(0.92).combined(Transition::opacity()))
+        .transition_motion(Spring::new(0.20, 0.0), Spring::new(0.14, 0.0))
         .child(
             el().size(8.0, 8.0)
                 .scale(dot_scale)
@@ -106,8 +103,8 @@ fn node_pill(worker: &WorkerNode, accent: Color, pulse: f32, now: f64) -> El {
         .child(
             col()
                 .gap(1.0)
-                .child(text(short_id.to_string()).color(Color { r: 0.93, g: 0.93, b: 0.95, a: 1.0 }))
-                .child(text(worker.agent.clone()).color(Color { r: 0.56, g: 0.56, b: 0.63, a: 1.0 })),
+                .child(text(short_id.to_string()).color(TEXT))
+                .child(text(worker.agent.clone()).color(MUTED)),
         )
 }
 
@@ -127,15 +124,14 @@ pub fn render_swarm_side(
         let bolt_svg = if is_left { &BOLT_LEFT } else { &BOLT_RIGHT };
         let core_svg = if is_left { &BOLT_CORE_LEFT } else { &BOLT_CORE_RIGHT };
 
-        // Layered outer accent arc + crisp white filament when pulse travels across link.
         let bolt_layer = el()
-            .size(38.0, 24.0)
+            .size(36.0, 22.0)
             .center()
-            .child(icon(bolt_svg, 36.0).color(base.alpha(glow_alpha)))
+            .child(icon(bolt_svg, 34.0).color(base.alpha(glow_alpha)))
             .child(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .center()
-                    .child(icon(core_svg, 36.0).color(Color::WHITE.alpha(core_alpha * 0.85))),
+                    .child(icon(core_svg, 34.0).color(Color::WHITE.alpha(core_alpha * 0.85))),
             );
 
         if is_left {
