@@ -8,7 +8,7 @@ CLASSES_DIR="$BUILD_DIR/classes"
 DEX_DIR="$BUILD_DIR/dex"
 APK_OUT="$BUILD_DIR/vayu-bubble.apk"
 INSTALL=0
-MODE="legacy"
+MODE="rune"
 ABI="arm64-v8a"
 
 while [[ $# -gt 0 ]]; do
@@ -82,7 +82,7 @@ if [[ "$MODE" == "rune" ]]; then
   fi
   echo "==> Staged libvayu_ui.so ($(du -h "$SO_PATH" | cut -f1))"
 
-  RUNE_ANDROID_DIR="$(ls -d "$HOME"/.cargo/git/checkouts/rune-*/fe9b5cf/crates/rune/android/src/main/java/dev/rune 2>/dev/null | head -n 1 || true)"
+  RUNE_ANDROID_DIR="$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/rune-*/fe9b5cf/crates/rune/android/src/main/java/dev/rune 2>/dev/null | head -n 1 || true)"
   [[ -n "$RUNE_ANDROID_DIR" && -d "$RUNE_ANDROID_DIR" ]] || { echo "error: pinned Rune Android host not found in Cargo cache" >&2; exit 1; }
   while IFS= read -r src; do
     if grep -q '^import androidx\.' "$src"; then

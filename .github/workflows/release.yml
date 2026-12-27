@@ -189,17 +189,25 @@ jobs:
           path: dist/*.zip
 
   build-android:
-    name: Android APK (zero-Gradle)
+    name: Android APK (Rune, zero-Gradle)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui
+          key: ui-android
+      - uses: taiki-e/install-action@cargo-ndk
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-33 build-tools;34.0.0"
+          packages: "platforms;android-34 build-tools;34.0.0 ndk;27.2.12479018"
       - name: Install Kotlin compiler
         run: |
           KVER="2.1.20"
@@ -230,7 +238,7 @@ jobs:
             chmod 600 /tmp/vayu-release.keystore
             export VAYU_ANDROID_KEYSTORE=/tmp/vayu-release.keystore
           fi
-          bash mobile/build.sh
+          bash mobile/build.sh --mode rune --abi arm64-v8a
           mkdir -p dist
           cp mobile/build/vayu-bubble.apk "dist/vayu-${{ steps.ver.outputs.version }}-android.apk"
       - name: Cleanup keystore

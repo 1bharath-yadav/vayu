@@ -66,17 +66,25 @@ jobs:
         run: cargo check --manifest-path ui/Cargo.toml
 
   android-apk:
-    name: Android APK build check (zero-Gradle)
+    name: Android APK build check (Rune, zero-Gradle)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ui
+          key: ui-android
+      - uses: taiki-e/install-action@cargo-ndk
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platforms;android-33 build-tools;34.0.0"
+          packages: "platforms;android-34 build-tools;34.0.0 ndk;27.2.12479018"
       - name: Install Kotlin compiler
         run: |
           KVER="2.1.20"
@@ -86,4 +94,4 @@ jobs:
           echo "KOTLIN_HOME=/opt/kotlinc" >> "$GITHUB_ENV"
           rm -f /tmp/kotlin.zip
       - name: Build Android APK
-        run: bash mobile/build.sh
+        run: bash mobile/build.sh --mode rune --abi arm64-v8a
