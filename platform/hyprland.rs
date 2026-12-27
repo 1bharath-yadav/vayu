@@ -81,6 +81,20 @@ pub fn dispatch(cmd: &str) -> Result<()> {
     }
 }
 
+/// Format the cursor-move dispatcher command (`hl.dsp.cursor.move` for Hyprland >= 0.57 Lua IPC).
+pub fn cursor_move_cmd(x: i32, y: i32) -> String {
+    format!("hl.dsp.cursor.move({{x={x}, y={y}}})")
+}
+
+/// Move the compositor cursor directly to logical `(x, y)` bypassing libinput pointer acceleration.
+/// Uses Lua `hl.dsp.cursor.move` first and falls back to legacy `movecursor x y` for pre-0.57 Hyprland.
+pub fn move_cursor(x: i32, y: i32) -> Result<()> {
+    match dispatch(&cursor_move_cmd(x, y)) {
+        Ok(()) => Ok(()),
+        Err(lua_err) => dispatch(&format!("movecursor {x} {y}")).map_err(|_| lua_err),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct HyprWorkspaceRef {
     #[serde(default)]
@@ -118,14 +132,32 @@ struct HyprActiveWorkspace {
     name: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct HyprMonitorInfo {
+    pub name: String,
+    pub physical_size: (u32, u32),
+    pub logical_size: (u32, u32),
+    pub origin: (i32, i32),
+    pub scale: f32,
+    pub transform: u32,
+}
+
 #[derive(Debug, Deserialize)]
 struct HyprMonitor {
+    #[serde(default)]
+    name: String,
     width: u32,
     height: u32,
+    #[serde(default)]
+    x: i32,
+    #[serde(default)]
+    y: i32,
     #[serde(default)]
     focused: bool,
     #[serde(default = "default_scale")]
     scale: f32,
+    #[serde(default)]
+    transform: u32,
 }
 
 fn default_scale() -> f32 {
@@ -175,14 +207,32 @@ pub fn parse_active_workspace_json(raw: &str) -> Result<Option<String>> {
     Ok(ws.id.map(|id| id.to_string()))
 }
 
+/// Parse `j/monitors` and return full physical/logical metadata for the focused monitor.
+/// Divides by `scale` and swaps logical dimensions when `transform % 2 == 1` (`90°`/`270°`).
+pub fn parse_focused_monitor_info(raw: &str) -> Result<Option<HyprMonitorInfo>> {
+    let monitors: Vec<HyprMonitor> = serde_json::from_str(raw)?;
+    let Some(mon) = monitors.iter().find(|m| m.focused).or_else(|| monitors.first()) else {
+        return Ok(None);
+    };
+    let scale = mon.scale.max(0.1);
+    let mut lw = ((mon.width as f32 / scale).round() as u32).max(1);
+    let mut lh = ((mon.height as f32 / scale).round() as u32).max(1);
+    if mon.transform % 2 == 1 {
+        std::mem::swap(&mut lw, &mut lh);
+    }
+    Ok(Some(HyprMonitorInfo {
+        name: mon.name.clone(),
+        physical_size: (mon.width, mon.height),
+        logical_size: (lw, lh),
+        origin: (mon.x, mon.y),
+        scale,
+        transform: mon.transform,
+    }))
+}
+
 /// Parse `j/monitors` and return `(logical_w, logical_h, scale)` for the focused monitor.
 pub fn parse_focused_monitor_json(raw: &str) -> Result<Option<(u32, u32, f32)>> {
-    let monitors: Vec<HyprMonitor> = serde_json::from_str(raw)?;
-    let m = monitors
-        .iter()
-        .find(|m| m.focused)
-        .or_else(|| monitors.first());
-    Ok(m.map(|mon| (mon.width, mon.height, mon.scale.max(0.1))))
+    Ok(parse_focused_monitor_info(raw)?.map(|m| (m.logical_size.0, m.logical_size.1, m.scale)))
 }
 
 #[cfg(test)]
@@ -258,7 +308,28 @@ mod tests {
         ]"#;
         assert_eq!(
             parse_focused_monitor_json(raw).unwrap(),
-            Some((2560, 1440, 1.25))
+            Some((2048, 1152, 1.25))
         );
+
+        let scaled = r#"[
+            {"name":"DP-1","width":2560,"height":1440,"x":0,"y":0,"scale":1.0,"focused":false,"transform":0},
+            {"name":"eDP-1","width":1920,"height":1080,"x":2560,"y":120,"scale":1.25,"focused":true,"transform":0}
+        ]"#;
+        let info = parse_focused_monitor_info(scaled).unwrap().unwrap();
+        assert_eq!(info.name, "eDP-1");
+        assert_eq!(info.physical_size, (1920, 1080));
+        assert_eq!(info.logical_size, (1536, 864));
+        assert_eq!(info.origin, (2560, 120));
+        assert_eq!(parse_focused_monitor_json(scaled).unwrap(), Some((1536, 864, 1.25)));
+
+        let rotated = r#"[{"name":"DP-2","width":1920,"height":1080,"x":0,"y":0,"scale":1.25,"focused":true,"transform":1}]"#;
+        let rinfo = parse_focused_monitor_info(rotated).unwrap().unwrap();
+        assert_eq!(rinfo.logical_size, (864, 1536));
+    }
+
+    #[test]
+    fn formats_lua_cursor_move_command() {
+        assert_eq!(cursor_move_cmd(768, 432), "hl.dsp.cursor.move({x=768, y=432})");
+        assert_eq!(cursor_move_cmd(0, 0), "hl.dsp.cursor.move({x=0, y=0})");
     }
 }

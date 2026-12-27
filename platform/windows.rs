@@ -1,7 +1,7 @@
 //! Windows backend using `windows-sys` (compile-only stub on non-Windows targets).
 
 use crate::PlatformBackend;
-use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
+use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
 #[derive(Debug, Default)]
 pub struct WindowsBackend;
@@ -22,7 +22,7 @@ impl PlatformBackend for WindowsBackend {
     fn close_window(&self, _id: &str) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn move_window_to_workspace(&self, _id: &str, _ws: &str) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn switch_workspace(&self, _target: &str) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
-    fn capture_frame(&self, _target: CaptureTarget) -> Result<FrameRgba> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
+    fn capture_frame(&self, _target: CaptureTarget) -> Result<CapturedFrame> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn click(&self, _x: i32, _y: i32, _button: MouseButton, _clicks: u8) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn drag(&self, _x1: i32, _y1: i32, _x2: i32, _y2: i32) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
     fn scroll(&self, _x: i32, _y: i32, _dx: i32, _dy: i32) -> Result<()> { Err(VayuError::Unsupported("windows backend unavailable".into())) }
@@ -39,11 +39,45 @@ mod imp {
     use std::mem::size_of;
     use std::ptr::null_mut;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use std::sync::Once;
     use windows_sys::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
-        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC, HGDIOBJ, ReleaseDC,
-        SRCCOPY, SelectObject,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, HBITMAP, HDC,
+        HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SRCCOPY,
+        SelectObject,
     };
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    };
+
+    static DPI_INIT: Once = Once::new();
+
+    fn ensure_per_monitor_dpi() {
+        DPI_INIT.call_once(|| unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        });
+    }
+
+    fn active_monitor_bounds() -> Option<((i32, i32), (u32, u32), f32)> {
+        ensure_per_monitor_dpi();
+        let hwnd = unsafe { GetForegroundWindow() };
+        let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if hmon.is_null() {
+            return None;
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if unsafe { GetMonitorInfoW(hmon, &mut info) } == 0 {
+            return None;
+        }
+        let w = (info.rcMonitor.right - info.rcMonitor.left).max(0) as u32;
+        let h = (info.rcMonitor.bottom - info.rcMonitor.top).max(0) as u32;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let scale = if dpi > 0 { (dpi as f32 / 96.0).max(0.1) } else { 1.0 };
+        Some(((info.rcMonitor.left, info.rcMonitor.top), (w, h), scale))
+    }
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
         KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE,
@@ -127,6 +161,7 @@ mod imp {
     }
 
     fn norm_xy(x: i32, y: i32) -> Result<(i32, i32)> {
+        ensure_per_monitor_dpi();
         let (vx, vy, vw, vh) = unsafe {
             (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
              GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN))
@@ -157,7 +192,8 @@ mod imp {
         })
     }
 
-    fn capture_rect(x: i32, y: i32, w: u32, h: u32) -> Result<FrameRgba> {
+    fn capture_rect(x: i32, y: i32, w: u32, h: u32, scale_factor: f32) -> Result<CapturedFrame> {
+        ensure_per_monitor_dpi();
         if w == 0 || h == 0 { return Err(VayuError::InvalidArgs("capture dimensions must be non-zero".into())); }
         let screen = ScreenDc(unsafe { GetDC(null_mut()) });
         if screen.0.is_null() { return Err(VayuError::Runtime("GetDC failed".into())); }
@@ -184,7 +220,18 @@ mod imp {
         unsafe { SelectObject(mem.0, prev) };
         if lines == 0 { return Err(VayuError::Runtime("GetDIBits failed".into())); }
         for px in pixels.chunks_exact_mut(4) { px.swap(0, 2); px[3] = 255; }
-        Ok(FrameRgba { width: w, height: h, pixels })
+        let s = scale_factor.max(0.1);
+        // Under PER_MONITOR_AWARE_V2, GetMonitorInfoW, BitBlt, and SendInput(VIRTUALDESK)
+        // all operate in physical virtual-desktop pixels, so keep logical_size 1:1 with (w, h)
+        // to avoid double-dividing coordinates on 125%/150%/200% DPI displays.
+        Ok(CapturedFrame {
+            format: vayu_core::PixelFormat::Rgba8,
+            pixels,
+            physical_size: (w, h),
+            logical_size: (w, h),
+            origin: (x, y),
+            scale_factor: s,
+        })
     }
 
     impl PlatformBackend for WindowsBackend {
@@ -221,20 +268,26 @@ mod imp {
             Err(VayuError::Unsupported("Windows virtual desktop switch is not implemented".into()))
         }
 
-        fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba> {
+        fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame> {
+            ensure_per_monitor_dpi();
+            let scale = active_monitor_bounds().map_or(1.0, |(_, _, s)| s);
             match target {
                 CaptureTarget::Screen => {
-                    let (w, h) = self.display_size()?;
-                    capture_rect(0, 0, w, h)
+                    if let Some(((ox, oy), (w, h), s)) = active_monitor_bounds() {
+                        capture_rect(ox, oy, w, h, s)
+                    } else {
+                        let (w, h) = self.display_size()?;
+                        capture_rect(0, 0, w, h, 1.0)
+                    }
                 }
                 CaptureTarget::Window(id) => {
                     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
                     if unsafe { GetWindowRect(parse_hwnd(&id)?, &mut r) } == 0 {
                         return Err(VayuError::NotFound(format!("window {id}")));
                     }
-                    capture_rect(r.left, r.top, (r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32)
+                    capture_rect(r.left, r.top, (r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32, scale)
                 }
-                CaptureTarget::Region { x, y, w, h } => capture_rect(x, y, w, h),
+                CaptureTarget::Region { x, y, w, h } => capture_rect(x, y, w, h, scale),
             }
         }
 
@@ -252,10 +305,14 @@ mod imp {
 
         fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()> {
             let ((nx1, ny1), (nx2, ny2)) = (norm_xy(x1, y1)?, norm_xy(x2, y2)?);
-            send_inputs(&[
+            let res = send_inputs(&[
                 mouse_ev(nx1, ny1, 0, MOVE_ABS), mouse_ev(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
                 mouse_ev(nx2, ny2, 0, MOVE_ABS), mouse_ev(0, 0, 0, MOUSEEVENTF_LEFTUP),
-            ])
+            ]);
+            if res.is_err() {
+                let _ = send_inputs(&[mouse_ev(0, 0, 0, MOUSEEVENTF_LEFTUP)]);
+            }
+            res
         }
 
         fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()> {
@@ -290,6 +347,9 @@ mod imp {
         }
 
         fn display_size(&self) -> Result<(u32, u32)> {
+            if let Some((_, (w, h), _)) = active_monitor_bounds() {
+                return Ok((w, h));
+            }
             let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
             if w <= 0 || h <= 0 { return Err(VayuError::Runtime("GetSystemMetrics returned invalid dimensions".into())); }
             Ok((w as u32, h as u32))

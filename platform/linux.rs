@@ -4,7 +4,7 @@ use crate::{PlatformBackend, hyprland};
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::Command;
-use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
+use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, PixelFormat, Result, VayuError, WindowInfo};
 
 #[derive(Debug, Default)]
 pub struct LinuxBackend;
@@ -55,18 +55,120 @@ impl LinuxBackend {
         Self::run("ydotool", &args, &Self::ydotool_env())?;
         Ok(())
     }
+
+    /// Move pointer in exact logical pixels via Hyprland IPC (avoids ydotool libinput 2x accel drift).
+    fn move_cursor(x: i32, y: i32) -> Result<()> {
+        if hyprland::is_available() {
+            return hyprland::move_cursor(x, y);
+        }
+        Self::ydotool(build_ydotool_move_args(x, y))
+    }
 }
 
 fn s(v: impl ToString) -> String {
     v.to_string()
 }
 
-/// Build `grim` CLI arguments outputting fast uncompressed PNG (`-l 0`) to stdout (`-`).
-pub fn build_grim_args(region: Option<(i32, i32, u32, u32)>) -> Vec<String> {
-    match region {
-        Some((x, y, w, h)) => vec!["-l".into(), "0".into(), "-g".into(), format!("{x},{y} {w}x{h}"), "-".into()],
-        None => vec!["-l".into(), "0".into(), "-".into()],
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrimFormat {
+    Ppm,
+    Png,
+}
+
+/// Build `grim` CLI arguments outputting raw PPM (`-t ppm`) or uncompressed PNG (`-l 0`) to stdout.
+/// Passes `-o <focused_output>` on full-screen captures so multi-monitor coordinates match `display_size()`.
+pub fn build_grim_args(
+    output: Option<&str>,
+    region: Option<(i32, i32, u32, u32)>,
+    format: GrimFormat,
+) -> Vec<String> {
+    let mut args = match format {
+        GrimFormat::Ppm => vec!["-t".into(), "ppm".into()],
+        GrimFormat::Png => vec!["-l".into(), "0".into()],
+    };
+    if let Some((x, y, w, h)) = region {
+        args.extend(["-g".into(), format!("{x},{y} {w}x{h}")]);
+    } else if let Some(name) = output.filter(|s| !s.trim().is_empty()) {
+        args.extend(["-o".into(), name.to_string()]);
     }
+    args.push("-".into());
+    args
+}
+
+/// Pure-Rust binary PPM (`P6`, `maxval == 255`) parser yielding zero-copy `PixelFormat::Rgb8`.
+pub fn parse_ppm_p6(
+    bytes: &[u8],
+    logical_size: (u32, u32),
+    origin: (i32, i32),
+    scale_factor: f32,
+) -> Result<CapturedFrame> {
+    let mut i = 0usize;
+    let next_token = |pos: &mut usize| -> Result<&[u8]> {
+        while *pos < bytes.len() {
+            let b = bytes[*pos];
+            if b.is_ascii_whitespace() {
+                *pos += 1;
+            } else if b == b'#' {
+                while *pos < bytes.len() && bytes[*pos] != b'\n' {
+                    *pos += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let start = *pos;
+        while *pos < bytes.len() && !bytes[*pos].is_ascii_whitespace() && bytes[*pos] != b'#' {
+            *pos += 1;
+        }
+        if *pos == start {
+            return Err(VayuError::Runtime("truncated PPM header".into()));
+        }
+        Ok(&bytes[start..*pos])
+    };
+    let magic = next_token(&mut i)?;
+    if magic != b"P6" {
+        return Err(VayuError::Runtime(format!("unsupported PPM magic: {:?}", String::from_utf8_lossy(magic))));
+    }
+    let parse_u32 = |tok: &[u8], label: &str| -> Result<u32> {
+        std::str::from_utf8(tok)
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|&v| v > 0)
+            .ok_or_else(|| VayuError::Runtime(format!("invalid PPM {label}")))
+    };
+    let w = parse_u32(next_token(&mut i)?, "width")?;
+    let h = parse_u32(next_token(&mut i)?, "height")?;
+    let maxval = parse_u32(next_token(&mut i)?, "maxval")?;
+    if maxval != 255 {
+        return Err(VayuError::Runtime(format!("unsupported PPM maxval {maxval} (expected 255)")));
+    }
+    if i >= bytes.len() || !bytes[i].is_ascii_whitespace() {
+        return Err(VayuError::Runtime("missing whitespace separator before PPM pixel data".into()));
+    }
+    i += 1;
+    let expected = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(3))
+        .ok_or_else(|| VayuError::Runtime("PPM dimensions overflow".into()))?;
+    let rem = bytes.len().saturating_sub(i);
+    if rem != expected {
+        return Err(VayuError::Runtime(format!(
+            "PPM payload length {rem} does not match {w}x{h}x3 ({expected})"
+        )));
+    }
+    let resolved_logical = if logical_size.0 > 0 && logical_size.1 > 0 {
+        logical_size
+    } else {
+        (w, h)
+    };
+    Ok(CapturedFrame {
+        format: PixelFormat::Rgb8,
+        pixels: bytes[i..].to_vec(),
+        physical_size: (w, h),
+        logical_size: resolved_logical,
+        origin,
+        scale_factor: scale_factor.max(0.1),
+    })
 }
 
 /// Build `scrot` CLI arguments outputting PNG to the given path.
@@ -102,6 +204,11 @@ pub fn build_ydotool_click_args(button: MouseButton, clicks: u8) -> Vec<String> 
         MouseButton::Middle => "0xC2",
     };
     vec!["click".into(), "--repeat".into(), s(clicks.max(1)), code.into()]
+}
+
+/// Build `ydotool` wheel args with `--` separator so negative deltas are not parsed as flags.
+pub fn build_ydotool_wheel_args(dx: i32, dy: i32) -> Vec<String> {
+    vec!["mousemove".into(), "--wheel".into(), "--".into(), s(dx), s(dy)]
 }
 
 /// Build `wtype` arguments for a modifier chord plus key.
@@ -149,8 +256,8 @@ pub fn parse_wmctrl_active_ws(raw: &str) -> Option<String> {
     })
 }
 
-/// Decode a PNG byte buffer into 8-bit RGBA `FrameRgba`.
-pub fn decode_png_rgba(bytes: &[u8]) -> Result<FrameRgba> {
+/// Decode a PNG byte buffer into 8-bit RGBA `CapturedFrame`.
+pub fn decode_png_rgba(bytes: &[u8]) -> Result<CapturedFrame> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder
@@ -174,7 +281,7 @@ pub fn decode_png_rgba(bytes: &[u8]) -> Result<FrameRgba> {
         png::ColorType::Grayscale => src.iter().fold(Vec::with_capacity(count * 4), |mut a, &g| { a.extend_from_slice(&[g, g, g, 255]); a }),
         other => return Err(VayuError::Runtime(format!("unsupported PNG color type: {other:?}"))),
     };
-    Ok(FrameRgba { width: info.width, height: info.height, pixels })
+    Ok(CapturedFrame::rgba_identity(info.width, info.height, pixels))
 }
 
 impl PlatformBackend for LinuxBackend {
@@ -184,7 +291,7 @@ impl PlatformBackend for LinuxBackend {
 
     fn capture_method(&self) -> &'static str {
         if Self::has_tool("grim") {
-            "grim"
+            "grim-ppm"
         } else if Self::has_tool("scrot") {
             "scrot"
         } else {
@@ -223,28 +330,58 @@ impl PlatformBackend for LinuxBackend {
         Self::run("wmctrl", &["-s".into(), target.into()], &[]).map(|_| ())
     }
 
-    fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba> {
+    fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame> {
         let region = match target {
             CaptureTarget::Screen => None,
             CaptureTarget::Window(id) => Some(self.window_region(&id)?),
             CaptureTarget::Region { x, y, w, h } => Some((x, y, w, h)),
         };
+        let mon = if hyprland::is_available() {
+            hyprland::request("j/monitors")
+                .ok()
+                .and_then(|raw| hyprland::parse_focused_monitor_info(&raw).ok().flatten())
+        } else {
+            None
+        };
+        let scale = mon.as_ref().map_or(1.0, |m| m.scale);
+        let (logical_size, origin) = match (region, &mon) {
+            (Some((x, y, w, h)), _) => ((w, h), (x, y)),
+            (None, Some(m)) => (m.logical_size, m.origin),
+            (None, None) => ((0, 0), (0, 0)),
+        };
         if Self::has_tool("grim") {
-            return decode_png_rgba(&Self::run("grim", &build_grim_args(region), &[])?);
+            let output_name = mon.as_ref().map(|m| m.name.as_str());
+            if let Ok(ppm) = Self::run("grim", &build_grim_args(output_name, region, GrimFormat::Ppm), &[])
+                && let Ok(frame) = parse_ppm_p6(&ppm, logical_size, origin, scale)
+            {
+                return Ok(frame);
+            }
+            let png = Self::run("grim", &build_grim_args(output_name, region, GrimFormat::Png), &[])?;
+            let mut frame = decode_png_rgba(&png)?;
+            frame.logical_size = if logical_size.0 > 0 && logical_size.1 > 0 {
+                logical_size
+            } else {
+                frame.physical_size
+            };
+            frame.origin = origin;
+            frame.scale_factor = scale;
+            return Ok(frame);
         }
         if Self::has_tool("scrot") {
             let tmp = vayu_core::config::writable_temp_dir().join(format!("vayu-cap-{}.png", std::process::id()));
             let run_res = Self::run("scrot", &build_scrot_args(region, &tmp.to_string_lossy()), &[]);
             let read_res = run_res.and_then(|_| std::fs::read(&tmp).map_err(VayuError::Io));
             let _ = std::fs::remove_file(&tmp);
-            return decode_png_rgba(&read_res?);
+            let mut frame = decode_png_rgba(&read_res?)?;
+            frame.origin = origin;
+            return Ok(frame);
         }
         Err(VayuError::Unsupported("neither `grim` nor `scrot` is installed".into()))
     }
 
     fn click(&self, x: i32, y: i32, button: MouseButton, clicks: u8) -> Result<()> {
         if Self::has_tool("ydotool") {
-            Self::ydotool(build_ydotool_move_args(x, y))?;
+            Self::move_cursor(x, y)?;
             return Self::ydotool(build_ydotool_click_args(button, clicks));
         }
         Self::run("xdotool", &build_xdotool_click_args(x, y, button, clicks), &[])?;
@@ -253,10 +390,12 @@ impl PlatformBackend for LinuxBackend {
 
     fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()> {
         if Self::has_tool("ydotool") {
-            Self::ydotool(build_ydotool_move_args(x1, y1))?;
+            Self::move_cursor(x1, y1)?;
             Self::ydotool(vec!["click".into(), "0x40".into()])?;
-            Self::ydotool(build_ydotool_move_args(x2, y2))?;
-            return Self::ydotool(vec!["click".into(), "0x80".into()]);
+            let move_res = Self::move_cursor(x2, y2);
+            let up_res = Self::ydotool(vec!["click".into(), "0x80".into()]);
+            move_res?;
+            return up_res;
         }
         let args = ["mousemove", &s(x1), &s(y1), "mousedown", "1", "mousemove", &s(x2), &s(y2), "mouseup", "1"]
             .into_iter().map(String::from).collect::<Vec<_>>();
@@ -266,8 +405,8 @@ impl PlatformBackend for LinuxBackend {
 
     fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()> {
         if Self::has_tool("ydotool") {
-            Self::ydotool(build_ydotool_move_args(x, y))?;
-            return Self::ydotool(vec!["mousemove".into(), "--wheel".into(), "-x".into(), s(dx), "-y".into(), s(dy)]);
+            Self::move_cursor(x, y)?;
+            return Self::ydotool(build_ydotool_wheel_args(dx, dy));
         }
         let mut args = vec!["mousemove".into(), s(x), s(y)];
         for (delta, neg_btn, pos_btn) in [(dy, "4", "5"), (dx, "6", "7")] {
@@ -318,12 +457,24 @@ mod tests {
 
     #[test]
     fn builds_capture_and_input_args() {
-        assert_eq!(build_grim_args(None), vec!["-l", "0", "-"]);
-        assert_eq!(build_grim_args(Some((10, 20, 300, 200))), vec!["-l", "0", "-g", "10,20 300x200", "-"]);
+        assert_eq!(build_grim_args(Some("eDP-1"), None, GrimFormat::Ppm), vec!["-t", "ppm", "-o", "eDP-1", "-"]);
+        assert_eq!(build_grim_args(None, None, GrimFormat::Png), vec!["-l", "0", "-"]);
+        assert_eq!(build_grim_args(Some("eDP-1"), Some((10, 20, 300, 200)), GrimFormat::Ppm), vec!["-t", "ppm", "-g", "10,20 300x200", "-"]);
         assert_eq!(build_scrot_args(Some((1, 2, 3, 4)), "/tmp/a.png"), vec!["-o", "-a", "1,2,3,4", "/tmp/a.png"]);
+
+        let mut ppm = b"P6\n# comment\n2 2\n255\n".to_vec();
+        ppm.extend_from_slice(&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]);
+        let parsed = parse_ppm_p6(&ppm, (2, 2), (10, 20), 1.25).unwrap();
+        assert_eq!(parsed.format, PixelFormat::Rgb8);
+        assert_eq!(parsed.physical_size, (2, 2));
+        assert_eq!(parsed.origin, (10, 20));
+        assert_eq!(parsed.scale_factor, 1.25);
+        assert!(parse_ppm_p6(b"P5\n1 1\n255\n\x00", (1, 1), (0, 0), 1.0).is_err());
+        assert!(parse_ppm_p6(b"P6\n2 2\n255\n\x00\x01", (2, 2), (0, 0), 1.0).is_err());
         assert_eq!(build_xdotool_click_args(100, 200, MouseButton::Right, 2), vec!["mousemove", "100", "200", "click", "--repeat", "2", "3"]);
         assert_eq!(build_ydotool_move_args(5, 9), vec!["mousemove", "--absolute", "-x", "5", "-y", "9"]);
         assert_eq!(build_ydotool_click_args(MouseButton::Middle, 1), vec!["click", "--repeat", "1", "0xC2"]);
+        assert_eq!(build_ydotool_wheel_args(0, -3), vec!["mousemove", "--wheel", "--", "0", "-3"]);
         assert_eq!(build_wtype_combo_args(&["ctrl", "shift"], "c"), vec!["-M", "ctrl", "-M", "shift", "-k", "c", "-m", "shift", "-m", "ctrl"]);
     }
 
@@ -342,6 +493,6 @@ mod tests {
             enc.write_header().expect("header").write_image_data(&[255, 0, 12, 3, 45, 250]).expect("pixels");
         }
         let frame = decode_png_rgba(&buf).expect("decode");
-        assert_eq!((frame.width, frame.height, frame.pixels), (2, 1, vec![255, 0, 12, 255, 3, 45, 250, 255]));
+        assert_eq!((frame.width(), frame.height(), frame.pixels), (2, 1, vec![255, 0, 12, 255, 3, 45, 250, 255]));
     }
 }

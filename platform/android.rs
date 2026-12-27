@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 use vayu_core::env::has_binary;
-use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
+use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
 const FAST_AX_ADDR: &str = "127.0.0.1:7880";
 
@@ -60,6 +60,12 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "list_jobs",
     "get_job",
     "cancel_job",
+    "live_status",
+    "live_start",
+    "live_stop",
+    "get_live_config",
+    "set_live_config",
+    "set_api_key",
 ];
 
 /// Return true if `method` is allowed over the Android bubble channel.
@@ -223,8 +229,38 @@ impl AndroidBackend {
         )))
     }
 
+    /// Parse raw Android `screencap` output validating `PIXEL_FORMAT_RGBA_8888 (1)` and
+    /// header length `12` (pre-Android-11) or `16` (Android 11+ / HyperOS / colorspace).
+    pub fn parse_raw_screencap(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+        if bytes.len() < 16 {
+            return Err(VayuError::Runtime("raw screencap output too short".into()));
+        }
+        let w = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let h = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+        let fmt = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        if fmt != 1 || w == 0 || h == 0 {
+            return Err(VayuError::Runtime(format!(
+                "unsupported raw screencap header w={w} h={h} fmt={fmt}"
+            )));
+        }
+        let pixel_len = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| VayuError::Runtime("raw screencap dimensions overflow".into()))?;
+        let header_len = bytes
+            .len()
+            .checked_sub(pixel_len)
+            .ok_or_else(|| VayuError::Runtime("truncated raw screencap payload".into()))?;
+        if header_len != 12 && header_len != 16 {
+            return Err(VayuError::Runtime(format!(
+                "unexpected raw screencap header length {header_len} (expected 12 or 16)"
+            )));
+        }
+        Ok((w, h, bytes[header_len..].to_vec()))
+    }
+
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    fn decode_png(bytes: &[u8]) -> Result<FrameRgba> {
+    fn decode_png(bytes: &[u8]) -> Result<CapturedFrame> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         let mut reader = decoder
@@ -252,15 +288,11 @@ impl AndroidBackend {
                 )));
             }
         };
-        Ok(FrameRgba {
-            width: info.width,
-            height: info.height,
-            pixels,
-        })
+        Ok(CapturedFrame::rgba_identity(info.width, info.height, pixels))
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    fn decode_png(_bytes: &[u8]) -> Result<FrameRgba> {
+    fn decode_png(_bytes: &[u8]) -> Result<CapturedFrame> {
         Self::unsupported("decode_png")
     }
 
@@ -388,22 +420,6 @@ impl AndroidBackend {
         cmds
     }
 
-    fn crop_frame(frame: FrameRgba, x: i32, y: i32, w: u32, h: u32) -> FrameRgba {
-        let x0 = x.max(0) as u32;
-        let y0 = y.max(0) as u32;
-        let cw = w.min(frame.width.saturating_sub(x0));
-        let ch = h.min(frame.height.saturating_sub(y0));
-        if cw == 0 || ch == 0 {
-            return frame;
-        }
-        let mut pixels = Vec::with_capacity((cw * ch * 4) as usize);
-        for row in y0..(y0 + ch) {
-            let start = ((row * frame.width + x0) * 4) as usize;
-            let end = start + (cw * 4) as usize;
-            pixels.extend_from_slice(&frame.pixels[start..end]);
-        }
-        FrameRgba { width: cw, height: ch, pixels }
-    }
 }
 
 impl PlatformBackend for AndroidBackend {
@@ -412,16 +428,24 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn capture_method(&self) -> &'static str {
-        if Self::self_adb_connected() {
-            "self-adb"
-        } else if Self::find_rish().is_some() {
-            "shizuku-rish"
-        } else if Self::has_tool("su") {
-            "root-su"
-        } else if Self::has_tool("sh") {
-            "direct-sh"
+        if self.capture_transport().is_some() {
+            "screencap-raw"
         } else {
             "unavailable"
+        }
+    }
+
+    fn capture_transport(&self) -> Option<&'static str> {
+        if Self::self_adb_connected() {
+            Some("self-adb")
+        } else if Self::find_rish().is_some() {
+            Some("shizuku-rish")
+        } else if Self::has_tool("su") {
+            Some("root-su")
+        } else if Self::has_tool("sh") {
+            Some("direct-sh")
+        } else {
+            None
         }
     }
 
@@ -449,17 +473,28 @@ impl PlatformBackend for AndroidBackend {
         Self::unsupported("switch_workspace")
     }
 
-    fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba> {
-        let png_bytes = Self::run_android_cmd("screencap -p")?;
-        if !png_bytes.starts_with(b"\x89PNG") {
-            return Err(VayuError::Unsupported(
-                "screen capture returned non-PNG output (pair Self-ADB in Vayu Device tab or export Shizuku `rish`)"
-                    .into(),
-            ));
+    fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame> {
+        if let CaptureTarget::Window(id) = &target {
+            return Err(VayuError::Unsupported(format!(
+                "Android window capture by id '{id}' is unsupported; use screen or --cell/region"
+            )));
         }
-        let frame = Self::decode_png(&png_bytes)?;
+        let frame = if let Ok(raw) = Self::run_android_cmd("screencap")
+            && let Ok((w, h, pixels)) = Self::parse_raw_screencap(&raw)
+        {
+            CapturedFrame::rgba_identity(w, h, pixels)
+        } else {
+            let png_bytes = Self::run_android_cmd("screencap -p")?;
+            if !png_bytes.starts_with(b"\x89PNG") {
+                return Err(VayuError::Unsupported(
+                    "screen capture returned non-PNG output (pair Self-ADB in Vayu Device tab or export Shizuku `rish`)"
+                        .into(),
+                ));
+            }
+            Self::decode_png(&png_bytes)?
+        };
         match target {
-            CaptureTarget::Region { x, y, w, h } => Ok(Self::crop_frame(frame, x, y, w, h)),
+            CaptureTarget::Region { x, y, w, h } => frame.crop_region(x, y, w, h),
             _ => Ok(frame),
         }
     }
@@ -521,6 +556,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_android_raw_screencap_12_and_16_byte_headers() {
+        let px = [10u8, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255, 100, 110, 120, 255];
+        let mut h12 = Vec::new();
+        h12.extend_from_slice(&2u32.to_le_bytes());
+        h12.extend_from_slice(&2u32.to_le_bytes());
+        h12.extend_from_slice(&1u32.to_le_bytes());
+        h12.extend_from_slice(&px);
+        let (w, h, out12) = AndroidBackend::parse_raw_screencap(&h12).unwrap();
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(out12, px);
+
+        let mut h16 = Vec::new();
+        h16.extend_from_slice(&2u32.to_le_bytes());
+        h16.extend_from_slice(&2u32.to_le_bytes());
+        h16.extend_from_slice(&1u32.to_le_bytes());
+        h16.extend_from_slice(&0u32.to_le_bytes()); // colorspace
+        h16.extend_from_slice(&px);
+        let (_, _, out16) = AndroidBackend::parse_raw_screencap(&h16).unwrap();
+        assert_eq!(out16, px);
+
+        // Wrong format rejected.
+        let mut bad_fmt = h16.clone();
+        bad_fmt[8] = 2;
+        assert!(AndroidBackend::parse_raw_screencap(&bad_fmt).is_err());
+        // Truncated payload rejected.
+        assert!(AndroidBackend::parse_raw_screencap(&h16[..h16.len() - 1]).is_err());
+        assert!(AndroidBackend::parse_raw_screencap(&h12[..h12.len() - 4]).is_err());
+        // Unexpected header length (e.g. 20 bytes) rejected.
+        let mut h20 = vec![0u8; 4];
+        h20.extend_from_slice(&h16);
+        assert!(AndroidBackend::parse_raw_screencap(&h20).is_err());
+    }
+
+    #[test]
     fn bubble_allowlist_accepts_only_expected_methods() {
         for m in [
             "state",
@@ -562,6 +631,12 @@ mod tests {
             "list_jobs",
             "get_job",
             "cancel_job",
+            "live_status",
+            "live_start",
+            "live_stop",
+            "get_live_config",
+            "set_live_config",
+            "set_api_key",
         ] {
             assert!(is_bubble_method_allowed(m), "expected `{m}` allowed");
         }

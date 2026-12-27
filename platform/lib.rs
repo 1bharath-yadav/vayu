@@ -1,7 +1,7 @@
 //! Cross-platform automation backend trait, factory, mock, and platform adapters.
 
 use std::sync::Mutex;
-use vayu_core::{CaptureTarget, FrameRgba, MouseButton, Result, VayuError, WindowInfo};
+use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
 pub mod android;
 pub mod hyprland;
@@ -11,9 +11,9 @@ pub mod windows;
 
 pub use android::{AndroidBackend, BUBBLE_ALLOWLIST_METHODS, is_bubble_method_allowed};
 pub use hyprland::{
-    dispatch as hyprland_dispatch, is_available as hyprland_available,
-    parse_active_workspace_json, parse_clients_json, request as hyprland_request,
-    socket_path as hyprland_socket_path,
+    HyprMonitorInfo, dispatch as hyprland_dispatch, is_available as hyprland_available,
+    parse_active_workspace_json, parse_clients_json, parse_focused_monitor_info,
+    request as hyprland_request, socket_path as hyprland_socket_path,
 };
 #[cfg(target_os = "linux")]
 pub use linux::LinuxBackend;
@@ -22,9 +22,13 @@ pub use windows::WindowsBackend;
 /// Thin, synchronous platform contract implemented by each OS adapter.
 pub trait PlatformBackend: Send + Sync {
     fn name(&self) -> &'static str;
-    /// Active screenshot transport used by this platform backend (reported by `vayu observe`).
+    /// Active screenshot format/method used by this platform backend (reported by `vayu observe`).
     fn capture_method(&self) -> &'static str {
         "native"
+    }
+    /// Optional privilege/IPC transport (e.g. Android `self-adb`, `shizuku-rish`, `root-su`).
+    fn capture_transport(&self) -> Option<&'static str> {
+        None
     }
     fn list_windows(&self) -> Result<Vec<WindowInfo>>;
     fn active_workspace(&self) -> Result<Option<String>>;
@@ -32,7 +36,7 @@ pub trait PlatformBackend: Send + Sync {
     fn close_window(&self, id: &str) -> Result<()>;
     fn move_window_to_workspace(&self, id: &str, ws: &str) -> Result<()>;
     fn switch_workspace(&self, target: &str) -> Result<()>;
-    fn capture_frame(&self, target: CaptureTarget) -> Result<FrameRgba>;
+    fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame>;
     fn click(&self, x: i32, y: i32, button: MouseButton, clicks: u8) -> Result<()>;
     fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()>;
     fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()>;
@@ -94,7 +98,7 @@ impl PlatformBackend for UnsupportedBackend {
     fn switch_workspace(&self, _target: &str) -> Result<()> {
         Err(VayuError::Unsupported("no backend for this OS".into()))
     }
-    fn capture_frame(&self, _target: CaptureTarget) -> Result<FrameRgba> {
+    fn capture_frame(&self, _target: CaptureTarget) -> Result<CapturedFrame> {
         Err(VayuError::Unsupported("no backend for this OS".into()))
     }
     fn click(&self, _x: i32, _y: i32, _button: MouseButton, _clicks: u8) -> Result<()> {
@@ -224,13 +228,13 @@ impl PlatformBackend for MockBackend {
         Ok(())
     }
 
-    fn capture_frame(&self, _target: CaptureTarget) -> Result<FrameRgba> {
+    fn capture_frame(&self, _target: CaptureTarget) -> Result<CapturedFrame> {
         self.record("capture_frame".into());
-        Ok(FrameRgba {
-            width: 2,
-            height: 2,
-            pixels: vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255, 0, 0, 255, 255],
-        })
+        Ok(CapturedFrame::rgba_identity(
+            2,
+            2,
+            vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255, 0, 0, 255, 255],
+        ))
     }
 
     fn click(&self, x: i32, y: i32, button: MouseButton, clicks: u8) -> Result<()> {
