@@ -383,7 +383,6 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
                 }),
         );
         let mut activity = col().w_full().min_w(0.0).gap(5.0)
-            .child(crate::opencode_anim::indeterminate_bar(s.now, accent()))
             .child(status_row);
         if !s.live_thought.trim().is_empty() {
             let tail: String = s.live_thought.trim().chars().rev().take(160).collect::<String>().chars().rev().collect();

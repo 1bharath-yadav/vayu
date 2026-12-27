@@ -3,6 +3,7 @@
 use rqrr::PreparedImage;
 
 /// Decodes the first QR symbol from an 8-bit grayscale (`YUV` Y-plane) buffer.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn decode_qr_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || luma.len() < width.saturating_mul(height) {
         return None;

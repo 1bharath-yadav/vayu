@@ -89,7 +89,7 @@ fn render_code_block(lang: &str, code: String, key_id: String) -> El {
                         }),
                 ),
         )
-        .child(el().w_full().min_w(0.0).px(12.0).py(10.0).child(lbl(code, 12.4, text_col()).wrap().w_full()))
+        .child(el().w_full().min_w(0.0).px(12.0).py(10.0).child(crate::code_highlight::render_highlighted_code(lang, &code)))
 }
 
 fn strip_inline_md(s: &str) -> String {

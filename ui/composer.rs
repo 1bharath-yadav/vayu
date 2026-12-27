@@ -306,43 +306,22 @@ fn trigger_dictation(st: &mut DesktopState) {
     });
 }
 
-/// Unified Speech / Live button synced with the floating bubble voice flow:
-/// uses live WebSocket when compiled with `live-ws`, otherwise opens the hands-free
-/// Speech overlay backed by the same `speech_send` STT → agent → TTS loop.
+/// Always opens the bottom Live Dock and targets the Live WebSocket model directly
+/// (never silently falls back to the turn-based agent CLI loop).
 fn trigger_live_speech(st: &mut DesktopState) {
     st.composer_popover = ComposerPopover::None;
-    crate::call_mode::play_cue(st, "listen");
-    if st.live_feature_ws {
-        if st.live_running {
-            st.send_rpc(RpcCmd::LiveStop);
-        } else {
-            st.overlays.call_mode_open = true;
-            st.send_rpc(RpcCmd::LiveStart);
-        }
-        return;
-    }
     st.overlays.call_mode_open = true;
-    if !st.voice_busy {
-        st.voice_busy = true;
-        st.voice_status = "Listening…".into();
-        #[cfg(target_os = "android")]
-        {
-            let pay = serde_json::json!({
-                "target": "speech_send",
-                "lang": if st.prefs.voice_lang.is_empty() { "en-US" } else { st.prefs.voice_lang.as_str() },
-            }).to_string();
-            let _ = crate::android_jni::dispatch_android_cmd("voice_listen", &pay);
-        }
-        #[cfg(not(target_os = "android"))]
-        st.send_rpc(RpcCmd::VoiceListen {
-            target: "speech_send".into(),
-            stt_provider: st.prefs.stt_provider.clone(),
-            stt_model: st.prefs.stt_model.clone(),
-            lang: st.prefs.voice_lang.clone(),
-            sarvam_key: st.prefs.sarvam_key.clone(),
-            seconds: 6,
-        });
+    st.send_rpc(RpcCmd::GetLiveConfig);
+    play_cue_safe(st, "listen");
+    if st.live_running {
+        st.send_rpc(RpcCmd::LiveStop);
+    } else {
+        st.send_rpc(RpcCmd::LiveStart);
     }
+}
+
+fn play_cue_safe(st: &DesktopState, cue: &str) {
+    crate::call_mode::play_cue(st, cue);
 }
 
 /// Complete composer block: optional quote/chips, two-row rounded card, selector strip, and anchored popovers.

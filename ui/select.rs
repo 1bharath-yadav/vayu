@@ -86,6 +86,20 @@ fn apply_select_value(st: &mut DesktopState, id: &str, val: &str) {
             st.prefs.vad_provider = val.into();
             st.prefs.save();
         }
+        "live-model" => {
+            if !st.live_config.is_object() {
+                st.live_config = serde_json::json!({});
+            }
+            if let Some(m) = st.live_config.as_object_mut() {
+                m.insert("model".into(), serde_json::Value::String(val.into()));
+            }
+            st.live_edits.insert("model".into(), rune::TextEdit::new(val));
+            st.send_rpc(RpcCmd::SaveLiveConfig(st.live_config.clone()));
+            if st.live_running {
+                st.send_rpc(RpcCmd::LiveStop);
+                st.send_rpc(RpcCmd::LiveStart);
+            }
+        }
         "safe-gate" => {
             st.send_rpc(RpcCmd::SaveAppConfig(serde_json::json!({ "gate": { "mode": val } })));
         }

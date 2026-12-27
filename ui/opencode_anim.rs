@@ -8,7 +8,7 @@
 
 use rune::{Color, El, col, el, row};
 
-use crate::theme::{accent, lbl, lbl_b, muted, surface_alt, text_col, white};
+use crate::theme::{accent, lbl, lbl_b, muted, text_col, white};
 
 const RADAR_SPAN: i32 = 5;
 const RADAR_LOOP_SEC: f64 = 1.8;
@@ -97,29 +97,6 @@ pub fn shimmer_label(text: &str, now: f64, size: f32, base: Color, bright: Color
         r = r.child(lbl_b(ch.to_string(), size, c));
     }
     r
-}
-
-/// OpenCode `progress.css` indeterminate sweeping track (`35%` pill across `1.3 s` ease-in-out).
-pub fn indeterminate_bar(now: f64, color: Color) -> El {
-    let raw = frac(now / 1.3);
-    // Ease-in-out cubic matching CSS `ease-in-out`.
-    let eased = if raw < 0.5 {
-        4.0 * raw * raw * raw
-    } else {
-        1.0 - (-2.0 * raw + 2.0).powi(3) / 2.0
-    };
-    let seg = 0.32_f32;
-    let lead = (eased as f32) * (1.0 - seg);
-    let trail = (1.0 - seg - lead).max(0.0);
-    row()
-        .w_full()
-        .h(2.0)
-        .radius(1.0)
-        .fill(surface_alt())
-        .clip_x()
-        .child(el().grow(lead.max(0.001)).h(2.0))
-        .child(el().grow(seg).h(2.0).radius(1.0).fill(color))
-        .child(el().grow(trail.max(0.001)).h(2.0))
 }
 
 /// OpenCode `typewriter.css` `1.0 s` step-end blinking streaming cursor (`│`).

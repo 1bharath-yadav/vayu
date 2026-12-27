@@ -13,6 +13,7 @@ mod artifacts_view;
 mod call_mode;
 mod chat_render;
 mod chat_view;
+mod code_highlight;
 mod components;
 mod composer;
 mod composer_cards;
@@ -45,6 +46,7 @@ mod settings_orchestration;
 mod settings_panes;
 mod settings_search;
 mod settings_setup;
+mod state_actions;
 mod settings_swarm;
 mod settings_view;
 mod settings_voice;
@@ -194,7 +196,7 @@ pub fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
     }
     if s.overlays.call_mode_open {
         root = root.child(
-            el().pin(Some(safe_left), Some(safe_top), Some(safe_right), Some(pad_bottom))
+            el().pin(Some(safe_left), None, Some(safe_right), Some(pad_bottom))
                 .child(call_mode::render_call_mode(s)),
         );
     }
