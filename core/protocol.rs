@@ -343,6 +343,10 @@ pub enum HudEvent {
         summary: String,
         reason: String,
     },
+    ConfirmResolved {
+        req_id: String,
+        approved: bool,
+    },
 }
 
 #[cfg(test)]
@@ -388,6 +392,13 @@ mod tests {
                     reason: "matched risk pattern".into(),
                 },
                 "confirm_request",
+            ),
+            (
+                HudEvent::ConfirmResolved {
+                    req_id: "r1".into(),
+                    approved: true,
+                },
+                "confirm_resolved",
             ),
             (
                 HudEvent::LiveTranscript {

@@ -66,6 +66,10 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "get_live_config",
     "set_live_config",
     "set_api_key",
+    "get_system_info",
+    "check_readiness",
+    "search_sessions",
+    "update_project",
 ];
 
 /// Return true if `method` is allowed over the Android bubble channel.

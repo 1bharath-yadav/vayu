@@ -48,6 +48,7 @@ pub struct DaemonState {
     pub suspend_ack_seq: u64,
     pub pending_suspend_acks: HashMap<u64, oneshot::Sender<()>>,
     pub pending_confirms: HashMap<String, oneshot::Sender<bool>>,
+    pub readiness_cache: Option<Value>,
     pub live_running: bool,
     pub live_zoom_bounds: Option<[f32; 4]>,
     pub live_stop_tx: Option<oneshot::Sender<()>>,
@@ -81,6 +82,7 @@ impl DaemonState {
             suspend_ack_seq: 0,
             pending_suspend_acks: HashMap::new(),
             pending_confirms: HashMap::new(),
+            readiness_cache: None,
             live_running: false,
             live_zoom_bounds: None,
             live_stop_tx: None,
@@ -1339,6 +1341,8 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             } else {
                 false
             };
+            // Always broadcast ConfirmResolved so HUD and main window both dismiss the prompt.
+            let _ = state.tx.send(HudEvent::ConfirmResolved { req_id: req_id.clone(), approved });
             RpcResponse::ok(&req.id, json!({ "ok": true, "req_id": req_id, "approved": approved, "matched": matched }))
         }
         "live_status" => RpcResponse::ok(&req.id, crate::live_runner::live_status_json(state)),
@@ -1383,11 +1387,47 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             out["status"] = json!(vayu_core::config::api_key_status(name));
             RpcResponse::ok(&req.id, out)
         }
+        "get_system_info" => RpcResponse::ok(
+            &req.id,
+            crate::sys_rpc::system_info_json(&state.cfg, state.platform.name()),
+        ),
+        "check_readiness" => {
+            let refresh = req.params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            if !refresh && let Some(cached) = &state.readiness_cache {
+                return RpcResponse::ok(&req.id, cached.clone());
+            }
+            let res = crate::sys_rpc::probe_readiness(&state.cfg);
+            state.readiness_cache = Some(res.clone());
+            RpcResponse::ok(&req.id, res)
+        }
+        "get_app_config" => RpcResponse::ok(&req.id, crate::sys_rpc::app_config_json(&state.cfg)),
+        "set_app_config" => {
+            let mut next = state.cfg.clone();
+            if let Err(e) = crate::sys_rpc::apply_app_config_patch(&mut next, &req.params) {
+                return RpcResponse::err(&req.id, e.code(), e.to_string(), None);
+            }
+            if let Err(e) = next.save() {
+                return RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None);
+            }
+            state.cfg = next;
+            let mut out = crate::sys_rpc::app_config_json(&state.cfg);
+            out["saved"] = json!(true);
+            RpcResponse::ok(&req.id, out)
+        }
+        "get_autostart" => RpcResponse::ok(&req.id, crate::sys_rpc::get_autostart_json()),
+        "set_autostart" => {
+            let enabled = req.params.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+            match crate::sys_rpc::set_autostart(enabled) {
+                Ok(v) => RpcResponse::ok(&req.id, v),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "export_config" => RpcResponse::ok(&req.id, crate::sys_rpc::export_redacted_config_json(&state.cfg)),
         other => RpcResponse::err(
             &req.id,
             "unknown_method",
             format!("unknown RPC method '{other}'"),
-            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, swarm_link, windows, safety_check".into()),
+            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, get_system_info, check_readiness, get_app_config, set_app_config, get_autostart, set_autostart, export_config, swarm_link, windows, safety_check".into()),
         ),
     }
 }
@@ -1586,6 +1626,35 @@ async fn handle_stream<R, W>(
                         "timed_out": timed_out,
                     }),
                 )
+            };
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "check_readiness" {
+            let refresh = req.params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            let (token_ok, cached, cfg_clone) = {
+                let st = state.lock().await;
+                (
+                    verify_token(&st.cfg, req.token.as_deref()),
+                    if refresh { None } else { st.readiness_cache.clone() },
+                    st.cfg.clone(),
+                )
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else if let Some(c) = cached {
+                RpcResponse::ok(&req.id, c)
+            } else {
+                // Probe external tools off the RPC lock so vayu.sock stays responsive.
+                let probed = tokio::task::spawn_blocking(move || crate::sys_rpc::probe_readiness(&cfg_clone))
+                    .await
+                    .unwrap_or_else(|e| json!({ "checks": [], "error": e.to_string() }));
+                let mut st = state.lock().await;
+                st.readiness_cache = Some(probed.clone());
+                RpcResponse::ok(&req.id, probed)
             };
             if write_json_line(&mut writer, &resp).await.is_err() {
                 break;

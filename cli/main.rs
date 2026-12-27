@@ -19,6 +19,7 @@ mod live_runner;
 mod reflex;
 mod sessions;
 mod skills;
+mod sys_rpc;
 mod voice_io;
 
 use std::path::PathBuf;
