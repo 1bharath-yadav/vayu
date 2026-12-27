@@ -68,18 +68,9 @@ fn render_header(s: &DesktopState) -> El {
                 .on_press(|st: &mut DesktopState| { st.chat_mode = "swarm".into(); }),
         );
 
-    row()
-        .w_full()
-        .h(56.0)
-        .px(18.0)
+    let right_actions = row()
         .center_y()
-        .gap(10.0)
-        .child(
-            icon_btn("toggle-sidebar", &IC_MENU, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
-                st.sidebar_open = !st.sidebar_open;
-            }),
-        )
-        .child(el().grow(1.0).center().child(toggle))
+        .gap(6.0)
         .child(if !s.active_session_id.is_empty() {
             let sid = s.active_session_id.clone();
             let next_pin = !s.active_session_pinned;
@@ -98,6 +89,29 @@ fn render_header(s: &DesktopState) -> El {
                 st.chat_mode = "chat".into();
                 st.send_rpc(RpcCmd::NewSession { project_id: st.active_project_id.clone() });
             }),
+        );
+
+    // Pin order in Rune is `(left, top, right, bottom)`: toggle sits at exact 50% regardless of right icon count.
+    el().w_full()
+        .h(56.0)
+        .child(
+            el().pin(Some(18.0), Some(0.0), Some(18.0), Some(0.0))
+                .center()
+                .child(toggle),
+        )
+        .child(
+            el().pin(Some(18.0), Some(0.0), None, Some(0.0))
+                .center_y()
+                .child(
+                    icon_btn("toggle-sidebar", &IC_MENU, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                        st.sidebar_open = !st.sidebar_open;
+                    }),
+                ),
+        )
+        .child(
+            el().pin(None, Some(0.0), Some(18.0), Some(0.0))
+                .center_y()
+                .child(right_actions),
         )
 }
 
