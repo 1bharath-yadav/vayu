@@ -42,7 +42,7 @@ vayu setup --claude --codex --opencode --models --check
 ## Windows Perception & Voice Stack
 
 - **Perception (Hybrid AX + Vision):** First queries active top-level window via cached Win32 **UI Automation** (`ax-win-uia`), skipping screenshot/OCR on dense native apps. On sparse trees (Electron, Chromium, games) or unlabeled controls, captures GDI pixels and fuses OCR/VLM via asymmetric `IoMin`/`IoU` merge (`hybrid(ax-win-uia+tesseract-tsv)`). Pass `--no-ax` to force pure vision. Fallback OCR: `tesseract`, `rapidocr-uv` (DirectML/CPU), `llama-mtmd-vlm` (Vulkan/DirectML/CPU), `raw-grid`. No `oa-openvino`.
-- **Voice:** `sherpa-onnx` primary, `openai-http` (LAN/local Speaches/Phonon), `silero-vad`, `moonshine`, `sarvam`, optional `whisper-cli`.
+- **Voice:** `sherpa-onnx` primary, native `ollama` (`/api/show` + `/v1/audio/{transcriptions,speech}`), `silero-vad`, `moonshine`, `sarvam`, optional `whisper-cli`.
 
 ## Windows Shortcuts (Prefer Over Clicking)
 

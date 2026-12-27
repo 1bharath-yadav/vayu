@@ -77,7 +77,8 @@ pub trait PlatformBackend: Send + Sync {
 
 ### 3.3 Unified Voice FSM (`core/fsm.rs` + `voice/`)
 - Strict 6-state validated FSM (`IDLE`, `LISTENING`, `RECORDING`, `PROCESSING`, `SPEAKING`, `ERROR`) with `phase`, `ducked`, `turn_id`, monotonic `seq`, and explicit `transition()` error rejection on illegal jumps (fixing `omarchy-automation`'s ad-hoc state writes structurally at the type level).
-- Providers: `sherpa-onnx` (primary cross-platform STT + TTS + VAD: Parakeet/Whisper int8, Kokoro-82M, Piper `te_IN`), `openai-http` (single `/v1/audio/speech` client for Speaches, Phonon, Ollama audio, or LAN daemons), `sarvam` (Telugu + English codemix cloud), `termux-api` (Android fallback), and optional `whisper-cli`, plus Unicode/Indic-safe `strip_markdown_for_tts()` & `is_speakable_text()`. (`hex` removed from `vayu` as heavy/Linux-only.)
+- Providers: `sherpa-onnx` (primary cross-platform STT + TTS + VAD: Parakeet/Whisper int8, Kokoro-82M 54 voices, Piper/VITS), native `ollama` (`GET /api/tags` + `POST /api/show` capability discovery, `/v1/audio/{transcriptions,speech}` with streaming WAV header patching), `sarvam` (Telugu + English codemix cloud), and optional `whisper-cli`, plus Unicode/Indic-safe `strip_markdown_for_tts()` & `is_speakable_text()`. Android uses native `SpeechRecognizer` / `TextToSpeech` by default (`termux-api` STT/TTS and `hex` removed).
+- Runtime flags, voices, presets, and model imports (`.tar.bz2`/`.onnx`, `.gguf`/`safetensors`/`Modelfile`, GGML `.bin`) live inside dedicated Inference Artifacts (`sherpa-onnx-studio`, `ollama-studio`, `whisper-cpp-studio`).
 
 ### 3.4 Perception (`perception/`)
 - Pure-Rust fast CPU primitives: `tile_hashes()` (SHA-free fast FNV-1a 32×32 tiles), `dirty_tiles()`, `compute_dhash()`, `render_ascii_map()` (`A1..H8` grid cells), and neighbor enrichment.
@@ -87,13 +88,11 @@ pub trait PlatformBackend: Send + Sync {
 - Firstmate-inspired atomic JSON worker registry (`~/.local/state/vayu/swarm.json`), `SwarmBackend` trait with **Herdr** (protocol 22 `herdr.sock` liveness check, dedicated `vayu-swarm` workspace, `events.subscribe` AF_UNIX push wait, `agent.view.set/clear`) and **tmux** fallback, plus **worktree** helper (`treehouse` when `treehouse.toml` present, else `git worktree`).
 - Tracks `last_status`, `status_since`, `last_transition`, and `stalled` (`>= 300s`).
 
-### 3.6 Rune Desktop Overlay (`ui/`)
-- Uses `anomalyco/rune` (pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`) with lean features (`default-features = false`, `full-runtime`, `text-full`, `icons`, `svg`, `x11`, `headless`, `cpu-boot`, `retained-paint`, `png`, `embedded-fonts`, `tooling`).
-- Transparent, click-through always-on-top overlay displaying:
-  - Active parent orb + state label (bright text with subtle dim sweeping shimmer while `PROCESSING`).
-  - Symmetrical child swarm nodes when `workers.len() > 0` with animated lightning bolt pulses on `swarm_link` events.
-  - Hide/show toggle (`hud_hidden`).
-- Headless self-verification via Rune's built-in `--snap <out.png>` flag (no compositor required).
+### 3.6 Rune Desktop App & Overlay HUD (`ui/`)
+- Single-process `anomalyco/rune` app (`vayu-ui`, pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`, with `dbus` for native `StatusNotifierItem` close-to-tray using a transparent 64×64 Chakra `IconPixmap`).
+- Live **System / Black / White** theming (`ui/theme.rs`, persisted in `UiPrefs.theme`, following `cx.system_dark()` when set to `system`).
+- Edge-hugging draggable floating HUD (`OverlayInput::Regions`, tight `76×76` idle orb box that snaps/moves to any edge or corner and persists `(hud_x, hud_y)`), with quadrant-aware text pill placement (top-center → below, top-right → down-left, bottom-left → up-right), symmetrical swarm wings with lightning link pulses, and live mic RMS dBFS capsule waveforms (`HudEvent::Level`).
+- Headless self-verification via Rune's built-in `--snap <out.png>` (supports `--tab` and `--theme white|black|system`).
 
 ### 3.7 Android Floating Bubble (`mobile/`)
 - Zero-Gradle, minimal Kotlin APK (`dev.vayu.bubble`) built directly with `kotlinc` + `aapt2` + `d8` + `apksigner` against `android-33` (~250 KB APK).

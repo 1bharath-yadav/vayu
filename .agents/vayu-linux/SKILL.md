@@ -35,15 +35,19 @@ vayu swarm view <id> <name> [--clear] [title] [body]
 vayu swarm stop <id> [--force]
 vayu swarm link <from> <to>             # Pulse lightning arc on vayu-ui HUD
 
-# Linux setup integrations
+# Packaged systemd user daemon (AUR / .deb)
+systemctl --user enable --now vayu.service
+
+# Manual setup integrations (non-packaged installs)
 vayu setup --systemd --hypr
 ```
 
 ## Linux Perception & Voice Stack
 
 - **Standalone perception:** `grim -l 0` (`~79 ms` `--raw --dhash`), `tesseract` (`OMP_THREAD_LIMIT=1`), `rapidocr-uv`, and `llama-mtmd-vlm` (`--deep`). `vayu` does not delegate to external `oa`.
-- **Voice:** `sherpa-onnx` primary (Kokoro-82M, Piper, Parakeet, Whisper int8), `silero-vad`, `openai-http` (Speaches/Phonon/LAN), `sarvam`, optional `whisper-cli` (`--provider whisper`). `hex` is removed.
-- **Desktop Overlay HUD:** `vayu-ui` (Rune `wlr-layer-shell` on Wayland, override-redirect on X11). Controlled via `vayu hud status|listen|stop|show|hide|toggle`.
+- **Voice:** `sherpa-onnx` primary (Kokoro-82M 54 voices, Piper/VITS, Parakeet, Whisper int8), native `ollama` (`/api/show` capability + live voices, `/v1/audio/{transcriptions,speech}`), `silero-vad`, `sarvam`, optional `whisper-cli` (`--provider whisper`). `hex` is removed.
+- **Inference Artifacts:** Configure runtime flags, voices, presets, and model imports (`.tar.bz2`/`.onnx`, `.gguf`/`safetensors`/`Modelfile`, GGML `.bin`) in `sherpa-onnx-studio`, `ollama-studio`, or `whisper-cpp-studio`.
+- **Desktop App & Overlay HUD:** `vayu-ui` (single-process Rune desktop app + close-to-tray Chakra indicator + edge-hugging draggable `wlr-layer-shell` HUD with adaptive pill placement + `System`/`Black`/`White` themes). Controlled via `vayu hud status|listen|stop|show|hide|toggle`.
 - **Agents:** `omp`, `codex`, `claude`, and `opencode` are all supported locally.
 
 ## Linux Shortcuts (Prefer Over Clicking)

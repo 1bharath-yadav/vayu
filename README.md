@@ -11,10 +11,10 @@ Every source file sits at most **3 levels deep** from the repository root (flat 
 | `core/` | Unified config (`config.toml`), TOON/JSON AXI formatter, safety gate policy, strict 6-state voice FSM, NDJSON RPC/event protocol |
 | `platform/` | Single `PlatformBackend` trait with adapters for Linux (Hyprland fast-path + generic Wayland/X11), Windows (`windows-sys`), and Android bridge |
 | `perception/` | Pure-Rust screen diff (`tile_hashes`, `dirty_tiles`), perceptual `dhash`, `A1..H8` ASCII layout map, neighbor enrichment |
-| `voice/` | Cross-platform voice adapters (`sherpa-onnx` primary, `openai-http` for Speaches/Phonon/Ollama, `sarvam` Telugu codemix, `termux-api`, optional `whisper-cli`), Unicode/Indic TTS filter |
+| `voice/` | Cross-platform voice adapters (`sherpa-onnx` primary, native `ollama` via `/api/show` + `/v1/audio/{transcriptions,speech}`, `sarvam` Telugu codemix, optional `whisper-cli`; Android uses native STT/TTS), Unicode/Indic TTS filter |
 | `swarm/` | Atomic JSON fleet registry, `herdr` (protocol 22 workspace + AF_UNIX push events) / `tmux` backends, `treehouse` / `git worktree` isolation |
 | `cli/` | Unified `vayu` binary: AXI commands + NDJSON Unix/TCP daemon hub (serving both desktop UI and Android bubble) |
-| `ui/` | Standalone `anomalyco/rune` GPU-rendered transparent overlay HUD (headless `--snap` verifiable) |
+| `ui/` | Standalone `anomalyco/rune` desktop app & edge-hugging draggable overlay HUD (`System`/`Black`/`White` themes, live dBFS waveform, close-to-tray Chakra indicator, headless `--snap` verifiable) |
 | `mobile/` | Zero-Gradle Kotlin floating bubble APK (`dev.vayu.bubble`) using `SYSTEM_ALERT_WINDOW`, verified on Waydroid |
 
 ## Quick Start
