@@ -45,6 +45,8 @@ class BubbleService : Service() {
         private const val CHANNEL_ID = "vayu_bubble_channel"
         private const val NOTIF_ID = 7878
         internal const val TRANSCRIPT_WAIT_MS = 3000L
+        @Volatile var isRunning: Boolean = false
+        @Volatile var instance: BubbleService? = null
     }
 
     internal val mainHandler = Handler(Looper.getMainLooper())
@@ -63,7 +65,7 @@ class BubbleService : Service() {
     private var menuRow: LinearLayout? = null
     internal var toggleBtn: TextView? = null
 
-    internal var endpoint: String = DaemonClient.DEFAULT_ENDPOINT
+    internal var endpoint: String = ""
     internal var token: String = ""
     private var runtimeId: String = "codex"
     private var menuOpen: Boolean = false
@@ -91,10 +93,12 @@ class BubbleService : Service() {
             return
         }
         voiceEngine = VoiceEngine(this)
-        LocalBridgeServer.ensureStarted(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         attachOverlay()
         startPolling()
+        instance = this
+        isRunning = true
+        VayuAndroidBridge.emitEvent("bubble_state", "{\"active\":true,\"can_draw\":true}")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -106,7 +110,7 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         stopDuplex(notifyDaemon = false)
-        LocalBridgeServer.stopIfOwned()
+        instance = null
         voiceEngine?.shutdown()
         voiceEngine = null
         executor?.shutdownNow()
@@ -114,17 +118,47 @@ class BubbleService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         rootView?.let { v -> runCatching { windowManager?.removeView(v) } }
         rootView = null
+        isRunning = false
+        VayuAndroidBridge.emitEvent("bubble_state", "{\"active\":false}")
         super.onDestroy()
     }
 
-    internal fun prefs() = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-    internal fun activeAgent(): String = prefs().getString(MainActivity.KEY_RUNTIME, runtimeId) ?: runtimeId
+    /** Pushed by the Rune app (`VayuAndroidBridge` `"bubble_sync"`) so the HUD stays coupled to app state. */
+    fun syncFromApp(ep: String?, tok: String?, voice: String?, workerCount: Int?) {
+        if (!ep.isNullOrBlank()) endpoint = ep
+        if (!tok.isNullOrEmpty()) token = tok
+        mainHandler.post {
+            if (!duplexActive && !voice.isNullOrBlank()) {
+                val vs = voice.lowercase()
+                val orbState = when {
+                    vs.contains("listen") || vs.contains("record") -> "listening"
+                    vs.contains("speak") -> "speaking"
+                    vs.contains("process") || vs.contains("think") -> "thinking"
+                    vs.contains("wait") -> "waiting"
+                    vs.contains("error") -> "error"
+                    else -> "standby"
+                }
+                orbView?.setState(orbState)
+            }
+            if (workerCount != null) {
+                if (workerCount > 0) {
+                    workerBadge?.visibility = View.VISIBLE
+                    workerBadge?.text = workerCount.toString()
+                } else {
+                    workerBadge?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    internal fun prefs() = getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
+    internal fun activeAgent(): String = prefs().getString(VayuPrefs.KEY_RUNTIME, runtimeId) ?: runtimeId
     internal fun activeTts(): String {
-        val raw = prefs().getString(MainActivity.KEY_TTS, "android") ?: "android"
+        val raw = prefs().getString(VayuPrefs.KEY_TTS, "android") ?: "android"
         return if (raw == "termux") "android" else raw
     }
-    internal fun activeLang(): String = prefs().getString(MainActivity.KEY_LANG, "te-IN") ?: "te-IN"
-    internal fun activeSarvamKey(): String = prefs().getString(MainActivity.KEY_SARVAM_KEY, "") ?: ""
+    internal fun activeLang(): String = prefs().getString(VayuPrefs.KEY_LANG, "te-IN") ?: "te-IN"
+    internal fun activeSarvamKey(): String = prefs().getString(VayuPrefs.KEY_SARVAM_KEY, "") ?: ""
 
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -132,10 +166,15 @@ class BubbleService : Service() {
             val ch = NotificationChannel(CHANNEL_ID, "Vayu Bubble", NotificationManager.IMPORTANCE_LOW)
             mgr.createNotificationChannel(ch)
         }
+        val launchIntent = (packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent().setClassName(packageName, "dev.rune.RuneActivity")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra("from_bubble", true)
+        }
         val pi = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, MainActivity::class.java).putExtra("from_bubble", true),
+            launchIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -413,7 +452,14 @@ class BubbleService : Service() {
     private fun startPolling() {
         executor = Executors.newSingleThreadScheduledExecutor().also { exec ->
             exec.scheduleWithFixedDelay({
-                val snap = DaemonClient.send(endpoint, "state", token, "poll")
+                val sp = prefs()
+                val liveEp = sp.getString(VayuPrefs.KEY_ENDPOINT, "")?.trim().orEmpty()
+                val liveTok = sp.getString(VayuPrefs.KEY_TOKEN, "")?.trim().orEmpty()
+                // Stay passively synced to the Rune app until paired — never spam local 127.0.0.1:7878.
+                if (liveEp.isEmpty() || liveTok.isEmpty()) return@scheduleWithFixedDelay
+                endpoint = liveEp
+                token = liveTok
+                val snap = DaemonClient.send(liveEp, "state", liveTok, "poll")
                 mainHandler.post {
                     lastSnapshot = snap
                     if (liveModeActive && snap.online) {

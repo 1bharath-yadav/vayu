@@ -14,7 +14,7 @@ class AdbPairReceiver : BroadcastReceiver() {
             ?.filter { it.isDigit() }
             .orEmpty()
 
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
         val pairPort = prefs.getInt(SelfAdbPairManager.PREF_PAIR_PORT, 0)
         val connectPort = prefs.getInt(SelfAdbPairManager.PREF_CONNECT_PORT, 0)
         SelfAdbPairManager.stop(context)

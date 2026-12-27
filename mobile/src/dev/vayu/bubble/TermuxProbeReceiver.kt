@@ -21,7 +21,7 @@ class TermuxProbeReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
         val bundle = intent.getBundleExtra("result") ?: return
         val internalErr = bundle.getInt("err", Activity.RESULT_OK)
         val exitCode = bundle.getInt("exitCode", -1)
@@ -119,7 +119,7 @@ class TermuxProbeReceiver : BroadcastReceiver() {
 
             val adbOk = json.optBoolean("adb_ok", false)
             prefs.edit()
-                .putStringSet(MainActivity.KEY_SETUP_INSTALLED, installedRuntimes)
+                .putStringSet(VayuPrefs.KEY_SETUP_INSTALLED, installedRuntimes)
                 .putStringSet(KEY_INSTALLED_MODELS, installedModels)
                 .putStringSet(KEY_OLLAMA_TAGS, ollama)
                 .putBoolean(KEY_ADB_OK, adbOk)

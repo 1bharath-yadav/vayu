@@ -50,9 +50,13 @@ internal fun BubbleService.startDuplex() {
         return
     }
     val p = prefs()
-    val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-    val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
-    LocalBridgeServer.ensureStarted(this)
+    val liveEndpoint = p.getString(VayuPrefs.KEY_ENDPOINT, endpoint)?.trim().orEmpty()
+    val liveToken = p.getString(VayuPrefs.KEY_TOKEN, token)?.trim().orEmpty()
+    if (liveEndpoint.isEmpty() || liveToken.isEmpty()) {
+        orbView?.setState("error")
+        updateCard(user = "", reply = "Pair with your computer in Vayu app first.")
+        return
+    }
     duplexActive = true
     toggleBtn?.text = "Stop"
     orbView?.setState("thinking")
@@ -114,8 +118,8 @@ internal fun BubbleService.stopDuplex(notifyDaemon: Boolean) {
     animateHide(cardView)
     if (notifyDaemon) {
         val p = prefs()
-        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-        val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
+        val liveEndpoint = p.getString(VayuPrefs.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+        val liveToken = p.getString(VayuPrefs.KEY_TOKEN, token) ?: token
         executor?.execute {
             if (wasLive) {
                 DaemonClient.liveStop(liveEndpoint, liveToken)
@@ -128,10 +132,6 @@ internal fun BubbleService.stopDuplex(notifyDaemon: Boolean) {
 internal fun BubbleService.scheduleDuplexReopen(delayMs: Long) {
     pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
     if (!duplexActive) return
-    if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
-        stopDuplex(notifyDaemon = true)
-        return
-    }
     val reopen = Runnable {
         if (duplexActive && pendingVoiceFlush == null) startDuplexListen()
     }
@@ -141,10 +141,6 @@ internal fun BubbleService.scheduleDuplexReopen(delayMs: Long) {
 
 internal fun BubbleService.startDuplexListen() {
     if (!duplexActive) return
-    if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
-        stopDuplex(notifyDaemon = true)
-        return
-    }
     pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
     pendingReopenListen = null
     orbView?.setState("listening")
@@ -188,7 +184,7 @@ internal fun BubbleService.startDuplexListen() {
                 toggleBtn?.text = "Start"
                 return@post
             }
-            // Never auto-stop on transient silence/client/server/busy errors; retry until Stop or 15 min idle.
+            // Never auto-stop on transient silence/client/server/busy errors; retry until Stop.
             if (pendingVoiceFlush == null) {
                 val isSilence = code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!isSilence) {
@@ -238,9 +234,14 @@ internal fun BubbleService.scheduleFlush() {
 
 internal fun BubbleService.dispatchPrompt(prompt: String) {
     val p = prefs()
-    val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-    val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
-    val liveProjectId = p.getString(MainActivity.KEY_ACTIVE_PROJECT, "").orEmpty()
+    val liveEndpoint = p.getString(VayuPrefs.KEY_ENDPOINT, endpoint)?.trim().orEmpty()
+    val liveToken = p.getString(VayuPrefs.KEY_TOKEN, token)?.trim().orEmpty()
+    if (liveEndpoint.isEmpty() || liveToken.isEmpty()) {
+        orbView?.setState("error")
+        updateCard(reply = "Pair with your computer in Vayu app first.", waveColor = null)
+        return
+    }
+    val liveProjectId = p.getString(VayuPrefs.KEY_ACTIVE_PROJECT, "").orEmpty()
     val agent = activeAgent()
     orbView?.setState("thinking")
     updateCard(user = prompt, reply = "", waveColor = UiPalette.mint, pulse = true)
@@ -276,9 +277,9 @@ internal fun BubbleService.dispatchPrompt(prompt: String) {
 internal fun BubbleService.speakReply(text: String, onDone: () -> Unit) {
     val p = prefs()
     val tts = activeTts()
-    val model = p.getString(MainActivity.KEY_TTS_MODEL, null)
+    val model = p.getString(VayuPrefs.KEY_TTS_MODEL, null)
     val lang = activeLang()
-    val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+    val liveEndpoint = p.getString(VayuPrefs.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
     val daemonHost = DaemonClient.parseHostPort(liveEndpoint)?.first ?: "127.0.0.1"
     voiceEngine?.speakConfigured(
         text = text.take(400),

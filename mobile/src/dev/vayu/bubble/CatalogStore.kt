@@ -63,7 +63,7 @@ object CatalogStore {
 
     /** Refresh catalog from CDN (respects ETag + 24h TTL unless `force = true`). Returns true if updated. */
     fun refresh(context: Context, force: Boolean = false): Boolean {
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
         val last = prefs.getLong(PREF_CHECKED, 0L)
         if (!force && runtimes.isNotEmpty() && System.currentTimeMillis() - last < TTL_MS) {
             return false

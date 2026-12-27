@@ -36,7 +36,7 @@ object SelfAdbPairManager {
     fun startListening(context: Context) {
         val appCtx = context.applicationContext
         stop(appCtx)
-        val prefs = appCtx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = appCtx.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
         prefs.edit().remove(PREF_PAIR_PORT).remove(PREF_CONNECT_PORT).apply()
 
         val mgr = appCtx.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
@@ -84,7 +84,7 @@ object SelfAdbPairManager {
                     override fun onServiceResolved(resolved: NsdServiceInfo) {
                         val port = resolved.port
                         if (port <= 0) return
-                        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                        val prefs = context.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
                         if (isPairing) {
                             prefs.edit().putInt(PREF_PAIR_PORT, port).apply()
                             postNotification(context, "Pairing found (:$port)", "Enter the 6-digit code")

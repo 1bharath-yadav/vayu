@@ -478,6 +478,10 @@ object DaemonClient {
         token: String,
         timeoutMs: Int = 65_000,
         projectId: String = "",
+        dotId: String = "",
+        graceMs: Long = 0L,
+        jobId: String = "",
+        uiPlugin: String = "",
     ): DaemonPromptResult {
         val parsed = parseHostPort(endpoint)
             ?: return DaemonPromptResult(
@@ -498,6 +502,10 @@ object DaemonClient {
                     put("text", text)
                     if (agent.isNotBlank()) put("agent", agent)
                     if (projectId.isNotBlank()) put("project_id", projectId)
+                    if (dotId.isNotBlank()) put("dot_id", dotId)
+                    if (graceMs > 0L) put("grace_ms", graceMs)
+                    if (jobId.isNotBlank()) put("job_id", jobId)
+                    if (uiPlugin.isNotBlank()) put("ui_plugin", uiPlugin)
                     put("timeout_sec", (timeoutMs / 1000).coerceIn(5, 300))
                 }
                 val payload = JSONObject().apply {
@@ -614,6 +622,18 @@ object DaemonClient {
                 false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_start failed" })
             }
         }.getOrElse { false to (it.message ?: "live_start error") }
+    }
+
+    fun cancelGrace(endpoint: String, token: String, jobId: String): Boolean {
+        val raw = rpcLine(endpoint, "cancel_grace", token, "cancel-grace", JSONObject().put("job_id", jobId)) ?: return false
+        return runCatching { JSONObject(raw.first).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    fun confirmReply(endpoint: String, token: String, reqId: String, confirmId: String?, approved: Boolean, deviceId: String = "android"): Boolean {
+        val p = JSONObject().put("req_id", reqId).put("approved", approved).put("device_id", deviceId)
+        if (!confirmId.isNullOrBlank()) p.put("confirm_id", confirmId)
+        val raw = rpcLine(endpoint, "confirm_reply", token, "confirm-reply", p) ?: return false
+        return runCatching { JSONObject(raw.first).optBoolean("ok", false) }.getOrDefault(false)
     }
 
     fun liveStop(endpoint: String, token: String): Pair<Boolean, String> {

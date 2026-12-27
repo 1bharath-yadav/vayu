@@ -294,6 +294,7 @@ class VoiceEngine(private val context: Context) : TextToSpeech.OnInitListener {
         onErrorCode: ((Int, String) -> Unit)? = null,
         onPartial: ((String) -> Unit)? = null,
         onRms: ((Float) -> Unit)? = null,
+        retriesLeft: Int = 1,
     ) {
         if (!isSttAvailable()) {
             val msg = "No Android SpeechRecognizer service on this device."
@@ -320,6 +321,14 @@ class VoiceEngine(private val context: Context) : TextToSpeech.OnInitListener {
             override fun onError(error: Int) {
                 if (settled || recognizer !== rec) return
                 settled = true
+                if ((error == 11 || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) && retriesLeft > 0) {
+                    mainHandler.postDelayed({
+                        if (recognizer === rec) {
+                            startListeningAndroid(langTag, onResult, onStatus, onErrorCode, onPartial, onRms, retriesLeft - 1)
+                        }
+                    }, 260L)
+                    return
+                }
                 val label = sttErrorLabel(error)
                 if (onErrorCode != null) onErrorCode(error, label) else onStatus(label)
             }
@@ -381,6 +390,7 @@ class VoiceEngine(private val context: Context) : TextToSpeech.OnInitListener {
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error"
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mic permission denied"
             SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Language pack unavailable"
+            11 -> "Speech service disconnected — try again"
             else -> "Mic error ($code)"
         }
     }
