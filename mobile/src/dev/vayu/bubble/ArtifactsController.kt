@@ -267,13 +267,13 @@ internal fun MainActivity.fetchArtifactFormats(art: ArtifactItem) {
             }
             return@execute
         }
-        var finalJob: JobItem? = job
+        var finalJob: JobItem = job
         val deadline = System.currentTimeMillis() + 30_000L
-        while (finalJob?.status == "running" && System.currentTimeMillis() < deadline) {
+        while (finalJob.status == "running" && System.currentTimeMillis() < deadline) {
             runCatching { Thread.sleep(220L) }
             finalJob = ArtifactClient.getJob(endpoint, token, job.id) ?: finalJob
         }
-        val parsed = if (finalJob?.status == "done") {
+        val parsed = if (finalJob.status == "done") {
             val raw = finalJob.logs.joinToString("\n").trim()
             runCatching { JSONObject(raw) }.getOrNull()
                 ?: Regex("\\{[\\s\\S]*\\}").find(raw)?.value?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -291,9 +291,7 @@ internal fun MainActivity.fetchArtifactFormats(art: ArtifactItem) {
                 }
                 ytFormatsError = ""
             } else {
-                ytFormatsError = finalJob?.logs?.lastOrNull()
-                    ?: finalJob?.statusLine
-                    ?: "Format probe failed."
+                ytFormatsError = finalJob.logs.lastOrNull() ?: finalJob.statusLine
             }
             selectTab("artifacts")
         }

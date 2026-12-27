@@ -44,38 +44,38 @@ class BubbleService : Service() {
         const val EXTRA_RUNTIME = "runtime"
         private const val CHANNEL_ID = "vayu_bubble_channel"
         private const val NOTIF_ID = 7878
-        private const val TRANSCRIPT_WAIT_MS = 3000L
+        internal const val TRANSCRIPT_WAIT_MS = 3000L
     }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var executor: ScheduledExecutorService? = null
-    private var voiceEngine: VoiceEngine? = null
+    internal val mainHandler = Handler(Looper.getMainLooper())
+    internal var executor: ScheduledExecutorService? = null
+    internal var voiceEngine: VoiceEngine? = null
     private var windowManager: WindowManager? = null
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
-    private var orbView: ChakraOrbView? = null
+    internal var orbView: ChakraOrbView? = null
     private var workerBadge: TextView? = null
-    private var cardView: LinearLayout? = null
-    private var waveRow: LinearLayout? = null
-    private var waveView: VoiceWaveView? = null
-    private var userText: TextView? = null
-    private var replyText: TextView? = null
+    internal var cardView: LinearLayout? = null
+    internal var waveRow: LinearLayout? = null
+    internal var waveView: VoiceWaveView? = null
+    internal var userText: TextView? = null
+    internal var replyText: TextView? = null
     private var menuRow: LinearLayout? = null
-    private var toggleBtn: TextView? = null
+    internal var toggleBtn: TextView? = null
 
-    private var endpoint: String = DaemonClient.DEFAULT_ENDPOINT
-    private var token: String = ""
+    internal var endpoint: String = DaemonClient.DEFAULT_ENDPOINT
+    internal var token: String = ""
     private var runtimeId: String = "codex"
     private var menuOpen: Boolean = false
-    private var duplexActive: Boolean = false
-    private var liveModeActive: Boolean = false
-    private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
-    private val pendingVoiceParts = mutableListOf<String>()
-    private var pendingVoiceFlush: Runnable? = null
-    private var pendingReopenListen: Runnable? = null
-    private var lastSpeechActivityMs: Long = 0L
-    private var duplexRetryMs: Long = 500L
-    private var consecutiveErrors: Int = 0
+    internal var duplexActive: Boolean = false
+    internal var liveModeActive: Boolean = false
+    internal var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
+    internal val pendingVoiceParts = mutableListOf<String>()
+    internal var pendingVoiceFlush: Runnable? = null
+    internal var pendingReopenListen: Runnable? = null
+    internal var lastSpeechActivityMs: Long = 0L
+    internal var duplexRetryMs: Long = 500L
+    internal var consecutiveErrors: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -117,14 +117,14 @@ class BubbleService : Service() {
         super.onDestroy()
     }
 
-    private fun prefs() = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-    private fun activeAgent(): String = prefs().getString(MainActivity.KEY_RUNTIME, runtimeId) ?: runtimeId
-    private fun activeTts(): String {
+    internal fun prefs() = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+    internal fun activeAgent(): String = prefs().getString(MainActivity.KEY_RUNTIME, runtimeId) ?: runtimeId
+    internal fun activeTts(): String {
         val raw = prefs().getString(MainActivity.KEY_TTS, "android") ?: "android"
         return if (raw == "termux") "android" else raw
     }
-    private fun activeLang(): String = prefs().getString(MainActivity.KEY_LANG, "te-IN") ?: "te-IN"
-    private fun activeSarvamKey(): String = prefs().getString(MainActivity.KEY_SARVAM_KEY, "") ?: ""
+    internal fun activeLang(): String = prefs().getString(MainActivity.KEY_LANG, "te-IN") ?: "te-IN"
+    internal fun activeSarvamKey(): String = prefs().getString(MainActivity.KEY_SARVAM_KEY, "") ?: ""
 
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -360,7 +360,7 @@ class BubbleService : Service() {
         refreshLayout()
     }
 
-    private fun animateHide(view: View?) {
+    internal fun animateHide(view: View?) {
         if (view == null || view.visibility == View.GONE) return
         view.animate().cancel()
         view.animate()
@@ -383,7 +383,7 @@ class BubbleService : Service() {
         if (open) animateShow(menuRow) else animateHide(menuRow)
     }
 
-    private fun updateCard(user: String? = null, reply: String? = null, waveColor: Int? = null, pulse: Boolean = false) {
+    internal fun updateCard(user: String? = null, reply: String? = null, waveColor: Int? = null, pulse: Boolean = false) {
         if (user != null) {
             userText?.text = user
             userText?.visibility = if (user.isNotBlank()) View.VISIBLE else View.GONE
@@ -408,269 +408,6 @@ class BubbleService : Service() {
             waveRow?.visibility = View.GONE
             animateHide(cardView)
         }
-    }
-
-    private fun cancelPendingVoice() {
-        pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
-        pendingVoiceFlush = null
-        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
-        pendingReopenListen = null
-        pendingVoiceParts.clear()
-    }
-
-    private fun startDuplex() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-        ) {
-            orbView?.setState("error")
-            updateCard(user = "", reply = "Grant mic permission in Vayu app.")
-            return
-        }
-        val p = prefs()
-        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-        val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
-        LocalBridgeServer.ensureStarted(this)
-        duplexActive = true
-        toggleBtn?.text = "Stop"
-        orbView?.setState("thinking")
-        executor?.execute {
-            val cfg = DaemonClient.fetchLiveConfig(liveEndpoint, liveToken)
-            val gemStatus = cfg?.keys?.optString("GEMINI_API_KEY", "unset").orEmpty()
-            val ovStatus = cfg?.keys?.optString("VAYU_LIVE_API_KEY", "unset").orEmpty()
-            val hasKey = gemStatus != "unset" && gemStatus.isNotBlank() || ovStatus != "unset" && ovStatus.isNotBlank()
-            if (cfg != null && cfg.featureLiveWs && (hasKey || cfg.running)) {
-                val (ok, msg) = DaemonClient.liveStart(liveEndpoint, liveToken)
-                mainHandler.post {
-                    if (!duplexActive) return@post
-                    if (ok) {
-                        liveModeActive = true
-                        orbView?.setState("listening")
-                        updateCard(user = "", reply = msg, waveColor = UiPalette.green, pulse = true)
-                    } else {
-                        duplexActive = false
-                        liveModeActive = false
-                        toggleBtn?.text = "Start"
-                        orbView?.setState("error")
-                        updateCard(user = "", reply = msg, waveColor = null)
-                    }
-                }
-                return@execute
-            }
-            mainHandler.post {
-                if (!duplexActive) return@post
-                if (voiceEngine?.isSttAvailable() != true) {
-                    duplexActive = false
-                    toggleBtn?.text = "Start"
-                    orbView?.setState("error")
-                    updateCard(user = "", reply = "SpeechRecognizer unavailable.")
-                    return@post
-                }
-                liveModeActive = false
-                lastSpeechActivityMs = System.currentTimeMillis()
-                duplexRetryMs = 500L
-                startDuplexListen()
-            }
-        }
-    }
-
-    private fun stopDuplex(notifyDaemon: Boolean) {
-        val wasLive = liveModeActive
-        duplexActive = false
-        liveModeActive = false
-        cancelPendingVoice()
-        voiceEngine?.stopListening()
-        voiceEngine?.stopSpeaking()
-        orbView?.setState("standby")
-        waveView?.stop()
-        waveRow?.visibility = View.GONE
-        toggleBtn?.text = "Start"
-        userText?.text = ""
-        userText?.visibility = View.GONE
-        replyText?.text = ""
-        replyText?.visibility = View.GONE
-        animateHide(cardView)
-        if (notifyDaemon) {
-            val p = prefs()
-            val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-            val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
-            executor?.execute {
-                if (wasLive) {
-                    DaemonClient.liveStop(liveEndpoint, liveToken)
-                }
-                DaemonClient.send(liveEndpoint, "stop", liveToken, "bubble-stop", agent = activeAgent())
-            }
-        }
-    }
-
-    private fun scheduleDuplexReopen(delayMs: Long) {
-        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
-        if (!duplexActive) return
-        if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
-            stopDuplex(notifyDaemon = true)
-            return
-        }
-        val reopen = Runnable {
-            if (duplexActive && pendingVoiceFlush == null) startDuplexListen()
-        }
-        pendingReopenListen = reopen
-        mainHandler.postDelayed(reopen, delayMs)
-    }
-
-    private fun startDuplexListen() {
-        if (!duplexActive) return
-        if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
-            stopDuplex(notifyDaemon = true)
-            return
-        }
-        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
-        pendingReopenListen = null
-        orbView?.setState("listening")
-        if (pendingVoiceParts.isEmpty()) {
-            // Orb alone communicates listening state; keep text pill hidden until words arrive.
-            updateCard(user = "", reply = "", waveColor = null)
-        }
-        val lang = activeLang()
-        voiceEngine?.startListeningAndroid(
-            lang,
-            onResult = { heard -> mainHandler.post {
-                if (!duplexActive) return@post
-                lastSpeechActivityMs = System.currentTimeMillis()
-                duplexRetryMs = 500L
-                consecutiveErrors = 0
-                val lower = heard.trim().lowercase()
-                if (lower in setOf("stop", "cancel", "abort", "exit")) {
-                    stopDuplex(notifyDaemon = true)
-                    return@post
-                }
-                pendingVoiceParts.add(heard.trim())
-                scheduleFlush()
-                val reopen = Runnable {
-                    if (duplexActive && pendingVoiceFlush != null) startDuplexListen()
-                }
-                pendingReopenListen = reopen
-                mainHandler.postDelayed(reopen, 450L)
-            }},
-            onStatus = { status -> mainHandler.post {
-                if (duplexActive && status == "Listening…") {
-                    duplexRetryMs = 500L
-                    consecutiveErrors = 0
-                }
-            }},
-            onErrorCode = { code, label -> mainHandler.post {
-                if (!duplexActive) return@post
-                if (VoiceEngine.isFatalSttError(code)) {
-                    orbView?.setState("error")
-                    updateCard(reply = label)
-                    duplexActive = false
-                    toggleBtn?.text = "Start"
-                    return@post
-                }
-                // Never auto-stop on transient silence/client/server/busy errors; retry until Stop or 15 min idle.
-                if (pendingVoiceFlush == null) {
-                    val isSilence = code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    if (!isSilence) {
-                        consecutiveErrors += 1
-                        if (consecutiveErrors >= 3) {
-                            orbView?.setState("error")
-                            updateCard(reply = label)
-                        }
-                    } else {
-                        consecutiveErrors = 0
-                    }
-                    val wait = duplexRetryMs
-                    duplexRetryMs = (duplexRetryMs * 3L / 2L).coerceAtMost(2000L)
-                    scheduleDuplexReopen(wait)
-                }
-            }},
-            onPartial = { partial -> mainHandler.post {
-                if (!duplexActive) return@post
-                lastSpeechActivityMs = System.currentTimeMillis()
-                duplexRetryMs = 500L
-                consecutiveErrors = 0
-                val combined = (pendingVoiceParts + partial).joinToString(" ")
-                updateCard(user = combined, waveColor = UiPalette.green, pulse = false)
-                if (pendingVoiceFlush != null) scheduleFlush()
-            }},
-            onRms = { db ->
-                orbView?.setRmsDb(db)
-                waveView?.setRmsDb(db)
-            },
-        )
-    }
-
-    private fun scheduleFlush() {
-        pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
-        val combined = pendingVoiceParts.joinToString(" ")
-        orbView?.setState("waiting")
-        updateCard(user = combined, reply = "", waveColor = UiPalette.mint, pulse = true)
-        val flush = Runnable {
-            val prompt = pendingVoiceParts.joinToString(" ").trim()
-            cancelPendingVoice()
-            voiceEngine?.stopListening()
-            if (prompt.isNotEmpty()) dispatchPrompt(prompt)
-        }
-        pendingVoiceFlush = flush
-        mainHandler.postDelayed(flush, TRANSCRIPT_WAIT_MS)
-    }
-
-    private fun dispatchPrompt(prompt: String) {
-        val p = prefs()
-        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-        val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
-        val liveProjectId = p.getString(MainActivity.KEY_ACTIVE_PROJECT, "").orEmpty()
-        val agent = activeAgent()
-        orbView?.setState("thinking")
-        updateCard(user = prompt, reply = "", waveColor = UiPalette.mint, pulse = true)
-        executor?.execute {
-            val res = DaemonClient.sendPrompt(liveEndpoint, prompt, agent, liveToken, projectId = liveProjectId)
-            mainHandler.post {
-                if (res.snapshot.online) lastSnapshot = res.snapshot
-                if (res.ok) {
-                    orbView?.setState("speaking")
-                    updateCard(user = prompt, reply = res.reply.take(280), waveColor = UiPalette.accent, pulse = true)
-                    speakReply(res.reply) {
-                        mainHandler.postDelayed({
-                            if (duplexActive) {
-                                lastSpeechActivityMs = System.currentTimeMillis()
-                                startDuplexListen()
-                            } else {
-                                orbView?.setState("standby")
-                                updateCard(user = "", reply = "", waveColor = null)
-                            }
-                        }, 350L)
-                    }
-                } else {
-                    orbView?.setState("error")
-                    updateCard(user = prompt, reply = res.reply.take(220), waveColor = null)
-                    if (duplexActive) {
-                        mainHandler.postDelayed({ if (duplexActive) startDuplexListen() }, 1500L)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun speakReply(text: String, onDone: () -> Unit) {
-        val p = prefs()
-        val tts = activeTts()
-        val model = p.getString(MainActivity.KEY_TTS_MODEL, null)
-        val lang = activeLang()
-        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
-        val daemonHost = DaemonClient.parseHostPort(liveEndpoint)?.first ?: "127.0.0.1"
-        voiceEngine?.speakConfigured(
-            text = text.take(400),
-            provider = tts,
-            model = model,
-            langTag = lang,
-            sarvamKey = activeSarvamKey(),
-            daemonHost = daemonHost,
-            onStatus = { msg -> mainHandler.post {
-                if (msg.contains("missing") || msg.contains("isn't playable") || msg.contains("unreachable") || msg.contains("failed")) {
-                    updateCard(reply = msg, waveColor = null)
-                }
-            }},
-            onDone = onDone,
-        )
     }
 
     private fun startPolling() {
