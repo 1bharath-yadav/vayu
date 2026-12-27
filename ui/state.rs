@@ -19,6 +19,7 @@ pub const AGENTS: &[&str] = &["codex", "claude", "opencode", "omp", "agy"];
 pub struct DesktopState {
     pub rpc: RpcClient,
     pub ev_rx: Arc<Mutex<Receiver<UiEvent>>>,
+    pub ui_ev_tx: std::sync::mpsc::Sender<UiEvent>,
     pub prefs: UiPrefs,
     pub now: f64,
     pub online: bool,
@@ -117,6 +118,12 @@ pub struct DesktopState {
     pub agent_edits: BTreeMap<String, TextEdit>,
     pub swarm_config: Value,
     pub swarm_edits: BTreeMap<String, TextEdit>,
+    pub live_config: Value,
+    pub live_keys: Value,
+    pub live_running: bool,
+    pub live_feature_ws: bool,
+    pub live_edits: BTreeMap<String, TextEdit>,
+    pub live_key_in: BTreeMap<String, TextEdit>,
     pub cfg_endpoint: TextEdit,
     pub cfg_token: TextEdit,
     pub cfg_sarvam: TextEdit,
@@ -125,7 +132,7 @@ pub struct DesktopState {
 }
 
 impl DesktopState {
-    pub fn new(rpc: RpcClient, ev_rx: Receiver<UiEvent>) -> Self {
+    pub fn new_with_tx(rpc: RpcClient, ev_rx: Receiver<UiEvent>, ui_ev_tx: std::sync::mpsc::Sender<UiEvent>) -> Self {
         let prefs = UiPrefs::load();
         let output_dir = prefs.output_dir.clone();
         let ep = prefs.endpoint.clone();
@@ -135,6 +142,7 @@ impl DesktopState {
         Self {
             rpc,
             ev_rx: Arc::new(Mutex::new(ev_rx)),
+            ui_ev_tx,
             prefs,
             now: 0.0,
             online: false,
@@ -223,6 +231,24 @@ impl DesktopState {
             agent_edits: BTreeMap::new(),
             swarm_config: json!({}),
             swarm_edits: BTreeMap::new(),
+            live_config: json!({
+                "enabled": false,
+                "provider": "gemini",
+                "model": "gemini-4-live",
+                "thinking_level": "minimal",
+                "max_frame_edge": 1024,
+                "jpeg_quality": 75,
+                "default_ttl_ms": 5000,
+                "post_action_delay_ms": 200,
+                "proactive_video": false,
+                "coordinate_grid": true,
+                "duplex_mode": "half_duplex"
+            }),
+            live_keys: json!({}),
+            live_running: false,
+            live_feature_ws: false,
+            live_edits: BTreeMap::new(),
+            live_key_in: BTreeMap::new(),
             cfg_endpoint: TextEdit::new(&ep),
             cfg_token: TextEdit::new(&tok).secure(),
             cfg_sarvam: TextEdit::new(&sarvam).secure(),
@@ -247,6 +273,48 @@ impl DesktopState {
             };
             self.agent_edits.insert(k.to_string(), TextEdit::new(&val));
         }
+    }
+
+    /// Upsert a streaming or finalized live transcript bubble keyed by `(turn_id, from_user)`.
+    pub fn apply_live_transcript(&mut self, turn_id: u64, role: &str, text: &str, is_final: bool) {
+        let from_user = role.eq_ignore_ascii_case("user");
+        let meta = if from_user {
+            if is_final { "live" } else { "live…" }.to_string()
+        } else {
+            let model = self.live_config.get("model").and_then(Value::as_str).unwrap_or("gemini-4-live");
+            if is_final { model.to_string() } else { format!("{model}…") }
+        };
+        if let Some(existing) = self
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.turn_id == turn_id && m.from_user == from_user && turn_id > 0)
+        {
+            existing.text = text.to_string();
+            existing.meta = meta;
+        } else {
+            self.messages.push(ChatMessage {
+                from_user,
+                text: text.to_string(),
+                meta,
+                turn_id,
+            });
+        }
+    }
+
+    pub fn sync_live_edits(&mut self) {
+        let m = self.live_config.as_object();
+        let str_k = |k: &str, def: &str| {
+            m.and_then(|o| o.get(k)).and_then(Value::as_str).unwrap_or(def).to_string()
+        };
+        let num_k = |k: &str, def: u64| {
+            m.and_then(|o| o.get(k)).and_then(Value::as_u64).unwrap_or(def).to_string()
+        };
+        self.live_edits.insert("model".into(), TextEdit::new(&str_k("model", "gemini-4-live")));
+        self.live_edits.insert("max_frame_edge".into(), TextEdit::new(&num_k("max_frame_edge", 1024)));
+        self.live_edits.insert("jpeg_quality".into(), TextEdit::new(&num_k("jpeg_quality", 75)));
+        self.live_edits.insert("default_ttl_ms".into(), TextEdit::new(&num_k("default_ttl_ms", 5000)));
+        self.live_edits.insert("post_action_delay_ms".into(), TextEdit::new(&num_k("post_action_delay_ms", 200)));
     }
 
     pub fn sync_swarm_edits(&mut self) {
@@ -475,11 +543,22 @@ impl DesktopState {
                     self.swarm_config = v;
                     self.sync_swarm_edits();
                 }
+                UiEvent::LiveConfig { live, keys, running, feature_live_ws } => {
+                    self.live_config = live;
+                    self.live_keys = keys;
+                    self.live_running = running;
+                    self.live_feature_ws = feature_live_ws;
+                    self.sync_live_edits();
+                }
+                UiEvent::LiveTranscript { turn_id, role, text, is_final } => {
+                    self.apply_live_transcript(turn_id, &role, &text, is_final);
+                    tx.scroll_to_bottom("chat-messages");
+                }
                 UiEvent::PromptReply { ok, agent, text, err } => {
                     self.prompt_busy = false;
                     let should_speak = std::mem::take(&mut self.speak_next_reply);
                     if ok {
-                        self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent });
+                        self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0 });
                         if should_speak && !text.trim().is_empty() {
                             self.send_rpc(RpcCmd::VoiceSpeak {
                                 text,
@@ -491,7 +570,7 @@ impl DesktopState {
                             });
                         }
                     } else {
-                        self.messages.push(ChatMessage { from_user: false, text: format!("Error: {err}"), meta: "error".into() });
+                        self.messages.push(ChatMessage { from_user: false, text: format!("Error: {err}"), meta: "error".into(), turn_id: 0 });
                     }
                     tx.scroll_to_bottom("chat-messages");
                 }
@@ -505,8 +584,8 @@ impl DesktopState {
                     self.sess_summary_in = TextEdit::new(&summary);
                     self.messages.clear();
                     for (u, a) in turns {
-                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new() }); }
-                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent() }); }
+                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0 }); }
+                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0 }); }
                     }
                     self.active_tab = ActiveTab::Chat;
                     self.chat_mode = "chat".into();
@@ -564,7 +643,7 @@ impl DesktopState {
                                 self.voice_status = format!("Transcribed: {text}");
                             }
                             "speech_send" => {
-                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: "speech".into() });
+                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: "speech".into(), turn_id: 0 });
                                 self.prompt_busy = true;
                                 self.speak_next_reply = true;
                                 let ag = self.active_agent();
@@ -674,8 +753,8 @@ impl DesktopState {
         ];
         self.pulses = vec![LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 }];
         self.messages = vec![
-            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new() },
-            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into() },
+            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0 },
+            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0 },
         ];
         self.artifacts = vec![
             ArtifactItem {
@@ -756,6 +835,18 @@ impl DesktopState {
             }
             "settings" => self.active_tab = ActiveTab::Settings,
             "settings-voice" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Voice; }
+            "settings-live" => {
+                self.active_tab = ActiveTab::Settings;
+                self.settings_tab = SettingsSubTab::Live;
+                self.live_feature_ws = true;
+                self.live_keys = json!({
+                    "GEMINI_API_KEY": "env",
+                    "VAYU_LIVE_API_KEY": "unset",
+                    "OPENAI_API_KEY": "unset",
+                    "SARVAM_API_KEY": "env_file"
+                });
+                self.sync_live_edits();
+            }
             "settings-agents" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Agents; }
             "settings-swarm" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Swarm; }
             "settings-device" => { self.active_tab = ActiveTab::Settings; self.settings_tab = SettingsSubTab::Device; }
@@ -808,5 +899,29 @@ impl DesktopState {
             }
             _ => self.active_tab = ActiveTab::Chat,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_transcript_upserts_by_turn_id_and_role() {
+        let (rpc, tx, rx) = crate::rpc::spawn_rpc();
+        let mut st = DesktopState::new_with_tx(rpc, rx, tx);
+        st.apply_live_transcript(7, "user", "What is", false);
+        st.apply_live_transcript(7, "user", "What is on my screen?", true);
+        st.apply_live_transcript(7, "model", "A terminal", false);
+        st.apply_live_transcript(8, "user", "Stop", true);
+        st.apply_live_transcript(7, "model", "A terminal running cargo.", true);
+
+        assert_eq!(st.messages.len(), 3);
+        assert_eq!(st.messages[0].text, "What is on my screen?");
+        assert_eq!(st.messages[0].turn_id, 7);
+        assert_eq!(st.messages[1].text, "A terminal running cargo.");
+        assert_eq!(st.messages[1].turn_id, 7);
+        assert_eq!(st.messages[2].text, "Stop");
+        assert_eq!(st.messages[2].turn_id, 8);
     }
 }

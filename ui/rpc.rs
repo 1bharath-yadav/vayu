@@ -36,6 +36,11 @@ pub enum RpcCmd {
     InstallSkill { id: String, name: String, description: String, content: String },
     SaveAgentConfig { default_backend: String, agents: Value },
     SaveSwarmConfig(Value),
+    GetLiveConfig,
+    SaveLiveConfig(Value),
+    SetApiKey { name: String, value: String },
+    LiveStart,
+    LiveStop,
     GetCatalog,
     InstallCatalogItem(String),
     ToggleHud,
@@ -68,6 +73,8 @@ pub enum UiEvent {
     ArtifactHttpUrl { id: String, url: String },
     AgentConfig { default_backend: String, agents: Value },
     SwarmConfig(Value),
+    LiveConfig { live: Value, keys: Value, running: bool, feature_live_ws: bool },
+    LiveTranscript { turn_id: u64, role: String, text: String, is_final: bool },
     PromptReply { ok: bool, agent: String, text: String, err: String },
     SessionHistory { session_id: String, title: String, pinned: bool, summary: String, notes: Vec<String>, turns: Vec<(String, String)> },
     SessionExported { markdown: String },
@@ -146,15 +153,16 @@ fn parse_rpc_envelope(raw: &str) -> Result<Value, String> {
     }
 }
 
-pub fn spawn_rpc() -> (RpcClient, Receiver<UiEvent>) {
+pub fn spawn_rpc() -> (RpcClient, Sender<UiEvent>, Receiver<UiEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<(String, String, RpcCmd)>();
     let (ev_tx, ev_rx) = mpsc::channel::<UiEvent>();
+    let ev_tx_bg = ev_tx.clone();
     std::thread::spawn(move || {
         while let Ok((ep, tok, cmd)) = cmd_rx.recv() {
-            handle_cmd(&ep, &tok, cmd, &ev_tx);
+            handle_cmd(&ep, &tok, cmd, &ev_tx_bg);
         }
     });
-    (RpcClient { tx: cmd_tx }, ev_rx)
+    (RpcClient { tx: cmd_tx }, ev_tx, ev_rx)
 }
 
 fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
@@ -183,6 +191,14 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
             }
             if let Ok(r) = rpc_call(ep, tok, "get_swarm_config", json!({})) {
                 let _ = ev_tx.send(UiEvent::SwarmConfig(r.get("swarm").cloned().unwrap_or(json!({}))));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "get_live_config", json!({})) {
+                let _ = ev_tx.send(UiEvent::LiveConfig {
+                    live: r.get("live").cloned().unwrap_or(json!({})),
+                    keys: r.get("keys").cloned().unwrap_or(json!({})),
+                    running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                    feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
+                });
             }
             if let Ok(r) = rpc_call(ep, tok, "get_catalog", json!({})) {
                 let _ = ev_tx.send(UiEvent::Catalog(parse_catalog(&r)));
@@ -283,6 +299,71 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
                 }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Export failed: {e}"))); }
             }
+        }
+        RpcCmd::GetLiveConfig => {
+            match rpc_call(ep, tok, "get_live_config", json!({})) {
+                Ok(r) => {
+                    let _ = ev_tx.send(UiEvent::LiveConfig {
+                        live: r.get("live").cloned().unwrap_or(json!({})),
+                        keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
+                    });
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live config error: {e}"))); }
+            }
+        }
+        RpcCmd::SaveLiveConfig(live) => {
+            match rpc_call(ep, tok, "set_live_config", json!({ "live": live })) {
+                Ok(r) => {
+                    let _ = ev_tx.send(UiEvent::LiveConfig {
+                        live: r.get("live").cloned().unwrap_or(json!({})),
+                        keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
+                    });
+                    let _ = ev_tx.send(UiEvent::Toast("Saved live provider config".into()));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save live failed: {e}"))); }
+            }
+        }
+        RpcCmd::SetApiKey { name, value } => {
+            let clear = value.trim().is_empty();
+            let params = if clear {
+                json!({ "name": name, "clear": true })
+            } else {
+                json!({ "name": name, "value": value })
+            };
+            match rpc_call(ep, tok, "set_api_key", params) {
+                Ok(r) => {
+                    let _ = ev_tx.send(UiEvent::LiveConfig {
+                        live: r.get("live").cloned().unwrap_or(json!({})),
+                        keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
+                    });
+                    let _ = ev_tx.send(UiEvent::Toast(if clear {
+                        format!("Cleared {name}")
+                    } else {
+                        format!("Saved {name} to ~/.config/vayu/env (0600)")
+                    }));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("API key error: {e}"))); }
+            }
+        }
+        RpcCmd::LiveStart => {
+            match rpc_call(ep, tok, "live_start", json!({})) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Live session started".into())); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live start: {e}"))); }
+            }
+            handle_cmd(ep, tok, RpcCmd::GetLiveConfig, ev_tx);
+        }
+        RpcCmd::LiveStop => {
+            match rpc_call(ep, tok, "live_stop", json!({})) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Live session stopped".into())); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live stop: {e}"))); }
+            }
+            handle_cmd(ep, tok, RpcCmd::GetLiveConfig, ev_tx);
         }
         RpcCmd::GetCatalog => {
             match rpc_call(ep, tok, "get_catalog", json!({})) {

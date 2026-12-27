@@ -5,6 +5,7 @@ use rune::{El, ScrollSpec, col, el, icon, row};
 use crate::models::{ActiveTab, SettingsSubTab};
 use crate::rpc::RpcCmd;
 use crate::settings_agents::render_agents;
+use crate::settings_live::render_live;
 use crate::settings_setup::render_setup;
 use crate::settings_swarm::render_swarm;
 use crate::settings_voice::render_voice;
@@ -47,6 +48,7 @@ fn render_home(s: &DesktopState) -> El {
     col().w_full().gap(10.0)
         .child(setting_section("Preferences"))
         .child(sub_row("set-voice", "Voice & Audio", "Speech, TTS, language & VAD", &format!("{} · {}", s.prefs.stt_provider, s.prefs.voice_lang), SettingsSubTab::Voice))
+        .child(sub_row("set-live", "Live Providers", "Gemini Live, streaming & API keys", s.live_config.get("model").and_then(|v| v.as_str()).unwrap_or("gemini-4-live"), SettingsSubTab::Live))
         .child(sub_row("set-agents", "Agents", "Default agent & CLI flags", &s.prefs.default_agent, SettingsSubTab::Agents))
         .child(sub_row("set-swarm", "Swarm (Firstmate)", "Orchestrator, capacity & dispatch profiles", fm_role, SettingsSubTab::Swarm))
         .child(
@@ -164,6 +166,7 @@ pub fn render_settings_view(s: &DesktopState) -> El {
     let title = match s.settings_tab {
         SettingsSubTab::Home => "Settings",
         SettingsSubTab::Voice => "Voice & Audio",
+        SettingsSubTab::Live => "Live Providers",
         SettingsSubTab::Agents => "Agents",
         SettingsSubTab::Swarm => "Swarm",
         SettingsSubTab::Device => "Device & Daemon",
@@ -183,6 +186,7 @@ pub fn render_settings_view(s: &DesktopState) -> El {
     body = body.child(match s.settings_tab {
         SettingsSubTab::Home => render_home(s),
         SettingsSubTab::Voice => render_voice(s),
+        SettingsSubTab::Live => render_live(s),
         SettingsSubTab::Agents => render_agents(s),
         SettingsSubTab::Swarm => render_swarm(s),
         SettingsSubTab::Device => render_device(s),

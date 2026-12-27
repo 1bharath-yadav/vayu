@@ -5,7 +5,7 @@
 
 use rune::{El, col, el, row};
 
-use crate::models::ActiveTab;
+use crate::models::{ActiveTab, SettingsSubTab};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
@@ -307,6 +307,25 @@ pub fn render_voice(s: &DesktopState) -> El {
                 })),
         );
 
+    let live_card = card().child(
+        row().w_full().center_y().gap(10.0)
+            .child(
+                col().grow(1.0).min_w(0.0).gap(2.0)
+                    .child(
+                        row().center_y().gap(6.0)
+                            .child(lbl_b("Live Reflex (gemini-4-live)", 12.8, white()))
+                            .child(pill_badge("Opt-in", accent(), bg())),
+                    )
+                    .child(lbl("Provider, streaming caps, overlay TTL & API keys", 11.2, muted())),
+            )
+            .child(secondary_pill("voice-open-live", "Configure →", text_col()).on_press(
+                |st: &mut DesktopState| {
+                    st.settings_tab = SettingsSubTab::Live;
+                    st.send_rpc(RpcCmd::GetLiveConfig);
+                },
+            )),
+    );
+
     col().w_full().gap(12.0)
         .child(header_card)
         .child(setting_section("Speech-to-Text (STT)"))
@@ -317,6 +336,8 @@ pub fn render_voice(s: &DesktopState) -> El {
         .child(vad_card)
         .child(setting_section("Audio Denoise"))
         .child(denoise_card)
+        .child(setting_section("Live Reflex"))
+        .child(live_card)
         .child(setting_section("Voice Check"))
         .child(check_card)
         .child(lbl("Tip: open any Inference Artifact to tune threads, decoding, voices, language & save custom presets.", 11.0, green()))

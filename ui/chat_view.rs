@@ -27,7 +27,7 @@ fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
         let names = atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
         format!("{prompt}\n[Attached: {names}]")
     };
-    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new() });
+    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0 });
     s.composer.clear();
     s.prompt_busy = true;
     let ag = s.active_agent();
@@ -370,6 +370,8 @@ pub fn render_chat_view(s: &DesktopState) -> El {
     } else {
         let (primary_ic, primary_bg, primary_fg) = if has_content {
             (&IC_SEND, white(), ink())
+        } else if s.live_running {
+            (&IC_STOP, accent(), rune::Color::WHITE)
         } else {
             (&IC_WAVEFORM, white(), ink())
         };
@@ -427,16 +429,10 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                         let has_text = !st.composer.text.trim().is_empty() || !st.pending_attachments.is_empty();
                         if has_text {
                             send_composer(st, tx);
+                        } else if st.live_running {
+                            st.send_rpc(RpcCmd::LiveStop);
                         } else {
-                            st.voice_busy = true;
-                            st.send_rpc(RpcCmd::VoiceListen {
-                                target: "speech_send".into(),
-                                stt_provider: st.prefs.stt_provider.clone(),
-                                stt_model: st.prefs.stt_model.clone(),
-                                lang: st.prefs.voice_lang.clone(),
-                                sarvam_key: st.prefs.sarvam_key.clone(),
-                                seconds: 4,
-                            });
+                            st.send_rpc(RpcCmd::LiveStart);
                         }
                     }),
             )

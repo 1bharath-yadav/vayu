@@ -21,6 +21,7 @@ pub enum ActiveTab {
 pub enum SettingsSubTab {
     Home,
     Voice,
+    Live,
     Agents,
     Swarm,
     Device,
@@ -32,6 +33,9 @@ pub struct ChatMessage {
     pub from_user: bool,
     pub text: String,
     pub meta: String,
+    /// Non-zero when streaming/finalized from `HudEvent::LiveTranscript` so barge-in overlaps
+    /// update the matching turn bubble instead of colliding.
+    pub turn_id: u64,
 }
 
 #[derive(Debug, Clone, Default)]
