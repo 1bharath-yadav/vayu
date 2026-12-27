@@ -56,7 +56,7 @@ Pair Self-ADB from the **Vayu** Android app: **Device** tab → **Setup** (`List
 - **STT (`sherpa-onnx` v1.13.8 + `whisper-tiny` int8):** **`2.55–2.74 s`** total, zero Python, zero daemon.
 - **VAD (`silero_vad.onnx`):** `< 1 s` (requires **16 kHz mono** WAV input).
 - **Cloud Indic/codemix:** `sarvam` (`saaras:v4` + `bulbul:v4-flash`) for Telugu + English with zero mobile RAM.
-- **Fallback:** `termux-api` (`--termux` for STT/TTS, clipboard for `paste`).
+- **Default voice:** Native Android `SpeechRecognizer` / `TextToSpeech` inside the app (and `termux-api` clipboard for `paste`).
 
 ## Termux-Specific Gotchas
 

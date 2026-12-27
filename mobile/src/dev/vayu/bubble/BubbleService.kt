@@ -8,17 +8,21 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.speech.SpeechRecognizer
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,6 +31,12 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
+/**
+ * Floating duplex voice bubble styled after `omarchy-automation`'s `ChakraCore.qml`:
+ * - 12-lobe fluid animated orb (glows/spins/breathes by voice state)
+ * - Card shows ONLY user transcript and agent reply (+ waveform while active)
+ * - Tapping the orb toggles a sleek 2-option control pill: Start/Stop duplex & Quit
+ */
 class BubbleService : Service() {
     companion object {
         const val EXTRA_ENDPOINT = "endpoint"
@@ -43,28 +53,38 @@ class BubbleService : Service() {
     private var windowManager: WindowManager? = null
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
-    private var bubbleRing: TextView? = null
+    private var orbView: ChakraOrbView? = null
     private var workerBadge: TextView? = null
     private var cardView: LinearLayout? = null
-    private var stateDotText: TextView? = null
-    private var metaText: TextView? = null
-    private var bodyText: TextView? = null
-    private var workersText: TextView? = null
+    private var waveRow: LinearLayout? = null
+    private var waveView: VoiceWaveView? = null
+    private var userText: TextView? = null
+    private var replyText: TextView? = null
+    private var menuRow: LinearLayout? = null
+    private var toggleBtn: TextView? = null
 
     private var endpoint: String = DaemonClient.DEFAULT_ENDPOINT
     private var token: String = ""
     private var runtimeId: String = "codex"
-    private var expanded: Boolean = false
-    private var localVoiceBusy: Boolean = false
+    private var menuOpen: Boolean = false
+    private var duplexActive: Boolean = false
     private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
     private val pendingVoiceParts = mutableListOf<String>()
     private var pendingVoiceFlush: Runnable? = null
+    private var pendingReopenListen: Runnable? = null
+    private var lastSpeechActivityMs: Long = 0L
+    private var duplexRetryMs: Long = 500L
+    private var consecutiveErrors: Int = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(NOTIF_ID, buildNotification())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(NOTIF_ID, buildNotification())
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             stopSelf()
             return
@@ -79,12 +99,11 @@ class BubbleService : Service() {
         intent?.getStringExtra(EXTRA_ENDPOINT)?.takeIf { it.isNotBlank() }?.let { endpoint = it }
         intent?.getStringExtra(EXTRA_TOKEN)?.let { token = it }
         intent?.getStringExtra(EXTRA_RUNTIME)?.takeIf { it.isNotBlank() }?.let { runtimeId = it }
-        renderSnapshot(lastSnapshot)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        cancelPendingVoice()
+        stopDuplex(notifyDaemon = false)
         voiceEngine?.shutdown()
         voiceEngine = null
         executor?.shutdownNow()
@@ -96,10 +115,11 @@ class BubbleService : Service() {
     }
 
     private fun prefs() = getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-
     private fun activeAgent(): String = prefs().getString(MainActivity.KEY_RUNTIME, runtimeId) ?: runtimeId
-    private fun activeStt(): String = prefs().getString(MainActivity.KEY_STT, "android") ?: "android"
-    private fun activeTts(): String = prefs().getString(MainActivity.KEY_TTS, "android") ?: "android"
+    private fun activeTts(): String {
+        val raw = prefs().getString(MainActivity.KEY_TTS, "android") ?: "android"
+        return if (raw == "termux") "android" else raw
+    }
     private fun activeLang(): String = prefs().getString(MainActivity.KEY_LANG, "te-IN") ?: "te-IN"
     private fun activeSarvamKey(): String = prefs().getString(MainActivity.KEY_SARVAM_KEY, "") ?: ""
 
@@ -123,7 +143,7 @@ class BubbleService : Service() {
         }
         return builder
             .setContentTitle("Vayu Bubble Active")
-            .setContentText("Bridge: $endpoint")
+            .setContentText("Tap orb for Start/Stop or Quit")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -134,63 +154,110 @@ class BubbleService : Service() {
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.BOTTOM or Gravity.END
         }
 
-        cardView = LinearLayout(this).apply {
+        // Left floating stack: transcript/response card (no clutter!) + 2-button orb menu
+        val sideStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            background = roundedBg(UiPalette.surface, dp(20).toFloat(), UiPalette.border, dp(1))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(296), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(10)
             }
         }
-        val topRow = LinearLayout(this).apply {
+
+        // Borderless translucent pill mirroring `omarchy-automation` Style.qml (alpha 0.90, border.width: 0).
+        // Stays GONE until actual user transcript, agent reply, or error text exists.
+        cardView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedBg(android.graphics.Color.parseColor("#E620201F"), dp(22).toFloat())
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            elevation = dp(6).toFloat()
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        waveView = VoiceWaveView(this)
+        waveRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(3))
+            addView(waveView, LinearLayout.LayoutParams(dp(44), dp(16)))
         }
-        stateDotText = makeLabel("● Offline", 12f, UiPalette.muted, bold = true)
-        metaText = makeLabel("", 10f, UiPalette.muted, mono = true)
-        topRow.addView(stateDotText, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        topRow.addView(metaText)
-        cardView?.addView(topRow)
+        cardView?.addView(waveRow)
 
-        bodyText = makeLabel("Connecting…", 12f, UiPalette.text).apply { setPadding(0, dp(4), 0, dp(4)) }
-        cardView?.addView(bodyText)
-
-        workersText = makeLabel("", 10f, UiPalette.green, mono = true).apply { visibility = View.GONE }
-        cardView?.addView(workersText)
-        cardView?.addView(spacer(6))
-
-        val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(
-            makeButton("Listen", UiPalette.green, UiPalette.white) { onListenClicked() },
-            makeButton("Idle", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { onIdleClicked() },
-            makeButton("Hide", UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { sendCommand("hide") },
-            makeButton("Open", UiPalette.white, UiPalette.ink) { openApp() },
-        ).forEachIndexed { idx, b ->
-            b.setPadding(dp(8), dp(7), dp(8), dp(7))
-            b.setSingleLine(true)
-            btns.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                if (idx < 3) marginEnd = dp(5)
-            })
+        userText = makeLabel("", 12f, UiPalette.muted).apply {
+            visibility = View.GONE
+            maxWidth = dp(260)
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(2))
         }
-        cardView?.addView(btns)
-        root.addView(cardView)
+        cardView?.addView(userText)
 
+        replyText = makeLabel("", 13f, UiPalette.text).apply {
+            visibility = View.GONE
+            maxWidth = dp(260)
+            maxLines = 6
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        cardView?.addView(replyText)
+        sideStack.addView(cardView)
+
+        // Compact 2-option menu shown only when orb is tapped: [Start/Stop] [Quit]
+        menuRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = roundedBg(UiPalette.bg, dp(999).toFloat(), UiPalette.border, dp(1))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            elevation = dp(8).toFloat()
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            }
+        }
+        toggleBtn = TextView(this).apply {
+            text = "Start"
+            textSize = 13f
+            setTextColor(UiPalette.ink)
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            background = roundedBg(UiPalette.white, dp(999).toFloat())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener {
+                if (duplexActive) stopDuplex(notifyDaemon = true) else startDuplex()
+                setMenuOpen(false)
+            }
+        }
+        val quitBtn = TextView(this).apply {
+            text = "Quit"
+            textSize = 13f
+            setTextColor(UiPalette.red)
+            typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            background = roundedBg(UiPalette.surfaceAlt, dp(999).toFloat(), UiPalette.border, dp(1))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setOnClickListener {
+                stopDuplex(notifyDaemon = true)
+                stopSelf()
+            }
+        }
+        menuRow?.addView(toggleBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(6)
+        })
+        menuRow?.addView(quitBtn)
+        sideStack.addView(menuRow)
+        root.addView(sideStack)
+
+        // 12-lobe fluid animated Chakra orb
         val bubbleFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+            layoutParams = LinearLayout.LayoutParams(dp(60), dp(60))
         }
-        bubbleRing = TextView(this).apply {
-            text = "V"
-            gravity = Gravity.CENTER
-            textSize = 18f
-            setTextColor(UiPalette.text)
-            background = roundedBg(UiPalette.surface, dp(999).toFloat(), UiPalette.border, dp(2))
-            layoutParams = FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
+        orbView = ChakraOrbView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER)
         }
-        bubbleFrame.addView(bubbleRing)
+        bubbleFrame.addView(orbView)
 
         workerBadge = TextView(this).apply {
             visibility = View.GONE
@@ -230,7 +297,12 @@ class BubbleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragging) toggleCard()
+                    if (!dragging) {
+                        bubbleFrame.animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).withEndAction {
+                            bubbleFrame.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2.2f)).setDuration(180).start()
+                        }.start()
+                        setMenuOpen(!menuOpen)
+                    }
                     true
                 }
                 else -> false
@@ -260,186 +332,315 @@ class BubbleService : Service() {
         windowManager?.addView(root, lp)
     }
 
-    private fun showLocalState(label: String, text: String, color: Int) {
-        localVoiceBusy = true
-        stateDotText?.text = "● $label"
-        stateDotText?.setTextColor(color)
-        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
-        bodyText?.text = text
+    private fun refreshLayout() {
+        rootView?.let { v -> params?.let { p -> runCatching { windowManager?.updateViewLayout(v, p) } } }
+    }
+
+    private fun animateShow(view: View?) {
+        if (view == null) return
+        view.animate().cancel()
+        if (view.visibility != View.VISIBLE || view.alpha < 0.99f) {
+            if (view.visibility != View.VISIBLE) {
+                view.alpha = 0f
+                view.scaleX = 0.94f
+                view.scaleY = 0.94f
+                view.visibility = View.VISIBLE
+            }
+            view.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(180)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.8f))
+                .start()
+        }
+        refreshLayout()
+    }
+
+    private fun animateHide(view: View?) {
+        if (view == null || view.visibility == View.GONE) return
+        view.animate().cancel()
+        view.animate()
+            .alpha(0f)
+            .scaleX(0.94f)
+            .scaleY(0.94f)
+            .setDuration(140)
+            .withEndAction {
+                view.visibility = View.GONE
+                refreshLayout()
+            }
+            .start()
+    }
+
+    private fun setMenuOpen(open: Boolean) {
+        menuOpen = open
+        toggleBtn?.text = if (duplexActive) "Stop" else "Start"
+        toggleBtn?.setTextColor(if (duplexActive) UiPalette.white else UiPalette.ink)
+        toggleBtn?.background = roundedBg(if (duplexActive) UiPalette.accent else UiPalette.white, dp(999).toFloat())
+        if (open) animateShow(menuRow) else animateHide(menuRow)
+    }
+
+    private fun updateCard(user: String? = null, reply: String? = null, waveColor: Int? = null, pulse: Boolean = false) {
+        if (user != null) {
+            userText?.text = user
+            userText?.visibility = if (user.isNotBlank()) View.VISIBLE else View.GONE
+        }
+        if (reply != null) {
+            replyText?.text = reply
+            replyText?.visibility = if (reply.isNotBlank()) View.VISIBLE else View.GONE
+        }
+        if (waveColor != null) {
+            waveRow?.visibility = View.VISIBLE
+            waveView?.start(waveColor, pulse)
+        } else {
+            waveView?.stop()
+            waveRow?.visibility = View.GONE
+        }
+        // Mirror HudState.qml `pillVisible`: show text pill ONLY for real transcript, reply, or error text.
+        val hasText = !userText?.text.isNullOrBlank() || !replyText?.text.isNullOrBlank()
+        if (hasText) {
+            animateShow(cardView)
+        } else {
+            waveView?.stop()
+            waveRow?.visibility = View.GONE
+            animateHide(cardView)
+        }
     }
 
     private fun cancelPendingVoice() {
         pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
         pendingVoiceFlush = null
+        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
+        pendingReopenListen = null
         pendingVoiceParts.clear()
-        localVoiceBusy = false
     }
 
-    /** Uses the exact STT/TTS providers configured in the app (not forced to Termux mic). */
-    private fun onListenClicked() {
-        val stt = activeStt()
+    private fun startDuplex() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            orbView?.setState("error")
+            updateCard(user = "", reply = "Grant mic permission in Vayu app.")
+            return
+        }
+        if (voiceEngine?.isSttAvailable() != true) {
+            orbView?.setState("error")
+            updateCard(user = "", reply = "SpeechRecognizer unavailable.")
+            return
+        }
+        lastSpeechActivityMs = System.currentTimeMillis()
+        duplexRetryMs = 500L
+        duplexActive = true
+        toggleBtn?.text = "Stop"
+        startDuplexListen()
+    }
+
+    private fun stopDuplex(notifyDaemon: Boolean) {
+        duplexActive = false
+        cancelPendingVoice()
+        voiceEngine?.stopListening()
+        voiceEngine?.stopSpeaking()
+        orbView?.setState("standby")
+        waveView?.stop()
+        waveRow?.visibility = View.GONE
+        toggleBtn?.text = "Start"
+        userText?.text = ""
+        userText?.visibility = View.GONE
+        replyText?.text = ""
+        replyText?.visibility = View.GONE
+        animateHide(cardView)
+        if (notifyDaemon) {
+            executor?.execute { DaemonClient.send(endpoint, "stop", token, "bubble-stop", agent = activeAgent()) }
+        }
+    }
+
+    private fun scheduleDuplexReopen(delayMs: Long) {
+        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
+        if (!duplexActive) return
+        if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
+            stopDuplex(notifyDaemon = true)
+            return
+        }
+        val reopen = Runnable {
+            if (duplexActive && pendingVoiceFlush == null) startDuplexListen()
+        }
+        pendingReopenListen = reopen
+        mainHandler.postDelayed(reopen, delayMs)
+    }
+
+    private fun startDuplexListen() {
+        if (!duplexActive) return
+        if (System.currentTimeMillis() - lastSpeechActivityMs >= VoiceEngine.IDLE_AUTO_STOP_MS) {
+            stopDuplex(notifyDaemon = true)
+            return
+        }
+        pendingReopenListen?.let { mainHandler.removeCallbacks(it) }
+        pendingReopenListen = null
+        orbView?.setState("listening")
+        if (pendingVoiceParts.isEmpty()) {
+            // Orb alone communicates listening state; keep text pill hidden until words arrive.
+            updateCard(user = "", reply = "", waveColor = null)
+        }
         val lang = activeLang()
-        when (stt) {
-            "android" -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                    checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    showLocalState("MIC", "Grant microphone permission inside Vayu app.", UiPalette.amber)
-                    return
+        voiceEngine?.startListeningAndroid(
+            lang,
+            onResult = { heard -> mainHandler.post {
+                if (!duplexActive) return@post
+                lastSpeechActivityMs = System.currentTimeMillis()
+                duplexRetryMs = 500L
+                consecutiveErrors = 0
+                val lower = heard.trim().lowercase()
+                if (lower in setOf("stop", "cancel", "abort", "exit")) {
+                    stopDuplex(notifyDaemon = true)
+                    return@post
                 }
-                if (voiceEngine?.isSttAvailable() != true) {
-                    showLocalState("MIC", "Android SpeechRecognizer unavailable. Pick termux/sarvam in Voice tab.", UiPalette.amber)
-                    return
+                pendingVoiceParts.add(heard.trim())
+                scheduleFlush()
+                val reopen = Runnable {
+                    if (duplexActive && pendingVoiceFlush != null) startDuplexListen()
                 }
-                showLocalState("LISTENING", "Listening (android · $lang)…", UiPalette.green)
-                voiceEngine?.startListeningAndroid(
-                    lang,
-                    onResult = { heard -> mainHandler.post { queueVoiceChunk(heard) } },
-                    onStatus = { status -> mainHandler.post {
-                        if (pendingVoiceParts.isEmpty()) bodyText?.text = status
-                        if (status.startsWith("STT error") || status.startsWith("No ")) localVoiceBusy = false
-                    }},
-                )
-            }
-            "termux" -> {
-                if (TermuxBridge.isTermuxApiInstalled(this)) {
-                    showLocalState("LISTENING", "Launched termux-speech-to-text…", UiPalette.green)
-                    TermuxBridge.listenViaTermuxApi(this)
-                } else {
-                    sendCommand("listen")
+                pendingReopenListen = reopen
+                mainHandler.postDelayed(reopen, 450L)
+            }},
+            onStatus = { status -> mainHandler.post {
+                if (duplexActive && status == "Listening…") {
+                    duplexRetryMs = 500L
+                    consecutiveErrors = 0
                 }
-            }
-            else -> {
-                if (!lastSnapshot.online) {
-                    showLocalState("OFFLINE", "$stt runs on daemon host (offline).", UiPalette.amber)
-                } else {
-                    sendCommand("listen")
+            }},
+            onErrorCode = { code, label -> mainHandler.post {
+                if (!duplexActive) return@post
+                if (VoiceEngine.isFatalSttError(code)) {
+                    orbView?.setState("error")
+                    updateCard(reply = label)
+                    duplexActive = false
+                    toggleBtn?.text = "Start"
+                    return@post
                 }
-            }
-        }
+                // Never auto-stop on transient silence/client/server/busy errors; retry until Stop or 15 min idle.
+                if (pendingVoiceFlush == null) {
+                    val isSilence = code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    if (!isSilence) {
+                        consecutiveErrors += 1
+                        if (consecutiveErrors >= 3) {
+                            orbView?.setState("error")
+                            updateCard(reply = label)
+                        }
+                    } else {
+                        consecutiveErrors = 0
+                    }
+                    val wait = duplexRetryMs
+                    duplexRetryMs = (duplexRetryMs * 3L / 2L).coerceAtMost(2000L)
+                    scheduleDuplexReopen(wait)
+                }
+            }},
+            onPartial = { partial -> mainHandler.post {
+                if (!duplexActive) return@post
+                lastSpeechActivityMs = System.currentTimeMillis()
+                duplexRetryMs = 500L
+                consecutiveErrors = 0
+                val combined = (pendingVoiceParts + partial).joinToString(" ")
+                updateCard(user = combined, waveColor = UiPalette.green, pulse = false)
+                if (pendingVoiceFlush != null) scheduleFlush()
+            }},
+            onRms = { db ->
+                orbView?.setRmsDb(db)
+                waveView?.setRmsDb(db)
+            },
+        )
     }
 
-    private fun queueVoiceChunk(chunk: String) {
-        val trimmed = chunk.trim()
-        if (trimmed.isEmpty()) {
-            localVoiceBusy = false
-            return
-        }
-        val lower = trimmed.lowercase()
-        if (lower in setOf("stop", "cancel", "abort", "idle")) {
-            onIdleClicked()
-            return
-        }
+    private fun scheduleFlush() {
         pendingVoiceFlush?.let { mainHandler.removeCallbacks(it) }
-        pendingVoiceParts.add(trimmed)
         val combined = pendingVoiceParts.joinToString(" ")
-        showLocalState("WAIT 3s", combined, UiPalette.mint)
-
+        orbView?.setState("waiting")
+        updateCard(user = combined, reply = "", waveColor = UiPalette.mint, pulse = true)
         val flush = Runnable {
             val prompt = pendingVoiceParts.joinToString(" ").trim()
-            pendingVoiceParts.clear()
-            pendingVoiceFlush = null
-            if (prompt.isNotEmpty()) dispatchPrompt(prompt) else localVoiceBusy = false
+            cancelPendingVoice()
+            voiceEngine?.stopListening()
+            if (prompt.isNotEmpty()) dispatchPrompt(prompt)
         }
         pendingVoiceFlush = flush
         mainHandler.postDelayed(flush, TRANSCRIPT_WAIT_MS)
     }
 
     private fun dispatchPrompt(prompt: String) {
+        val p = prefs()
+        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+        val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
+        val liveProjectId = p.getString(MainActivity.KEY_ACTIVE_PROJECT, "").orEmpty()
         val agent = activeAgent()
-        showLocalState("THINKING", prompt, UiPalette.mint)
+        orbView?.setState("thinking")
+        updateCard(user = prompt, reply = "", waveColor = UiPalette.mint, pulse = true)
         executor?.execute {
-            val res = DaemonClient.sendPrompt(endpoint, prompt, agent, token)
+            val res = DaemonClient.sendPrompt(liveEndpoint, prompt, agent, liveToken, projectId = liveProjectId)
             mainHandler.post {
-                localVoiceBusy = false
+                if (res.snapshot.online) lastSnapshot = res.snapshot
                 if (res.ok) {
-                    if (res.snapshot.online) lastSnapshot = res.snapshot
-                    stateDotText?.text = "● ${res.agent}"
-                    stateDotText?.setTextColor(UiPalette.green)
-                    bodyText?.text = res.reply.take(260)
-                    speakReply(res.reply)
+                    orbView?.setState("speaking")
+                    updateCard(user = prompt, reply = res.reply.take(280), waveColor = UiPalette.accent, pulse = true)
+                    speakReply(res.reply) {
+                        mainHandler.postDelayed({
+                            if (duplexActive) {
+                                lastSpeechActivityMs = System.currentTimeMillis()
+                                startDuplexListen()
+                            } else {
+                                orbView?.setState("standby")
+                                updateCard(user = "", reply = "", waveColor = null)
+                            }
+                        }, 350L)
+                    }
                 } else {
-                    stateDotText?.text = "● ERROR"
-                    stateDotText?.setTextColor(UiPalette.red)
-                    bodyText?.text = res.reply.take(220)
+                    orbView?.setState("error")
+                    updateCard(user = prompt, reply = res.reply.take(220), waveColor = null)
+                    if (duplexActive) {
+                        mainHandler.postDelayed({ if (duplexActive) startDuplexListen() }, 1500L)
+                    }
                 }
             }
         }
     }
 
-    private fun speakReply(text: String) {
+    private fun speakReply(text: String, onDone: () -> Unit) {
+        val p = prefs()
         val tts = activeTts()
+        val model = p.getString(MainActivity.KEY_TTS_MODEL, null)
         val lang = activeLang()
-        val snippet = text.take(400)
-        when (tts) {
-            "android" -> voiceEngine?.speakAndroid(snippet, lang) {}
-            "sarvam" -> {
-                val key = activeSarvamKey()
-                if (key.isNotBlank()) voiceEngine?.speakSarvam(snippet, key, "bulbul:v4-flash", lang) {}
-            }
-            "termux" -> if (TermuxBridge.isTermuxApiInstalled(this)) TermuxBridge.speakViaTermuxApi(this, snippet, lang)
-        }
-    }
-
-    private fun onIdleClicked() {
-        cancelPendingVoice()
-        sendCommand("stop")
-    }
-
-    private fun toggleCard() {
-        expanded = !expanded
-        cardView?.visibility = if (expanded) View.VISIBLE else View.GONE
-        rootView?.let { v -> params?.let { p -> runCatching { windowManager?.updateViewLayout(v, p) } } }
-    }
-
-    private fun openApp() {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra("from_bubble", true)
-        }
-        startActivity(intent)
-        expanded = false
-        cardView?.visibility = View.GONE
+        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+        val daemonHost = DaemonClient.parseHostPort(liveEndpoint)?.first ?: "127.0.0.1"
+        voiceEngine?.speakConfigured(
+            text = text.take(400),
+            provider = tts,
+            model = model,
+            langTag = lang,
+            sarvamKey = activeSarvamKey(),
+            daemonHost = daemonHost,
+            onStatus = { msg -> mainHandler.post {
+                if (msg.contains("missing") || msg.contains("isn't playable") || msg.contains("unreachable") || msg.contains("failed")) {
+                    updateCard(reply = msg, waveColor = null)
+                }
+            }},
+            onDone = onDone,
+        )
     }
 
     private fun startPolling() {
         executor = Executors.newSingleThreadScheduledExecutor().also { exec ->
             exec.scheduleWithFixedDelay({
                 val snap = DaemonClient.send(endpoint, "state", token, "poll")
-                mainHandler.post { renderSnapshot(snap) }
-            }, 0L, 2L, TimeUnit.SECONDS)
+                mainHandler.post {
+                    lastSnapshot = snap
+                    if (snap.workers.isNotEmpty()) {
+                        workerBadge?.visibility = View.VISIBLE
+                        workerBadge?.text = snap.workers.size.toString()
+                    } else {
+                        workerBadge?.visibility = View.GONE
+                    }
+                }
+            }, 0L, 3L, TimeUnit.SECONDS)
         }
     }
 
-    private fun sendCommand(method: String) {
-        executor?.execute {
-            val snap = DaemonClient.send(endpoint, method, token, "btn-$method", agent = activeAgent())
-            mainHandler.post { renderSnapshot(snap) }
-        }
-    }
-
-    private fun renderSnapshot(snap: DaemonSnapshot) {
-        lastSnapshot = snap
-        val agent = activeAgent()
-        val stt = activeStt()
-        val tts = activeTts()
-        metaText?.text = "$agent · $stt/$tts"
-        if (snap.workers.isNotEmpty()) {
-            workerBadge?.visibility = View.VISIBLE
-            workerBadge?.text = snap.workers.size.toString()
-            workersText?.visibility = View.VISIBLE
-            val shown = snap.workers.take(4).joinToString("\n") { "${it.id} (${it.agent}): ${it.status}" }
-            val extra = if (snap.workers.size > 4) "\n+${snap.workers.size - 4} more" else ""
-            workersText?.text = shown + extra
-        } else {
-            workerBadge?.visibility = View.GONE
-            workersText?.visibility = View.GONE
-        }
-        if (localVoiceBusy) return
-        val color = if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.border
-        bubbleRing?.background = roundedBg(UiPalette.surface, dp(999).toFloat(), color, dp(2))
-        stateDotText?.text = if (snap.online) "● ${snap.voice}" else "● Offline"
-        stateDotText?.setTextColor(if (snap.online) UiPalette.stateColor(snap.voice) else UiPalette.muted)
-        bodyText?.text = snap.text
-    }
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }

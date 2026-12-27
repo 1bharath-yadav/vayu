@@ -46,7 +46,11 @@ object TermuxBridge {
                 putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                 putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
             }
-            context.startService(intent)
+            if (background && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
             Toast.makeText(context, "Sent $label to Termux", Toast.LENGTH_SHORT).show()
             true
         } catch (_: SecurityException) {
@@ -68,20 +72,6 @@ object TermuxBridge {
         }
     }
 
-    /** Speak text via `termux-tts-speak` when Android TTS engine isn't ready or user prefers Termux:API. */
-    fun speakViaTermuxApi(context: Context, text: String, lang: String): Boolean {
-        val safe = text.replace("'", "'\"'\"'")
-        val langFlag = if (lang != "auto") "-l '$lang'" else ""
-        val cmd = "command -v termux-tts-speak >/dev/null && termux-tts-speak $langFlag '$safe'"
-        return runScript(context, cmd, label = "termux-tts-speak", background = true)
-    }
-
-    /** Trigger `termux-speech-to-text` and copy recognized text to clipboard when native SpeechRecognizer is missing. */
-    fun listenViaTermuxApi(context: Context): Boolean {
-        val cmd = "command -v termux-speech-to-text >/dev/null && out=\$(termux-speech-to-text) && echo \"\$out\" | termux-clipboard-set && echo \"Heard: \$out\""
-        return runScript(context, cmd, label = "termux-speech-to-text", background = false)
-    }
-
     /**
      * Silently probe installed Termux binaries, model files, tessdata, and live Ollama tags.
      * Result arrives asynchronously in `TermuxProbeReceiver` via `PendingIntent` callback.
@@ -91,8 +81,8 @@ object TermuxBridge {
         val extraBins = CatalogStore.runtimes.map { it.probeBin }.distinct().joinToString(" ")
         val checkBins = (listOf(
             "sherpa-onnx-offline", "llama-mtmd-cli", "llama-cli", "tesseract",
-            "ollama", "whisper-cli", "uv", "termux-tts-speak", "vayu",
-            "omp", "codex", "claude", "opencode", "rish",
+            "ollama", "whisper-cli", "uv", "termux-clipboard-set", "vayu",
+            "omp", "codex", "claude", "opencode", "agy", "rish",
         ) + extraBins.split(" ").filter { it.isNotBlank() }).distinct().joinToString(" ")
 
         val probeCmd = """
@@ -125,6 +115,73 @@ object TermuxBridge {
 
         val cbIntent = Intent(context, TermuxProbeReceiver::class.java).putExtra("probe_id", requestId)
         return dispatchRunCommand(context, probeCmd, requestId, cbIntent, fallbackToService = true)
+    }
+
+    /** Start `vayu daemon` cleanly in Termux with wake-lock + exit verification callback. */
+    fun startDaemon(context: Context, port: Int): Boolean {
+        if (!isTermuxInstalled(context)) {
+            Toast.makeText(context, "Termux not installed", Toast.LENGTH_LONG).show()
+            return false
+        }
+        val script = """
+            export PREFIX="${'$'}{PREFIX:-/data/data/com.termux/files/usr}"
+            export HOME="${'$'}{HOME:-/data/data/com.termux/files/home}"
+            export TMPDIR="${'$'}{TMPDIR:-${'$'}PREFIX/tmp}"
+            export PATH="${'$'}HOME/.local/bin:${'$'}HOME/.local/share/mise/shims:${'$'}PREFIX/bin:${'$'}PATH"
+            mkdir -p "${'$'}TMPDIR"
+            log="${'$'}TMPDIR/vayu-daemon.log"
+            if ! command -v vayu >/dev/null 2>&1; then
+              echo "vayu binary not found in PATH" >&2
+              exit 127
+            fi
+            command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock || true
+            export SVDIR="${'$'}PREFIX/var/service"
+            if command -v sv >/dev/null 2>&1 && command -v runsvdir >/dev/null 2>&1 && [ -x "${'$'}SVDIR/vayu/run" ]; then
+              if ! pgrep -x runsvdir >/dev/null 2>&1; then
+                pkill -x vayu 2>/dev/null || true
+                sleep 0.2
+                if command -v setsid >/dev/null 2>&1; then
+                  setsid nohup runsvdir -P "${'$'}SVDIR" >"${'$'}TMPDIR/runsvdir.log" 2>&1 </dev/null &
+                else
+                  nohup runsvdir -P "${'$'}SVDIR" >"${'$'}TMPDIR/runsvdir.log" 2>&1 </dev/null &
+                fi
+                sleep 0.5
+              fi
+              rm -f "${'$'}SVDIR/vayu/down"
+              sv-enable vayu >/dev/null 2>&1 || true
+              sv up vayu >/dev/null 2>&1 || true
+              sleep 0.8
+              st=${'$'}(sv status vayu 2>&1 || true)
+              case "${'$'}st" in
+                run:*) echo "${'$'}st"; exit 0 ;;
+              esac
+              echo "${'$'}st" >&2
+              exit 1
+            fi
+            pkill -x vayu 2>/dev/null || true
+            sleep 0.25
+            if command -v setsid >/dev/null 2>&1; then
+              setsid nohup vayu daemon start --tcp 127.0.0.1:__PORT__ --allow-prompt >"${'$'}log" 2>&1 </dev/null &
+            else
+              nohup vayu daemon start --tcp 127.0.0.1:__PORT__ --allow-prompt >"${'$'}log" 2>&1 </dev/null &
+            fi
+            pid=${'$'}!
+            sleep 0.8
+            if kill -0 "${'$'}pid" 2>/dev/null; then
+              echo "STARTED pid=${'$'}pid"
+              exit 0
+            fi
+            tail -n 6 "${'$'}log" 2>/dev/null >&2 || echo "vayu exited immediately" >&2
+            exit 1
+        """.trimIndent().replace("__PORT__", port.toString())
+
+        val cbIntent = Intent(context, TermuxProbeReceiver::class.java)
+            .putExtra("daemon_start", true)
+        if (dispatchRunCommand(context, script, 7099, cbIntent, fallbackToService = true)) {
+            Toast.makeText(context, "Starting Vayu daemon…", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        return runScript(context, script, label = "Start Vayu daemon", background = false)
     }
 
     /**

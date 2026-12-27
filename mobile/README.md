@@ -49,7 +49,7 @@ See [../docs/platforms.md](../docs/platforms.md) for the full feature matrix, Sh
    ```bash
    adb shell settings put global max_phantom_processes 2147483647
    ```
-4. When native Android `SpeechRecognizer` / `TextToSpeech` is absent or restricted, select **`termux`** in the **Voice** tab (uses `termux-speech-to-text` / `termux-tts-speak` via `Termux:API`). Desktop `vayu act paste` also automatically falls back across `wl-copy` → `xclip` → `termux-clipboard-set`.
+4. Voice uses native Android `SpeechRecognizer` / `TextToSpeech` by default (optional `sarvam`, `sherpa-onnx`, `whisper-cpp`, or `openai-http`). Desktop/Termux `vayu act paste` falls back across `wl-copy` → `xclip` → `termux-clipboard-set`.
 
 ## Signing & Launcher Icon
 

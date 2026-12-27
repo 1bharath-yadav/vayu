@@ -28,6 +28,25 @@ class TermuxProbeReceiver : BroadcastReceiver() {
         val stdout = bundle.getString("stdout").orEmpty().trim()
         val stderr = bundle.getString("stderr").orEmpty().trim()
 
+        if (intent.getBooleanExtra("daemon_start", false)) {
+            val ok = internalErr == Activity.RESULT_OK && exitCode == 0
+            val errMsg = if (ok) "" else {
+                bundle.getString("errmsg")?.takeIf { it.isNotBlank() }
+                    ?: stderr.ifBlank { stdout.ifBlank { "daemon exit $exitCode" } }
+            }
+            android.widget.Toast.makeText(
+                context,
+                if (ok) "Vayu daemon started" else "Daemon failed: ${errMsg.take(120)}",
+                if (ok) android.widget.Toast.LENGTH_SHORT else android.widget.Toast.LENGTH_LONG,
+            ).show()
+            val out = Intent(ACTION_PROBE_UPDATED)
+                .setPackage(context.packageName)
+                .putExtra("daemon_started", ok)
+            if (errMsg.isNotEmpty()) out.putExtra("daemon_err", errMsg)
+            context.sendBroadcast(out)
+            return
+        }
+
         val installId = intent.getStringExtra("install_id")
         if (installId != null) {
             val label = intent.getStringExtra("install_label") ?: installId
@@ -82,7 +101,7 @@ class TermuxProbeReceiver : BroadcastReceiver() {
                     "sherpa-onnx-offline" -> installedRuntimes.add("sherpa-onnx")
                     "llama-mtmd-cli", "llama-cli" -> installedRuntimes.add("llama-cpp")
                     "whisper-cli" -> installedRuntimes.add("whisper-cpp")
-                    "termux-tts-speak" -> installedRuntimes.add("termux-api")
+                    "termux-clipboard-set" -> installedRuntimes.add("termux-api")
                     "vayu" -> installedRuntimes.add("vayu-cli")
                     else -> installedRuntimes.add(b)
                 }

@@ -4,6 +4,21 @@ data class SwarmWorker(
     val id: String,
     val agent: String,
     val status: String,
+    val task: String = "",
+    val stalled: Boolean = false,
+)
+
+data class SwarmLinkEvent(
+    val from: String,
+    val to: String,
+    val seq: Long,
+)
+
+data class SwarmSnapshot(
+    val online: Boolean,
+    val workers: List<SwarmWorker>,
+    val links: List<SwarmLinkEvent>,
+    val linkSeq: Long,
 )
 
 data class DaemonSnapshot(
@@ -45,4 +60,35 @@ data class GpuCapabilities(
     val socHint: String,
     val recommendedBackend: String,
     val recommendationReason: String,
+)
+
+data class ArtifactItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val version: String,
+    val category: String,
+    val source: String,
+    val installHint: String,
+    val installCmd: String,
+    val hasHtml: Boolean,
+    val binStatus: Map<String, Boolean>,
+    val requiredVersions: Map<String, String> = emptyMap(),
+    val installCmds: Map<String, String> = emptyMap(),
+    val savedPresets: List<org.json.JSONObject> = emptyList(),
+    val manifestJson: org.json.JSONObject,
+)
+
+data class JobItem(
+    val id: String,
+    val artifactId: String,
+    val actionId: String,
+    val label: String,
+    val status: String, // "running" | "done" | "failed" | "cancelled"
+    val progressPct: Float?,
+    val statusLine: String,
+    val outputPath: String,
+    val outputs: List<String> = emptyList(),
+    val exitCode: Int?,
+    val logs: List<String>,
 )

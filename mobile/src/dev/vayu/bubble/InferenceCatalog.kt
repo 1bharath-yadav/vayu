@@ -60,9 +60,6 @@ object InferenceCatalog {
             ModelOption("saaras-v4-codemix", "saaras:v4 (codemix)", "te/hi/en", alwaysAvailable = true),
             ModelOption("saaras-v4-en", "saaras:v4 (translate)", "→ en", alwaysAvailable = true),
         )),
-        EngineOption("termux", "Termux:API", "Built-in", listOf(
-            ModelOption("termux-stt", "termux-speech-to-text", "OS", setupId = "termux-api"),
-        )),
         EngineOption("ollama", "Ollama", "LAN", ollamaOptions(ollamaTags)),
     )
 
@@ -73,9 +70,6 @@ object InferenceCatalog {
         EngineOption("sherpa-onnx", "sherpa-onnx", "Local", fromCatalog("sherpa-onnx", "tts")),
         EngineOption("sarvam", "Sarvam", "Cloud", listOf(
             ModelOption("bulbul-v4-flash", "bulbul:v4-flash", "te-IN / en-IN", alwaysAvailable = true),
-        )),
-        EngineOption("termux", "Termux:API", "Built-in", listOf(
-            ModelOption("termux-tts", "termux-tts-speak", "OS", setupId = "termux-api"),
         )),
         EngineOption("ollama", "Ollama", "LAN", ollamaOptions(ollamaTags)),
         EngineOption("openai-http", "OpenAI HTTP", "LAN", listOf(
@@ -103,19 +97,18 @@ object InferenceCatalog {
         list.firstOrNull { it.id == id } ?: list.first()
 
     /** Return ONLY models actually installed/probed (or built-in/cloud/live-pulled). */
-    fun availableModels(engine: EngineOption, installedIds: Set<String>, termuxApiInstalled: Boolean): List<ModelOption> =
+    fun availableModels(engine: EngineOption, installedIds: Set<String>): List<ModelOption> =
         engine.models.filter { m ->
             when {
                 m.alwaysAvailable -> true
-                m.setupId == "termux-api" -> termuxApiInstalled || installedIds.contains("termux-api")
                 m.setupId != null -> installedIds.contains(m.setupId)
                 else -> false
             }
         }
 
-    fun formatValue(list: List<EngineOption>, engineId: String, modelId: String?, installedIds: Set<String>, termuxApiInstalled: Boolean): String {
+    fun formatValue(list: List<EngineOption>, engineId: String, modelId: String?, installedIds: Set<String>): String {
         val eng = find(list, engineId)
-        val avail = availableModels(eng, installedIds, termuxApiInstalled)
+        val avail = availableModels(eng, installedIds)
         val cur = avail.firstOrNull { it.id == modelId || it.label == modelId } ?: avail.firstOrNull()
         return if (cur != null) "${eng.label} · ${cur.label}" else "${eng.label} · Not installed"
     }

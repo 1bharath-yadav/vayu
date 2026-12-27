@@ -54,7 +54,7 @@ fun Context.makeHairline(): View = View(this).apply {
     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
 }
 
-private fun Context.createBottomSheet(title: String): Pair<Dialog, LinearLayout> {
+internal fun Context.createBottomSheet(title: String): Pair<Dialog, LinearLayout> {
     val dialog = Dialog(this)
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     val root = LinearLayout(this).apply {
@@ -79,6 +79,7 @@ private fun Context.createBottomSheet(title: String): Pair<Dialog, LinearLayout>
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setGravity(Gravity.BOTTOM)
+        setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
     return dialog to root
 }
@@ -117,7 +118,6 @@ fun Context.showEngineModelSheet(
     currentEngineId: String,
     currentModelId: String?,
     installedIds: Set<String>,
-    termuxApiInstalled: Boolean,
     onPick: (engineId: String, modelId: String) -> Unit,
     onOpenSetup: () -> Unit,
 ) {
@@ -172,7 +172,7 @@ fun Context.showEngineModelSheet(
         }
         listBox.addView(tagRow)
 
-        val models = InferenceCatalog.availableModels(activeEngine, installedIds, termuxApiInstalled)
+        val models = InferenceCatalog.availableModels(activeEngine, installedIds)
         if (models.isEmpty()) {
             val empty = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

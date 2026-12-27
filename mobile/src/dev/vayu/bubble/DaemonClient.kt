@@ -1,11 +1,55 @@
 package dev.vayu.bubble
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
+
+data class SessionItem(
+    val id: String,
+    val title: String,
+    val projectId: String,
+    val turns: Int,
+    val updatedAt: Long,
+)
+
+data class ProjectItem(
+    val id: String,
+    val name: String,
+    val cwd: String,
+    val instructions: String = "",
+    val defaultAgent: String = "",
+    val sessionCount: Int = 0,
+    val cwdExists: Boolean = false,
+)
+
+data class SkillItem(
+    val id: String,
+    val name: String,
+    val description: String,
+    val tier: String,   // "primary" | "on_demand"
+    val source: String, // "builtin" | "skills.sh" | "local"
+    val origin: String,
+    val enabled: Boolean,
+    val path: String = "",
+    val promptRule: String = "",
+)
+
+data class AgentConfigSnapshot(
+    val defaultBackend: String,
+    val supportedAgents: List<String>,
+    val agents: JSONObject,
+)
+
+data class ActiveSessionState(
+    val id: String,
+    val title: String,
+    val projectId: String,
+    val history: List<Pair<String, String>>,
+)
 
 data class DaemonPromptResult(
     val ok: Boolean,
@@ -19,6 +63,7 @@ data class DaemonPromptResult(
 
 object DaemonClient {
     const val DEFAULT_ENDPOINT = "127.0.0.1:7878"
+    @Volatile var lastSessionsError: String = ""
 
     fun parseHostPort(endpoint: String): Pair<String, Int>? {
         val raw = endpoint.trim()
@@ -41,16 +86,19 @@ object DaemonClient {
         return host to port
     }
 
-    private fun rpcLine(endpoint: String, method: String, token: String, reqId: String, agent: String = ""): Pair<String, Long>? {
+    internal fun rpcLine(
+        endpoint: String,
+        method: String,
+        token: String,
+        reqId: String,
+        params: JSONObject = JSONObject(),
+    ): Pair<String, Long>? {
         val (host, port) = parseHostPort(endpoint) ?: return null
         val startNs = System.nanoTime()
         return try {
             Socket().use { sock ->
                 sock.connect(InetSocketAddress(host, port), 2000)
                 sock.soTimeout = 2000
-                val params = JSONObject().apply {
-                    if (agent.isNotBlank()) put("agent", agent)
-                }
                 val payload = JSONObject().apply {
                     put("id", reqId)
                     put("method", method)
@@ -70,30 +118,351 @@ object DaemonClient {
         }
     }
 
-    fun send(endpoint: String, method: String, token: String, reqId: String = "m1", agent: String = ""): DaemonSnapshot {
+    fun send(
+        endpoint: String,
+        method: String,
+        token: String,
+        reqId: String = "m1",
+        agent: String = "",
+        extraParams: JSONObject? = null,
+    ): DaemonSnapshot {
         val parsed = parseHostPort(endpoint) ?: return DaemonSnapshot.offline("Invalid host:port")
         val (host, port) = parsed
-        val raw = rpcLine(endpoint, method, token, reqId, agent)
+        val params = extraParams ?: JSONObject()
+        if (agent.isNotBlank()) params.put("agent", agent)
+        val raw = rpcLine(endpoint, method, token, reqId, params)
             ?: return DaemonSnapshot.offline("Offline ($host:$port)")
         return parseResponse(raw.first, raw.second)
     }
 
-    fun fetchHistory(endpoint: String, token: String): List<Pair<String, String>> {
-        val raw = rpcLine(endpoint, "get_history", token, "chat-history") ?: return emptyList()
+    private fun parseHistoryPairs(root: JSONObject): List<Pair<String, String>> {
+        val arr = root.optJSONObject("result")?.optJSONArray("history") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val pair = arr.optJSONArray(i) ?: continue
+                val u = pair.optString(0).trim()
+                val a = pair.optString(1).trim()
+                if (u.isNotEmpty() || a.isNotEmpty()) add(u to a)
+            }
+        }
+    }
+
+    fun fetchActiveSession(endpoint: String, token: String): ActiveSessionState? {
+        val raw = rpcLine(endpoint, "get_history", token, "chat-history") ?: return null
         return runCatching {
             val root = JSONObject(raw.first)
-            if (!root.optBoolean("ok", false)) return emptyList()
-            val arr = root.optJSONObject("result")?.optJSONArray("history") ?: return emptyList()
+            if (!root.optBoolean("ok", false)) return null
+            val res = root.optJSONObject("result") ?: return null
+            ActiveSessionState(
+                id = res.optString("session", ""),
+                title = res.optString("title", "New chat"),
+                projectId = res.optString("project_id", ""),
+                history = parseHistoryPairs(root),
+            )
+        }.getOrNull()
+    }
+
+    fun fetchHistory(endpoint: String, token: String): List<Pair<String, String>> =
+        fetchActiveSession(endpoint, token)?.history ?: emptyList()
+
+    fun listSessions(endpoint: String, token: String, projectId: String = ""): List<SessionItem> {
+        lastSessionsError = ""
+        val params = JSONObject().apply { if (projectId.isNotBlank()) put("project_id", projectId) }
+        val raw = rpcLine(endpoint, "list_sessions", token, "sess-list", params) ?: return emptyList()
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) {
+                lastSessionsError = root.optJSONObject("error")?.optString("code", "error").orEmpty()
+                return emptyList()
+            }
+            val arr = root.optJSONObject("result")?.optJSONArray("sessions") ?: return emptyList()
             buildList {
                 for (i in 0 until arr.length()) {
-                    val pair = arr.optJSONArray(i) ?: continue
-                    val u = pair.optString(0).trim()
-                    val a = pair.optString(1).trim()
-                    if (u.isNotEmpty() || a.isNotEmpty()) add(u to a)
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(SessionItem(
+                        id = o.optString("id"),
+                        title = o.optString("title", "Untitled"),
+                        projectId = o.optString("project_id", ""),
+                        turns = o.optInt("turns", 0),
+                        updatedAt = o.optLong("updated_at", 0L),
+                    ))
                 }
             }
         }.getOrDefault(emptyList())
     }
+
+    fun switchSession(endpoint: String, token: String, sessionId: String): Pair<String, List<Pair<String, String>>>? {
+        val raw = rpcLine(endpoint, "switch_session", token, "sess-sw", JSONObject().put("id", sessionId)) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            val res = root.optJSONObject("result") ?: return null
+            res.optString("project_id", "") to parseHistoryPairs(root)
+        }.getOrNull()
+    }
+
+    fun deleteSession(endpoint: String, token: String, sessionId: String): Boolean {
+        val raw = rpcLine(endpoint, "delete_session", token, "sess-del", JSONObject().put("id", sessionId)) ?: return false
+        return runCatching { JSONObject(raw.first).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    private fun parseProject(o: JSONObject): ProjectItem = ProjectItem(
+        id = o.optString("id"),
+        name = o.optString("name", "Project"),
+        cwd = o.optString("cwd", ""),
+        instructions = o.optString("instructions", ""),
+        defaultAgent = o.optString("default_agent", ""),
+        sessionCount = o.optInt("session_count", 0),
+        cwdExists = o.optBoolean("cwd_exists", false),
+    )
+
+    fun listProjects(endpoint: String, token: String): List<ProjectItem> {
+        val raw = rpcLine(endpoint, "list_projects", token, "proj-list") ?: return emptyList()
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return emptyList()
+            val arr = root.optJSONObject("result")?.optJSONArray("projects") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(parseProject(o))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun createProject(
+        endpoint: String,
+        token: String,
+        name: String,
+        cwd: String = "",
+        instructions: String = "",
+        defaultAgent: String = "",
+    ): ProjectItem? {
+        val params = JSONObject()
+            .put("name", name)
+            .put("cwd", cwd)
+            .put("instructions", instructions)
+            .put("default_agent", defaultAgent)
+        val raw = rpcLine(endpoint, "create_project", token, "proj-new", params) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            val o = root.optJSONObject("result")?.optJSONObject("project") ?: return null
+            parseProject(o)
+        }.getOrNull()
+    }
+
+    fun updateProject(
+        endpoint: String,
+        token: String,
+        projectId: String,
+        name: String,
+        cwd: String,
+        instructions: String,
+        defaultAgent: String,
+    ): ProjectItem? {
+        val params = JSONObject()
+            .put("id", projectId)
+            .put("name", name)
+            .put("cwd", cwd)
+            .put("instructions", instructions)
+            .put("default_agent", defaultAgent)
+        val raw = rpcLine(endpoint, "update_project", token, "proj-upd", params) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            val o = root.optJSONObject("result")?.optJSONObject("project") ?: return null
+            parseProject(o)
+        }.getOrNull()
+    }
+
+    fun deleteProject(endpoint: String, token: String, projectId: String): Boolean {
+        val raw = rpcLine(endpoint, "delete_project", token, "proj-del", JSONObject().put("id", projectId)) ?: return false
+        return runCatching { JSONObject(raw.first).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    private fun parseSkill(o: JSONObject): SkillItem = SkillItem(
+        id = o.optString("id"),
+        name = o.optString("name", "Skill"),
+        description = o.optString("description", ""),
+        tier = o.optString("tier", "on_demand"),
+        source = o.optString("source", "local"),
+        origin = o.optString("origin", ""),
+        enabled = o.optBoolean("enabled", true),
+        path = o.optString("path", ""),
+        promptRule = o.optString("prompt_rule", ""),
+    )
+
+    fun listSkills(endpoint: String, token: String): List<SkillItem> {
+        val raw = rpcLine(endpoint, "list_skills", token, "skill-list") ?: return emptyList()
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return emptyList()
+            val arr = root.optJSONObject("result")?.optJSONArray("skills") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(parseSkill(o))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun toggleSkill(endpoint: String, token: String, id: String, enabled: Boolean): SkillItem? {
+        val params = JSONObject().put("id", id).put("enabled", enabled)
+        val raw = rpcLine(endpoint, "toggle_skill", token, "skill-tog", params) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            val o = root.optJSONObject("result")?.optJSONObject("skill") ?: return null
+            parseSkill(o)
+        }.getOrNull()
+    }
+
+    fun installSkill(
+        endpoint: String,
+        token: String,
+        id: String,
+        name: String,
+        description: String,
+        source: String,
+        origin: String,
+        content: String,
+    ): SkillItem? {
+        val params = JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("description", description)
+            .put("source", source)
+            .put("origin", origin)
+            .put("content", content)
+        val raw = rpcLine(endpoint, "install_skill", token, "skill-inst", params) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            val o = root.optJSONObject("result")?.optJSONObject("skill") ?: return null
+            parseSkill(o)
+        }.getOrNull()
+    }
+
+    fun deleteSkill(endpoint: String, token: String, id: String): Boolean {
+        val raw = rpcLine(endpoint, "delete_skill", token, "skill-del", JSONObject().put("id", id)) ?: return false
+        return runCatching { JSONObject(raw.first).optBoolean("ok", false) }.getOrDefault(false)
+    }
+
+    fun fetchSwarmSnapshot(endpoint: String, token: String): SwarmSnapshot {
+        val raw = rpcLine(endpoint, "swarm", token, "sw-poll")
+            ?: return SwarmSnapshot(online = false, workers = emptyList(), links = emptyList(), linkSeq = 0L)
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) {
+                return SwarmSnapshot(online = false, workers = emptyList(), links = emptyList(), linkSeq = 0L)
+            }
+            val res = root.optJSONObject("result") ?: JSONObject()
+            val wArr = res.optJSONArray("workers")
+            val workers = buildList {
+                if (wArr != null) {
+                    for (i in 0 until wArr.length()) {
+                        val w = wArr.optJSONObject(i) ?: continue
+                        add(
+                            SwarmWorker(
+                                id = w.optString("id", "?"),
+                                agent = w.optString("agent", "?"),
+                                status = w.optString("status", "idle"),
+                                task = w.optString("task", ""),
+                                stalled = w.optBoolean("stalled", false),
+                            ),
+                        )
+                    }
+                }
+            }
+            val lArr = res.optJSONArray("links")
+            val links = buildList {
+                if (lArr != null) {
+                    for (i in 0 until lArr.length()) {
+                        val l = lArr.optJSONObject(i) ?: continue
+                        add(
+                            SwarmLinkEvent(
+                                from = l.optString("from", "parent"),
+                                to = l.optString("to", "worker"),
+                                seq = l.optLong("seq", 0L),
+                            ),
+                        )
+                    }
+                }
+            }
+            SwarmSnapshot(
+                online = true,
+                workers = workers,
+                links = links,
+                linkSeq = res.optLong("link_seq", 0L),
+            )
+        }.getOrDefault(SwarmSnapshot(online = false, workers = emptyList(), links = emptyList(), linkSeq = 0L))
+    }
+
+    private fun parseAgentConfig(root: JSONObject): AgentConfigSnapshot? {
+        if (!root.optBoolean("ok", false)) return null
+        val res = root.optJSONObject("result") ?: return null
+        val agents = res.optJSONObject("agents") ?: JSONObject()
+        val arr = res.optJSONArray("supported_agents")
+        val supported = buildList {
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }
+        return AgentConfigSnapshot(
+            defaultBackend = res.optString("default_backend", "codex"),
+            supportedAgents = supported.ifEmpty { listOf("codex", "omp", "claude", "opencode", "agy") },
+            agents = agents,
+        )
+    }
+
+    fun fetchAgentConfig(endpoint: String, token: String): AgentConfigSnapshot? {
+        val raw = rpcLine(endpoint, "get_agent_config", token, "ag-get") ?: return null
+        return runCatching { parseAgentConfig(JSONObject(raw.first)) }.getOrNull()
+    }
+
+    fun saveAgentConfig(
+        endpoint: String,
+        token: String,
+        defaultBackend: String? = null,
+        agent: String? = null,
+        configPatch: JSONObject? = null,
+    ): AgentConfigSnapshot? {
+        val params = JSONObject().apply {
+            if (!defaultBackend.isNullOrBlank()) put("default_backend", defaultBackend)
+            if (!agent.isNullOrBlank() && configPatch != null) {
+                put("agent", agent)
+                put("config", configPatch)
+            }
+        }
+        val raw = rpcLine(endpoint, "set_agent_config", token, "ag-set", params) ?: return null
+        return runCatching { parseAgentConfig(JSONObject(raw.first)) }.getOrNull()
+    }
+
+    fun fetchSwarmConfig(endpoint: String, token: String): JSONObject? {
+        val raw = rpcLine(endpoint, "get_swarm_config", token, "swcfg-get") ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            root.optJSONObject("result")?.optJSONObject("swarm")
+        }.getOrNull()
+    }
+
+    fun saveSwarmConfig(endpoint: String, token: String, swarmCfg: JSONObject): JSONObject? {
+        val params = JSONObject().put("swarm", swarmCfg)
+        val raw = rpcLine(endpoint, "set_swarm_config", token, "swcfg-set", params) ?: return null
+        return runCatching {
+            val root = JSONObject(raw.first)
+            if (!root.optBoolean("ok", false)) return null
+            root.optJSONObject("result")?.optJSONObject("swarm")
+        }.getOrNull()
+    }
+
 
     fun sendPrompt(
         endpoint: String,
@@ -101,6 +470,7 @@ object DaemonClient {
         agent: String,
         token: String,
         timeoutMs: Int = 65_000,
+        projectId: String = "",
     ): DaemonPromptResult {
         val parsed = parseHostPort(endpoint)
             ?: return DaemonPromptResult(
@@ -120,6 +490,7 @@ object DaemonClient {
                 val params = JSONObject().apply {
                     put("text", text)
                     if (agent.isNotBlank()) put("agent", agent)
+                    if (projectId.isNotBlank()) put("project_id", projectId)
                     put("timeout_sec", (timeoutMs / 1000).coerceIn(5, 300))
                 }
                 val payload = JSONObject().apply {
@@ -212,6 +583,8 @@ object DaemonClient {
                         id = if (w.isNull("id")) "?" else w.optString("id", "?"),
                         agent = if (w.isNull("agent")) "?" else w.optString("agent", "?"),
                         status = if (w.isNull("status")) "?" else w.optString("status", "?"),
+                        task = if (w.isNull("task")) "" else w.optString("task", ""),
+                        stalled = w.optBoolean("stalled", false),
                     ),
                 )
             }
