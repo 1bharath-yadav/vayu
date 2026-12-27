@@ -27,8 +27,22 @@ import android.widget.Toast
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-internal data class ChatMessage(val fromUser: Boolean, val text: String, val meta: String = "")
-internal data class AttachedFile(val name: String, val content: String, val sizeBytes: Long, val truncated: Boolean)
+internal data class ChatMessage(
+    val fromUser: Boolean,
+    val text: String,
+    val meta: String = "",
+    val attachments: List<AttachedFile> = emptyList(),
+)
+internal data class AttachedFile(
+    val name: String,
+    val content: String,
+    val sizeBytes: Long,
+    val truncated: Boolean,
+    val sharedPath: String? = null,
+    val mime: String = "",
+    val lines: Int = 0,
+    val uploading: Boolean = false,
+)
 internal data class NavTabItem(val box: LinearLayout, val icon: NavIconView, val label: TextView)
 
 class MainActivity : Activity() {
@@ -58,6 +72,9 @@ class MainActivity : Activity() {
         internal const val REQ_PICK_SKILL_DIR = 1007
         internal const val REQ_PICK_ARTIFACT_FILE = 1008
         internal const val REQ_PICK_ARTIFACT_TREE = 1009
+        internal const val REQ_CAMERA_CAPTURE = 1010
+        internal const val REQ_CAMERA_PERM = 1011
+        internal const val REQ_PICK_PHOTO = 1012
         internal const val MAX_ATTACH_BYTES = 16_000
         internal const val TRANSCRIPT_WAIT_MS = 3000L
         internal val AGENT_IDS = listOf("codex", "claude", "omp", "opencode", "agy")
@@ -84,7 +101,15 @@ class MainActivity : Activity() {
     internal var voiceTestText: String = ""
     internal var composerInput: EditText? = null
     internal var attachChipRow: LinearLayout? = null
-    internal var attachedFile: AttachedFile? = null
+    internal var attachChipScroll: android.widget.HorizontalScrollView? = null
+    internal val attachedFiles: MutableList<AttachedFile> = mutableListOf()
+    internal var pendingCameraUri: Uri? = null
+    internal var attachedFile: AttachedFile?
+        get() = attachedFiles.firstOrNull()
+        set(v) {
+            attachedFiles.clear()
+            if (v != null) attachedFiles.add(v)
+        }
     internal var micDictating: Boolean = false
     internal var voiceLoopActive: Boolean = false
     internal var micBtn: FrameLayout? = null
@@ -489,9 +514,35 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CAMERA_PERM) {
+            if (grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                launchCameraCapture()
+            } else {
+                Toast.makeText(this, "Camera permission denied", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     @Deprecated("Uses legacy Activity result API without AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CAMERA_CAPTURE) {
+            val camUri = pendingCameraUri
+            pendingCameraUri = null
+            if (resultCode != RESULT_OK) {
+                camUri?.let { runCatching { contentResolver.delete(it, null, null) } }
+                return
+            }
+            val resolved = camUri ?: data?.data
+            if (resolved != null) stageComposerUri(resolved)
+            return
+        }
         if (resultCode != RESULT_OK) return
         if (requestCode == REQ_PICK_ARTIFACT_FILE) {
             val uris = mutableListOf<Uri>()
@@ -507,47 +558,8 @@ class MainActivity : Activity() {
             REQ_PICK_SKILL_FILE -> { importSkillFromUri(uri); return }
             REQ_PICK_ARTIFACT_TREE -> { handleArtifactPickedTree(uri); return }
             REQ_PICK_SKILL_DIR -> { importSkillFromFolder(uri); return }
-            REQ_PICK_FILE -> {}
+            REQ_PICK_PHOTO, REQ_PICK_FILE -> { stageComposerUri(uri); return }
             else -> return
-        }
-        io.execute {
-            var name = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-            var size = 0L
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    c.getString(0)?.takeIf { it.isNotBlank() }?.let { name = it }
-                    if (!c.isNull(1)) size = c.getLong(1)
-                }
-            }
-            val mime = contentResolver.getType(uri).orEmpty()
-            if (!isReadableTextFile(name, mime)) {
-                runOnUiThread {
-                    Toast.makeText(this, "Only text files up to 16 KB can be sent inline", Toast.LENGTH_SHORT).show()
-                }
-                return@execute
-            }
-            val res = runCatching {
-                contentResolver.openInputStream(uri)?.use { stream ->
-                    val buf = ByteArray(MAX_ATTACH_BYTES + 1)
-                    var total = 0
-                    while (total < buf.size) {
-                        val n = stream.read(buf, total, buf.size - total)
-                        if (n <= 0) break
-                        total += n
-                    }
-                    val truncated = total > MAX_ATTACH_BYTES
-                    val bytes = buf.copyOf(total.coerceAtMost(MAX_ATTACH_BYTES))
-                    AttachedFile(name, String(bytes, Charsets.UTF_8), if (size > 0) size else bytes.size.toLong(), truncated)
-                }
-            }.getOrNull()
-            runOnUiThread {
-                if (res == null) {
-                    Toast.makeText(this, "Could not read $name", Toast.LENGTH_SHORT).show()
-                } else {
-                    attachedFile = res
-                    renderAttachChip()
-                }
-            }
         }
     }
 

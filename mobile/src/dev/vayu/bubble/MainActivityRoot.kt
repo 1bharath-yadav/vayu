@@ -226,18 +226,26 @@ internal fun MainActivity.buildRoot(): View {
     attachChipRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        visibility = View.GONE
         setPadding(dp(6), dp(2), dp(6), dp(6))
     }
-    composer.addView(attachChipRow)
+    val chipScroll = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        visibility = View.GONE
+        addView(attachChipRow)
+    }
+    attachChipScroll = chipScroll
+    composer.addView(chipScroll)
 
     val composerRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
-    composerRow.addView(makeIconCircleBtn("plus", 40, UiPalette.composerPlusBg, UiPalette.navActiveText) {
-        pickFileToAttach()
-    })
+    var plusBtnRef: View? = null
+    val plusBtn = makeIconCircleBtn("plus", 40, UiPalette.composerPlusBg, UiPalette.navActiveText) {
+        plusBtnRef?.let { showComposerAddMenu(it) }
+    }
+    plusBtnRef = plusBtn
+    composerRow.addView(plusBtn)
     composerInput = EditText(this).apply {
         hint = "Ask Vayu"
         setHintTextColor(UiPalette.muted)

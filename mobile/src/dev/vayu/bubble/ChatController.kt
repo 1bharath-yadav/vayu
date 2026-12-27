@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 
 /** Chat tab rendering, file attach chip, and prompt dispatch. */
 internal fun MainActivity.updateComposerActions() {
-    val hasContent = !composerInput?.text?.toString()?.trim().isNullOrEmpty() || attachedFile != null
+    val hasContent = !composerInput?.text?.toString()?.trim().isNullOrEmpty() || attachedFiles.isNotEmpty()
     micBtn?.background = if (micDictating) roundedBg(UiPalette.surfaceAlt, dp(999).toFloat()) else null
     micIcon?.setIconColor(
         if (micDictating) UiPalette.accent else UiPalette.composerMic,
@@ -41,8 +41,8 @@ internal fun MainActivity.updateComposerActions() {
         hasContent -> "arrow_up"
         else -> "waveform"
     }
-    val fill = if (activeSpeech) UiPalette.accent else UiPalette.white
-    val fg = if (activeSpeech) UiPalette.white else UiPalette.ink
+    val fill = if (activeSpeech || hasContent) UiPalette.accent else UiPalette.white
+    val fg = if (activeSpeech || hasContent) UiPalette.white else UiPalette.ink
     primaryActionBtn?.background = roundedBg(fill, dp(999).toFloat())
     val iconView = NavIconView(this, kind, sizeDp = 19, color = fg, filled = activeSpeech)
     primaryActionBtn?.removeAllViews()
@@ -92,6 +92,18 @@ internal fun MainActivity.renderChatTab(box: LinearLayout) {
     }
 
     messages.forEach { msg ->
+        if (msg.fromUser && msg.attachments.isNotEmpty()) {
+            val attRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(4), 0, dp(2))
+            }
+            msg.attachments.forEach { att -> attRow.addView(buildAttachmentCard(att, onRemove = null)) }
+            val sc = android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(attRow)
+            }
+            box.addView(sc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (msg.fromUser) Gravity.END else Gravity.START
@@ -169,53 +181,49 @@ internal fun MainActivity.isReadableTextFile(name: String, mime: String): Boolea
 
 internal fun MainActivity.renderAttachChip() {
     val row = attachChipRow ?: return
+    val scroll = attachChipScroll
     row.removeAllViews()
-    val f = attachedFile
-    if (f == null) {
+    if (attachedFiles.isEmpty()) {
+        scroll?.visibility = View.GONE
         row.visibility = View.GONE
         updateComposerActions()
         return
     }
+    scroll?.visibility = View.VISIBLE
     row.visibility = View.VISIBLE
     updateComposerActions()
-    val sizeKb = String.format("%.1f KB", f.sizeBytes / 1024f)
-    val label = if (f.truncated) "${f.name} · $sizeKb (16 KB)" else "${f.name} · $sizeKb"
-    val chip = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = roundedBg(UiPalette.surfaceAlt, dp(12).toFloat(), UiPalette.border, dp(1))
-        setPadding(dp(10), dp(5), dp(6), dp(5))
-        addView(makeLabel(label, 12f, UiPalette.text).apply {
-            maxLines = 1
-            maxWidth = dp(260)
-            ellipsize = TextUtils.TruncateAt.MIDDLE
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginEnd = dp(4)
-        })
-        addView(makeCircleBtn("✕", 22, Color.TRANSPARENT, UiPalette.muted) {
-            attachedFile = null
+    attachedFiles.toList().forEach { att ->
+        row.addView(buildAttachmentCard(att) {
+            attachedFiles.remove(att)
             renderAttachChip()
-        }.apply { layoutParams = LinearLayout.LayoutParams(dp(24), dp(24)) })
+        })
     }
-    row.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 }
 
 
 internal fun MainActivity.dispatchPromptNow(trimmed: String, fromVoice: Boolean = false) {
-    val file = attachedFile
-    if (file != null) {
-        attachedFile = null
+    val files = attachedFiles.filter { !it.uploading }.toList()
+    if (files.isNotEmpty()) {
+        attachedFiles.clear()
         renderAttachChip()
     }
     val lower = trimmed.lowercase()
-    val displayMsg = if (file != null) "${file.name}\n\n$trimmed" else trimmed
-    val payloadMsg = if (file != null) {
-        val note = if (file.truncated) " (truncated to 16 KB)" else ""
-        "Attached file: ${file.name}$note\n```\n${file.content}\n```\n\n$trimmed"
+    val payloadParts = files.map { f ->
+        when {
+            f.content.isNotEmpty() -> {
+                val note = if (f.truncated) " (truncated to 16 KB)" else ""
+                "Attached file: ${f.name}$note\n```\n${f.content}\n```"
+            }
+            !f.sharedPath.isNullOrBlank() -> "Attached file: ${f.name} (path: ${f.sharedPath})"
+            else -> "Attached file: ${f.name}"
+        }
+    }
+    val payloadMsg = if (payloadParts.isNotEmpty()) {
+        payloadParts.joinToString("\n\n") + "\n\n" + trimmed
     } else {
         trimmed
     }
-    messages.add(ChatMessage(fromUser = true, text = displayMsg, meta = if (file != null) "FILE" else ""))
+    messages.add(ChatMessage(fromUser = true, text = trimmed, meta = if (files.isNotEmpty()) "FILE" else "", attachments = files))
     if (activeTab != "chat") selectTab("chat") else renderRefresh()
 
     if (lower == "gpu" || lower == "gpu check" || lower == "device") {
@@ -244,7 +252,7 @@ internal fun MainActivity.dispatchPromptNow(trimmed: String, fromVoice: Boolean 
         return
     }
 
-    val controlMethod = if (file != null) null else when (lower) {
+    val controlMethod = if (files.isNotEmpty()) null else when (lower) {
         "status" -> "state"
         "stop", "idle" -> "stop"
         "hide" -> "hide"

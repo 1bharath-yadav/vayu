@@ -259,6 +259,50 @@ class NavIconView(
                 path.lineTo(11.0f * s, 17.5f * s)
                 canvas.drawPath(path, strokePaint)
             }
+            "camera" -> {
+                path.moveTo(4.0f * s, 8.5f * s)
+                path.lineTo(7.0f * s, 8.5f * s)
+                path.lineTo(8.5f * s, 5.8f * s)
+                path.lineTo(15.5f * s, 5.8f * s)
+                path.lineTo(17.0f * s, 8.5f * s)
+                path.lineTo(20.0f * s, 8.5f * s)
+                path.lineTo(20.0f * s, 18.8f * s)
+                path.lineTo(4.0f * s, 18.8f * s)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                canvas.drawCircle(12.0f * s, 13.4f * s, 3.2f * s, strokePaint)
+            }
+            "photos" -> {
+                rect.set(3.6f * s, 4.6f * s, 20.4f * s, 19.4f * s)
+                canvas.drawRoundRect(rect, 2.4f * s, 2.4f * s, strokePaint)
+                canvas.drawCircle(9.0f * s, 9.6f * s, 1.5f * s, fillPaint)
+                path.moveTo(4.5f * s, 17.0f * s)
+                path.lineTo(9.0f * s, 12.4f * s)
+                path.lineTo(12.6f * s, 15.8f * s)
+                path.lineTo(15.2f * s, 13.4f * s)
+                path.lineTo(19.5f * s, 17.4f * s)
+                canvas.drawPath(path, strokePaint)
+            }
+            "file_plus" -> {
+                path.moveTo(6.0f * s, 3.6f * s)
+                path.lineTo(14.0f * s, 3.6f * s)
+                path.lineTo(18.2f * s, 7.8f * s)
+                path.lineTo(18.2f * s, 19.2f * s)
+                path.lineTo(6.0f * s, 19.2f * s)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(14.0f * s, 3.6f * s, 14.0f * s, 7.8f * s, strokePaint)
+                canvas.drawLine(14.0f * s, 7.8f * s, 18.2f * s, 7.8f * s, strokePaint)
+                canvas.drawLine(12.0f * s, 11.4f * s, 12.0f * s, 16.2f * s, strokePaint)
+                canvas.drawLine(9.6f * s, 13.8f * s, 14.4f * s, 13.8f * s, strokePaint)
+            }
+            "skills" -> {
+                rect.set(5.0f * s, 3.8f * s, 19.0f * s, 20.2f * s)
+                canvas.drawRoundRect(rect, 2.2f * s, 2.2f * s, strokePaint)
+                canvas.drawLine(8.6f * s, 8.6f * s, 15.4f * s, 8.6f * s, strokePaint)
+                canvas.drawLine(8.6f * s, 12.2f * s, 15.4f * s, 12.2f * s, strokePaint)
+                canvas.drawLine(8.6f * s, 15.8f * s, 12.8f * s, 15.8f * s, strokePaint)
+            }
             "media" -> {
                 rect.set(4.0f * s, 5.5f * s, 20.0f * s, 18.5f * s)
                 canvas.drawRoundRect(rect, 3.0f * s, 3.0f * s, strokePaint)
