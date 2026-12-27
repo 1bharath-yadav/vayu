@@ -109,9 +109,28 @@ fn existing_platform_skill_path(platform: &str) -> String {
     .unwrap_or_default()
 }
 
+pub fn openui_prompt_rule() -> &'static str {
+    "UI plugin `openui` is active. When a structured card, dashboard, metric grid, table, or action buttons genuinely help, emit a fenced ```openui block using line-oriented OpenUI Lang (`root = Stack([a, b])`, `id = Component(...)`). Allowed components: Stack, Row, Card, Heading, Text, Badge, Metric, Progress, List, Table, KeyValue, Callout, Code, Button, Divider. Variables use `$name = \"val\"`. For normal prose, keep concise Markdown."
+}
+
+fn builtin_ui_plugins() -> Vec<SkillEntry> {
+    vec![SkillEntry {
+        id: "ui-openui".into(),
+        name: "OpenUI Lang Renderer".into(),
+        description: "Pluggable native UI renderer for streaming ```openui blocks (Markdown stays primary).".into(),
+        tier: "ui".into(),
+        source: "builtin".into(),
+        origin: "vayu-ui".into(),
+        tags: vec!["ui".into(), "openui".into(), "cards".into(), "plugin".into()],
+        enabled: false,
+        path: String::new(),
+        prompt_rule: openui_prompt_rule().into(),
+    }]
+}
+
 pub fn builtin_skills(platform: &str) -> Vec<SkillEntry> {
     let full_path = existing_platform_skill_path(platform);
-    match platform {
+    let mut skills = match platform {
         "android" => vec![
             SkillEntry {
                 id: "vayu-android-apps".into(),
@@ -178,7 +197,9 @@ pub fn builtin_skills(platform: &str) -> Vec<SkillEntry> {
                 prompt_rule: "You are on Linux via `vayu`. Use `vayu windows`, `vayu workspace`, `vayu observe`, `vayu act`, and shell/app commands to control the desktop directly; prefer shortcuts.".into(),
             },
         ],
-    }
+    };
+    skills.extend(builtin_ui_plugins());
+    skills
 }
 
 pub fn list_skills_at(base: &Path, platform: &str) -> Vec<SkillEntry> {
@@ -329,8 +350,8 @@ pub fn build_skills_context_at(base: &Path, platform: &str, prompt: &str) -> Str
     let mut lines = Vec::new();
     lines.push(format!("Runtime platform: {platform}. Reply concisely."));
 
-    // Primary enabled skills always inject their concise rule lines.
-    for s in all.iter().filter(|s| s.tier == "primary" && s.enabled) {
+    // Primary enabled skills (and explicitly enabled UI plugins) inject their concise rule lines.
+    for s in all.iter().filter(|s| (s.tier == "primary" || s.tier == "ui") && s.enabled) {
         if !s.prompt_rule.is_empty() {
             lines.push(format!("- [{}] {}", s.name, s.prompt_rule));
         }
@@ -411,8 +432,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let initial = list_skills_at(&dir, "android");
-        assert!(initial.len() >= 3);
-        assert!(initial.iter().all(|s| s.enabled));
+        assert!(initial.len() >= 4);
+        assert!(initial.iter().filter(|s| s.tier == "primary").all(|s| s.enabled));
+        let openui = initial.iter().find(|s| s.id == "ui-openui").expect("ui-openui plugin present");
+        assert_eq!(openui.tier, "ui");
+        assert!(!openui.enabled);
+        let ctx_off = build_skills_context_at(&dir, "android", "show metrics");
+        assert!(!ctx_off.contains("UI plugin `openui` is active"));
+        set_skill_enabled_at(&dir, "android", "ui-openui", true).unwrap();
+        let ctx_on = build_skills_context_at(&dir, "android", "show metrics");
+        assert!(ctx_on.contains("UI plugin `openui` is active"));
 
         // Disable one built-in and verify it disappears from context.
         set_skill_enabled_at(&dir, "android", "vayu-android-nav", false).unwrap();

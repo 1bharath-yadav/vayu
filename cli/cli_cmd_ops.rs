@@ -531,6 +531,9 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                 }
             }
         },
+        Commands::Dot { action } => crate::dot_cmd::handle_dot(action, &cfg),
+        Commands::Server { action } => crate::dot_cmd::handle_server(action, &cfg),
+        Commands::Route { action } => crate::dot_cmd::handle_route(action, cfg),
         Commands::Config { action } => match action {
             ConfigCmd::Path => Ok((config_cmd::handle_config_path(), vec![])),
             ConfigCmd::Show => Ok((config_cmd::handle_config_show(&cfg), vec![])),

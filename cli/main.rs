@@ -1,6 +1,10 @@
 //! Vayu unified AXI CLI entrypoint (`vayu`).
 
 mod agent;
+mod agent_acp;
+mod agent_codex;
+mod agent_pool;
+mod agent_stream;
 mod artifact_builtins;
 mod artifact_exec;
 mod artifact_presets;
@@ -17,12 +21,19 @@ mod catalog;
 mod commands;
 mod config_cmd;
 mod daemon;
+mod daemon_auth;
+mod daemon_broker;
 mod daemon_config;
 mod daemon_rpc_artifacts;
 mod daemon_rpc_core;
 mod daemon_rpc_sys;
 mod daemon_runtime;
 mod daemon_server;
+mod dot_cmd;
+mod dot_memory;
+mod dots;
+#[cfg(test)]
+mod dot_tests;
 mod extras;
 mod jobs;
 mod live_audio;
@@ -80,6 +91,32 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             let backend = default_backend();
             let val = commands::home_status_payload(&cfg, backend.as_ref());
             Ok((val, vec![]))
+        }
+        Commands::Pair { remote } => {
+            let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+            let resp = daemon::call_daemon("pair_code", json!({}), tok)?;
+            if resp.ok {
+                let mut res = resp.result.unwrap_or(json!({}));
+                let code = res.get("code").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                let ep = if remote {
+                    daemon_auth::detect_pair_endpoint(&cfg)
+                } else {
+                    let b = cfg.daemon.tcp_bind.trim();
+                    if b.is_empty() { "127.0.0.1:7878".to_string() } else { b.to_string() }
+                };
+                let link = format!("vayu://pair?ep={ep}&code={code}");
+                res["endpoint"] = json!(ep);
+                res["link"] = json!(link);
+                let mut helps = vec!["Scan the QR code in Vayu Mobile → Scan Code, or enter the 6-digit code.".into()];
+                if !daemon_auth::is_tcp_port_open(&ep) {
+                    let port = ep.rsplit(':').next().unwrap_or("7878");
+                    helps.push(format!("Note: TCP port {port} is not listening yet. Start with `vayu daemon start --tcp 0.0.0.0:{port} --allow-prompt`."));
+                }
+                Ok((res, helps))
+            } else {
+                let msg = resp.error.map(|e| e.message).unwrap_or_else(|| "daemon refused pair_code".into());
+                Err(vayu_core::VayuError::Runtime(msg))
+            }
         }
         Commands::Windows { fields, limit } => {
             let backend = default_backend();
@@ -431,6 +468,9 @@ fn main() {
                 "windows" => "valid flags for windows: --fields, --json",
                 "swarm" => "valid subcommands: ls, spawn, peek, send, keys, wait, view, stop, server, link",
                 "daemon" => "valid subcommands: start (--tcp, --allow-prompt), stop, status, abort, interrupt, steer, call",
+                "dot" => "valid subcommands: ls, create, show, delete, bind, unbind, mem (ls, add, forget, rebuild)",
+                "server" => "valid subcommands: init, status, nodes, serve-hint",
+                "route" => "valid subcommands: status, set (--mic-target, --grace-ms, --speak-reply)",
                 "ask" => "usage: vayu ask \"<prompt>\" [--agent codex|omp|claude|opencode] [--project <id>] [--timeout 120]",
                 "project" => "valid subcommands: list, get, create, update, delete",
                 "skills" => "valid subcommands: list, enable, disable, add, remove",
@@ -451,10 +491,18 @@ fn main() {
     };
 
     let as_json = cli.json;
+    let is_pair = matches!(cli.command, Some(Commands::Pair { .. }));
     match run(cli) {
         Ok((val, helps)) => {
             let refs: Vec<&str> = helps.iter().map(String::as_str).collect();
             commands::print_output_with_help(&val, &refs, as_json);
+            if is_pair
+                && !as_json
+                && let Some(link) = val.get("link").and_then(serde_json::Value::as_str)
+                && let Some(qr) = daemon_auth::render_qr_terminal(link)
+            {
+                println!("\n{qr}\n  {link}\n");
+            }
         }
         Err(err) => {
             emit_error(&err.to_string(), err.code(), None, as_json);

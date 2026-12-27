@@ -220,6 +220,77 @@ pub struct SwarmNode {
     pub status: String,
 }
 
+/// A2A v1.0-aligned task lifecycle states reused by daemon jobs, Dots, and Swarm runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    #[default]
+    Submitted,
+    Working,
+    InputRequired,
+    AuthRequired,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+impl TaskState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Submitted => "submitted",
+            Self::Working => "working",
+            Self::InputRequired => "input_required",
+            Self::AuthRequired => "auth_required",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Canceled => "canceled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed | Self::Canceled)
+    }
+}
+
+/// Monotonic sequence-numbered wrapper for WebSocket/reconnect event replay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EventEnvelope {
+    pub seq: u64,
+    pub ts_ms: u64,
+    pub event: HudEvent,
+}
+
+/// Outbound Edge Node registration advertising local device actuators over Tailscale WS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeRegistration {
+    pub node_id: String,
+    pub platform: String,
+    #[serde(default)]
+    pub actuators: Vec<String>,
+}
+
+/// Server-to-Edge reverse-RPC tool call executed under local `SafetyPolicy` on the edge node.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeCall {
+    pub call_id: String,
+    pub tool: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+    #[serde(default)]
+    pub deadline_ms: u64,
+}
+
+/// Edge-to-Server response for a routed `NodeCall`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeResult {
+    pub call_id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Default annotation lifetime in milliseconds (`0` means persistent until cleared).
 pub const DEFAULT_OVERLAY_TTL_MS: u64 = 5000;
 
@@ -342,10 +413,18 @@ pub enum HudEvent {
         req_id: String,
         summary: String,
         reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_at_ms: Option<u64>,
     },
     ConfirmResolved {
         req_id: String,
         approved: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved_by_device: Option<String>,
     },
 }
 
@@ -390,6 +469,8 @@ mod tests {
                     req_id: "r1".into(),
                     summary: "Click Delete".into(),
                     reason: "matched risk pattern".into(),
+                    confirm_id: Some("c-1".into()),
+                    expires_at_ms: Some(123456),
                 },
                 "confirm_request",
             ),
@@ -397,6 +478,8 @@ mod tests {
                 HudEvent::ConfirmResolved {
                     req_id: "r1".into(),
                     approved: true,
+                    confirm_id: Some("c-1".into()),
+                    resolved_by_device: Some("desktop".into()),
                 },
                 "confirm_resolved",
             ),

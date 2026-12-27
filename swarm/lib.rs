@@ -26,6 +26,35 @@ pub struct ServerStatus {
     pub herdr_socket: String,
 }
 
+/// Typed completion contract written to `scratch/<run_id>/result.json` on the Swarm message plane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerResult {
+    pub run_id: String,
+    pub worker_id: String,
+    #[serde(default)]
+    pub dot_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub artifacts: Vec<String>,
+    #[serde(default)]
+    pub diff_stat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Returns the isolated scratch directory (`<state_dir>/scratch/<run_id>/`) for a Swarm run.
+pub fn scratch_run_dir(run_id: &str) -> std::path::PathBuf {
+    let clean: String = run_id
+        .trim()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let id = if clean.is_empty() { "default" } else { clean.as_str() };
+    vayu_core::config::scratch_dir().join(id)
+}
+
 /// High-level swarm orchestrator honoring `SwarmConfig`.
 pub struct SwarmManager {
     config: SwarmConfig,

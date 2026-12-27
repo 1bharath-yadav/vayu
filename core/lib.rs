@@ -6,13 +6,15 @@ pub mod env;
 pub mod fsm;
 pub mod protocol;
 pub mod safety;
+pub mod scrub;
 pub mod toon;
 
 pub use config::{Config, WarmMode};
 pub use fsm::{VoiceFsm, VoicePhase, VoiceState};
 pub use protocol::{
-    CaptureTarget, CapturedFrame, DEFAULT_OVERLAY_TTL_MS, HudEvent, MouseButton, OverlayKind,
-    OverlayShape, PixelFormat, RpcError, RpcRequest, RpcResponse, WindowInfo,
+    CaptureTarget, CapturedFrame, DEFAULT_OVERLAY_TTL_MS, EventEnvelope, HudEvent, MouseButton,
+    NodeCall, NodeRegistration, NodeResult, OverlayKind, OverlayShape, PixelFormat, RpcError,
+    RpcRequest, RpcResponse, TaskState, WindowInfo,
 };
 pub use safety::{GateDecision, SafetyPolicy};
 pub use toon::{emit_error, format_toon};

@@ -47,6 +47,7 @@ pub struct DaemonState {
     pub live_stop_tx: Option<oneshot::Sender<()>>,
     pub jobs: crate::jobs::JobStore,
     pub artifact_http_token: String,
+    pub broker: crate::daemon_broker::DaemonBroker,
     pub platform: Box<dyn PlatformBackend>,
     pub tx: broadcast::Sender<HudEvent>,
 }
@@ -54,6 +55,7 @@ pub struct DaemonState {
 impl DaemonState {
     pub fn new(cfg: Config) -> Self {
         let (tx, _) = broadcast::channel(64);
+        let ring_cap = cfg.server.event_ring_size;
         Self {
             cfg,
             fsm: VoiceFsm::default(),
@@ -81,9 +83,16 @@ impl DaemonState {
             live_stop_tx: None,
             jobs: crate::jobs::JobStore::default(),
             artifact_http_token: crate::artifact_http::generate_session_token(),
+            broker: crate::daemon_broker::DaemonBroker::new(ring_cap),
             platform: default_backend(),
             tx,
         }
+    }
+
+    pub fn emit_event(&mut self, event: HudEvent) -> vayu_core::EventEnvelope {
+        let env = self.broker.record_event(event.clone());
+        let _ = self.tx.send(event);
+        env
     }
 
     pub fn prune_expired_annotations(&mut self) {
@@ -254,8 +263,8 @@ impl DaemonState {
         })
     }
 
-    pub fn emit_state(&self) {
-        let _ = self.tx.send(HudEvent::State {
+    pub fn emit_state(&mut self) {
+        let ev = HudEvent::State {
             session: self.session.clone(),
             voice: voice_state_str(self.fsm.state).into(),
             phase: voice_phase_str(self.fsm.phase).into(),
@@ -264,7 +273,8 @@ impl DaemonState {
             text: self.last_text.clone(),
             user_text: String::new(),
             hub_seq: self.hub_seq,
-        });
+        };
+        let _ = self.emit_event(ev);
     }
 }
 
@@ -274,16 +284,25 @@ pub use crate::daemon_runtime::{call_daemon, run_daemon, stop_daemon};
 pub use crate::daemon_server::with_overlay_suspended;
 
 pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> RpcResponse {
-    if !verify_token(&state.cfg, req.token.as_deref()) {
+    // Only `pair_exchange` may run unauthenticated over TCP (it proves possession of a 6-digit
+    // single-use code with brute-force rate limiting). All other TCP RPCs fail closed.
+    let auth_ok = if req.method == "pair_exchange" {
+        true
+    } else if is_tcp {
+        verify_tcp_token(&state.cfg, req.token.as_deref())
+    } else {
+        verify_token(&state.cfg, req.token.as_deref())
+    };
+    if !auth_ok {
         return RpcResponse::err(
             &req.id,
             "unauthorized",
-            "missing or invalid bearer token",
-            Some("Pass matching daemon auth_token (VAYU_DAEMON_TOKEN).".into()),
+            "pairing required: missing or invalid bearer token",
+            Some("Run `vayu pair --remote` on your computer and enter the 6-digit code in Vayu.".into()),
         );
     }
 
-    if is_tcp && !is_bubble_method_allowed(&req.method) {
+    if is_tcp && req.method != "pair_exchange" && !is_bubble_method_allowed(&req.method) {
         let hint = if req.method == "prompt" {
             "Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN."
         } else {
@@ -310,7 +329,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             &req.id,
         "unknown_method",
         format!("unknown RPC method '{}'", req.method),
-            Some("Available: ping, state, swarm, prompt, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, get_system_info, check_readiness, get_app_config, set_app_config, get_autostart, set_autostart, export_config, swarm_link, windows, safety_check".into()),
+            Some("Available: ping, state, swarm, prompt, cancel_grace, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, list_dots, create_dot, get_dot, delete_dot, bind_dot_project, unbind_dot_project, dot_mem_ls, dot_mem_add, dot_mem_forget, dot_mem_rebuild, route_status, server_status, server_nodes, resume_from_seq, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, get_system_info, check_readiness, get_app_config, set_app_config, get_autostart, set_autostart, export_config, swarm_link, windows, safety_check".into()),
     )
 }
 

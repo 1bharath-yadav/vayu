@@ -93,6 +93,18 @@ pub(crate) fn verify_token(cfg: &Config, provided: Option<&str>) -> bool {
     }
 }
 
+/// Fail-closed token check for TCP connections: ALWAYS requires a non-empty paired bearer token.
+pub(crate) fn verify_tcp_token(cfg: &Config, provided: Option<&str>) -> bool {
+    let expected = cfg.daemon.auth_token.trim();
+    if expected.is_empty() {
+        return false;
+    }
+    match provided.map(str::trim) {
+        Some(tok) if !tok.is_empty() => constant_time_eq(tok, expected),
+        _ => false,
+    }
+}
+
 pub fn is_tcp_prompt_allowed(cfg: &Config) -> bool {
     cfg.daemon.allow_tcp_prompt || !cfg.daemon.auth_token.is_empty()
 }

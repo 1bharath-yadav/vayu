@@ -23,6 +23,12 @@ pub struct Cli {
 pub enum Commands {
     /// Compact live status dashboard (also printed with no arguments)
     Status,
+    /// Generate a single-use 6-digit pairing code on the running daemon
+    Pair {
+        /// Include TCP endpoint and pairing link for remote/mobile pairing
+        #[arg(long)]
+        remote: bool,
+    },
     /// List open windows on the active platform backend
     Windows {
         /// Comma-separated fields to include (e.g. id,app,title,ws,focused)
@@ -170,6 +176,21 @@ pub enum Commands {
     Daemon {
         #[command(subcommand)]
         action: DaemonCmd,
+    },
+    /// Manage persistent Dots (mandatory `firstmate` + specialist Dots) and `memory.jsonl`
+    Dot {
+        #[command(subcommand)]
+        action: DotCmd,
+    },
+    /// Initialize or inspect the Tailscale-private server control plane
+    Server {
+        #[command(subcommand)]
+        action: ServerCmd,
+    },
+    /// Inspect or configure deterministic Mic/STT vs Speech/Live routing
+    Route {
+        #[command(subcommand)]
+        action: RouteCmd,
     },
     /// Inspect or initialize `~/.config/vayu/config.toml`
     Config {
@@ -562,5 +583,101 @@ pub enum SkillsCmd {
 pub enum SetupCmd {
     /// Install/repair Claude Code, Codex, and OpenCode session hooks
     Hooks,
+}
+
+#[derive(Subcommand)]
+pub enum DotCmd {
+    /// List Dots (`firstmate` + specialists)
+    Ls {
+        #[arg(long)]
+        fields: Option<String>,
+    },
+    /// Create a specialist Dot (idempotent)
+    Create {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        project: Vec<String>,
+        #[arg(long)]
+        skill: Vec<String>,
+    },
+    /// Show full Dot profile and active memory count
+    Show { id: String },
+    /// Delete a specialist Dot (`firstmate` is protected)
+    Delete { id: String },
+    /// Link a Dot to a ProjectRecord (many-to-many, idempotent)
+    Bind { id: String, project: String },
+    /// Unlink a Dot from a ProjectRecord (idempotent)
+    Unbind { id: String, project: String },
+    /// Manage append-only `memory.jsonl` for a Dot
+    Mem {
+        #[command(subcommand)]
+        action: DotMemCmd,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DotMemCmd {
+    /// List or search active Dot memory records
+    Ls {
+        id: String,
+        #[arg(long)]
+        query: Option<String>,
+        #[arg(long)]
+        pinned: bool,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[arg(long)]
+        full: bool,
+    },
+    /// Append a scrubbed memory entry to `memory.jsonl`
+    Add {
+        id: String,
+        #[arg(long)]
+        text: String,
+        #[arg(long, default_value = "fact")]
+        kind: String,
+        #[arg(long, default_value = "manual")]
+        source: String,
+        #[arg(long)]
+        pin: bool,
+    },
+    /// Append a deletion tombstone for a memory record (idempotent)
+    Forget { id: String, mem_id: String },
+    /// Rebuild materialized `summary.md` from `memory.jsonl`
+    Rebuild { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum ServerCmd {
+    /// Generate paired bearer token (`0600`) and ensure `firstmate` Dot exists
+    Init,
+    /// Show server bind address, token readiness, event seq, and connected Edge Nodes
+    Status,
+    /// List connected Edge Nodes advertising local actuators
+    Nodes,
+    /// Print copy-ready private `tailscale serve` setup commands
+    ServeHint,
+}
+
+#[derive(Subcommand)]
+pub enum RouteCmd {
+    /// Show active Mic/STT vs Speech/Live routing configuration
+    Status,
+    /// Update Mic/STT direct-dispatch defaults in config.toml
+    Set {
+        #[arg(long)]
+        mic_target: Option<String>,
+        #[arg(long)]
+        grace_ms: Option<u64>,
+        #[arg(long)]
+        speak_reply: Option<bool>,
+    },
 }
 

@@ -33,12 +33,15 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     if !tcp_addr.is_empty() && cfg.daemon.allow_tcp_prompt && cfg.daemon.auth_token.is_empty() {
         eprintln!("warning: --allow-prompt enabled on {tcp_addr} with no auth_token; set VAYU_DAEMON_TOKEN to restrict local callers");
     }
+    let _ = crate::dots::ensure_firstmate_dot(&cfg.swarm.default_agent);
     let mut init_state = DaemonState::new(cfg);
     init_state.persist_session = true;
     init_state.load_session();
     init_state.jobs.load_persisted();
+    let prewarm_cfg = init_state.cfg.clone();
     let shared = Arc::new(Mutex::new(init_state));
     crate::artifact_http::spawn_artifact_http_server(shared.clone());
+    crate::agent_pool::prewarm_configured(prewarm_cfg);
     let my_pid = std::process::id().to_string();
 
     let sdir = state_dir();

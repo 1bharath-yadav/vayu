@@ -302,7 +302,8 @@ pub fn run_agent_prompt_cancellable(
     run_agent_prompt_with_env(cfg, agent_override, prompt, timeout_sec, cancel, cwd, None)
 }
 
-/// Run a bounded headless agent turn with optional `cwd` and `VAYU_CHAT_SCRATCH_DIR`.
+/// Run a bounded headless agent turn with optional `cwd`, `VAYU_CHAT_SCRATCH_DIR`, and `extra_env`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_agent_prompt_with_env(
     cfg: &Config,
     agent_override: Option<&str>,
@@ -312,7 +313,82 @@ pub fn run_agent_prompt_with_env(
     cwd: Option<&std::path::Path>,
     scratch_dir: Option<&std::path::Path>,
 ) -> Result<(String, String)> {
+    run_agent_prompt_with_dot_env(cfg, agent_override, prompt, timeout_sec, cancel, cwd, scratch_dir, None, None)
+}
+
+/// Run a bounded headless agent turn exporting `VAYU_DOT_ID` and `VAYU_DOT_WORKSPACE` when set.
+#[allow(clippy::too_many_arguments)]
+pub fn run_agent_prompt_with_dot_env(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+    dot_id: Option<&str>,
+    dot_workspace: Option<&std::path::Path>,
+) -> Result<(String, String)> {
+    run_agent_prompt_with_dot_env_stream(
+        cfg, agent_override, prompt, timeout_sec, cancel, cwd, scratch_dir, dot_id, dot_workspace, None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_agent_prompt_with_dot_env_stream(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+    dot_id: Option<&str>,
+    dot_workspace: Option<&std::path::Path>,
+    on_chunk: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+) -> Result<(String, String)> {
+    let on_event = on_chunk.map(|cb| {
+        std::sync::Arc::new(move |ev: crate::agent_stream::AgentEvent| {
+            if let crate::agent_stream::AgentEvent::Chunk(txt) = ev {
+                cb(&txt);
+            }
+        }) as crate::agent_stream::EventSink
+    });
+    run_agent_prompt_with_dot_env_events(
+        cfg, agent_override, prompt, timeout_sec, cancel, cwd, scratch_dir, dot_id, dot_workspace, on_event,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_agent_prompt_with_dot_env_events(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+    dot_id: Option<&str>,
+    dot_workspace: Option<&std::path::Path>,
+    on_event: Option<crate::agent_stream::EventSink>,
+) -> Result<(String, String)> {
     let agent = resolve_agent(cfg, agent_override)?;
+    if let Some(warm_res) = crate::agent_pool::try_run_warm_turn(
+        cfg,
+        &agent,
+        prompt,
+        timeout_sec,
+        cancel,
+        cwd,
+        on_event.as_ref(),
+    ) {
+        return warm_res;
+    }
+    let on_chunk = on_event.map(|sink| {
+        std::sync::Arc::new(move |txt: &str| {
+            sink(crate::agent_stream::AgentEvent::Chunk(txt.to_string()));
+        }) as std::sync::Arc<dyn Fn(&str) + Send + Sync>
+    });
     let bin = find_binary(&agent).ok_or_else(|| {
         VayuError::NotFound(format!(
             "agent CLI '{agent}' not found on PATH (install it first or pick another agent)"
@@ -333,10 +409,17 @@ pub fn run_agent_prompt_with_env(
         let _ = std::fs::create_dir_all(sd);
         cmd.env("VAYU_CHAT_SCRATCH_DIR", sd);
     }
+    if let Some(id) = dot_id.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.env("VAYU_DOT_ID", id);
+    }
+    if let Some(ws) = dot_workspace {
+        let _ = std::fs::create_dir_all(ws);
+        cmd.env("VAYU_DOT_WORKSPACE", ws);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| VayuError::Runtime(format!("failed to start {agent}: {e}")))?;
-    wait_child_cancellable(&mut child, &agent, timeout, cancel)
+    wait_child_cancellable_stream(&mut child, &agent, timeout, cancel, on_chunk)
 }
 
 pub(crate) fn wait_child_cancellable(
@@ -345,10 +428,31 @@ pub(crate) fn wait_child_cancellable(
     timeout: Duration,
     cancel: Option<&AtomicBool>,
 ) -> Result<(String, String)> {
+    wait_child_cancellable_stream(child, agent, timeout, cancel, None)
+}
+
+#[allow(dead_code)]
+pub(crate) fn wait_child_cancellable_stream(
+    child: &mut std::process::Child,
+    agent: &str,
+    timeout: Duration,
+    cancel: Option<&AtomicBool>,
+    on_chunk: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>,
+) -> Result<(String, String)> {
     let stdout_handle = child.stdout.take().map(|mut s| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
-            let _ = s.read_to_end(&mut buf);
+            let mut chunk = [0u8; 1024];
+            while let Ok(n) = s.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(cb) = &on_chunk {
+                    let txt = String::from_utf8_lossy(&chunk[..n]);
+                    cb(&txt);
+                }
+            }
             buf
         })
     });

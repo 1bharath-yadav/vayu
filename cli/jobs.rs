@@ -33,6 +33,12 @@ pub struct JobSnapshot {
     pub logs: Vec<String>,
     #[serde(default)]
     pub stderr_logs: Vec<String>,
+    #[serde(default)]
+    pub task_state: vayu_core::TaskState,
+    #[serde(default)]
+    pub dot_id: String,
+    #[serde(default)]
+    pub grace_until_ms: Option<u64>,
 }
 
 struct JobHandle {
@@ -226,6 +232,9 @@ impl JobStore {
             started_at: now_ms(),
             logs: Vec::new(),
             stderr_logs: Vec::new(),
+            task_state: vayu_core::TaskState::Working,
+            dot_id: String::new(),
+            grace_until_ms: None,
         };
         let handle = Arc::new(Mutex::new(JobHandle {
             snapshot: snap.clone(),
@@ -324,6 +333,9 @@ impl JobStore {
             started_at: now_ms(),
             logs: Vec::new(),
             stderr_logs: Vec::new(),
+            task_state: vayu_core::TaskState::Working,
+            dot_id: String::new(),
+            grace_until_ms: None,
         };
         let handle = Arc::new(Mutex::new(JobHandle {
             snapshot: snap.clone(),

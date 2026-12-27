@@ -9,6 +9,29 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
     let resp = match req.method.as_str() {
         "ping" => RpcResponse::ok(&req.id, json!({ "pong": true, "platform": state.platform.name() })),
         "state" => RpcResponse::ok(&req.id, state.snapshot_json()),
+        "pair_code" => {
+            let (code, expires_in_sec) = crate::daemon_auth::issue_pair_code();
+            RpcResponse::ok(&req.id, json!({ "code": code, "expires_in_sec": expires_in_sec }))
+        }
+        "pair_exchange" => {
+            let code = req.params.get("code").and_then(Value::as_str).unwrap_or("");
+            if !crate::daemon_auth::consume_pair_code(code) {
+                return Some(RpcResponse::err(&req.id, "invalid_code", "Invalid or expired 6-digit pairing code", None));
+            }
+            let tok = if !state.cfg.daemon.auth_token.trim().is_empty() {
+                state.cfg.daemon.auth_token.trim().to_string()
+            } else {
+                let mut next = state.cfg.clone();
+                let minted = crate::daemon_auth::mint_bearer_token();
+                next.daemon.auth_token = minted.clone();
+                if let Err(e) = next.save() {
+                    return Some(RpcResponse::err(&req.id, "io_error", format!("failed to persist token: {e}"), None));
+                }
+                state.cfg = next;
+                minted
+            };
+            RpcResponse::ok(&req.id, json!({ "paired": true, "token": tok, "platform": state.platform.name() }))
+        }
         "swarm" => {
             let workers = load_swarm_nodes_detail(&state.cfg);
             let links: Vec<Value> = state
@@ -304,6 +327,153 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                     "saved": true,
                     "swarm": state.cfg.swarm,
                     "supported_agents": crate::agent::SUPPORTED_AGENTS,
+                }),
+            )
+        }
+        "list_dots" => {
+            let base = vayu_core::config::dots_dir();
+            let _ = crate::dots::ensure_firstmate_dot(&state.cfg.swarm.default_agent);
+            let dots = crate::dots::list_dots_at(&base);
+            RpcResponse::ok(&req.id, json!({ "count": dots.len(), "dots": dots }))
+        }
+        "get_dot" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            let base = vayu_core::config::dots_dir();
+            match crate::dots::get_dot_at(&base, id) {
+                Some(p) => {
+                    let mem_count = crate::dot_memory::active_memory_count_at(&base, &p.id);
+                    RpcResponse::ok(&req.id, json!({ "dot": p, "mem_count": mem_count }))
+                }
+                None => RpcResponse::err(&req.id, "not_found", format!("dot '{id}' not found"), None),
+            }
+        }
+        "create_dot" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            let name = req.params.get("name").and_then(Value::as_str);
+            let role = req.params.get("role").and_then(Value::as_str);
+            let agent = req.params.get("agent").and_then(Value::as_str).unwrap_or(&state.cfg.swarm.default_agent);
+            let projects: Vec<String> = req.params.get("projects").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let skills: Vec<String> = req.params.get("allowed_skills").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            let base = vayu_core::config::dots_dir();
+            match crate::dots::create_dot_at(&base, id, name, role, agent, &projects, &skills) {
+                Ok((p, created)) => RpcResponse::ok(&req.id, json!({ "dot": p, "created": created })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "update_dot" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            let patch: crate::dots::DotPatch = match serde_json::from_value(req.params.clone()) {
+                Ok(p) => p,
+                Err(e) => return Some(RpcResponse::err(&req.id, "invalid_args", format!("invalid dot patch: {e}"), None)),
+            };
+            let base = vayu_core::config::dots_dir();
+            match crate::dots::update_dot_at(&base, id, &patch) {
+                Ok(p) => {
+                    let mem_count = crate::dot_memory::active_memory_count_at(&base, &p.id);
+                    RpcResponse::ok(&req.id, json!({ "dot": p, "mem_count": mem_count }))
+                }
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "delete_dot" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            match crate::dots::delete_dot_at(&vayu_core::config::dots_dir(), id) {
+                Ok(deleted) => RpcResponse::ok(&req.id, json!({ "id": id, "deleted": deleted })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "bind_dot_project" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            let pid = req.params.get("project_id").and_then(Value::as_str).unwrap_or("");
+            match crate::dots::bind_project_at(&vayu_core::config::dots_dir(), id, pid) {
+                Ok(p) => RpcResponse::ok(&req.id, json!({ "dot": p })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "unbind_dot_project" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            let pid = req.params.get("project_id").and_then(Value::as_str).unwrap_or("");
+            match crate::dots::unbind_project_at(&vayu_core::config::dots_dir(), id, pid) {
+                Ok(p) => RpcResponse::ok(&req.id, json!({ "dot": p })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "dot_mem_ls" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("firstmate");
+            let query = req.params.get("query").and_then(Value::as_str).unwrap_or("");
+            let pinned = req.params.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            let limit = req.params.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize;
+            let rows = crate::dot_memory::search_memory_at(&vayu_core::config::dots_dir(), id, query, pinned, limit);
+            RpcResponse::ok(&req.id, json!({ "dot": id, "count": rows.len(), "memories": rows }))
+        }
+        "dot_mem_add" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("firstmate");
+            let text = req.params.get("text").and_then(Value::as_str).unwrap_or("");
+            let kind = req.params.get("kind").and_then(Value::as_str).unwrap_or("fact");
+            let source = req.params.get("source").and_then(Value::as_str).unwrap_or("rpc");
+            let pinned = req.params.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+            let supersedes = req.params.get("supersedes").and_then(Value::as_str).map(String::from);
+            match crate::dot_memory::append_memory_at(&vayu_core::config::dots_dir(), id, text, kind, source, pinned, supersedes) {
+                Ok(res) => RpcResponse::ok(&req.id, json!({ "record": res.record, "redacted": res.redacted })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "dot_mem_forget" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("firstmate");
+            let mem_id = req.params.get("mem_id").and_then(Value::as_str).unwrap_or("");
+            match crate::dot_memory::forget_memory_at(&vayu_core::config::dots_dir(), id, mem_id) {
+                Ok(forgotten) => RpcResponse::ok(&req.id, json!({ "dot": id, "mem_id": mem_id, "forgotten": forgotten })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "dot_mem_rebuild" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("firstmate");
+            match crate::dot_memory::rebuild_summary_at(&vayu_core::config::dots_dir(), id) {
+                Ok(p) => RpcResponse::ok(&req.id, json!({ "dot": id, "summary_path": p.display().to_string() })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "route_status" => RpcResponse::ok(
+            &req.id,
+            json!({
+                "mic_stt_target": state.cfg.route.mic_target,
+                "mic_grace_ms": state.cfg.route.mic_grace_ms,
+                "mic_speak_reply": state.cfg.route.mic_speak_reply,
+                "speech_live_provider": state.cfg.live.provider,
+                "speech_live_model": state.cfg.live.model,
+                "live_strict_fail_loud": state.cfg.route.live_strict_fail_loud,
+            }),
+        ),
+        "set_route_config" => {
+            let mut next = state.cfg.clone();
+            if let Some(t) = req.params.get("mic_target").or_else(|| req.params.get("mic_stt_target")).and_then(Value::as_str)
+                && !t.trim().is_empty()
+            {
+                next.route.mic_target = t.trim().to_string();
+            }
+            if let Some(g) = req.params.get("mic_grace_ms").and_then(Value::as_u64) {
+                next.route.mic_grace_ms = g.min(5000);
+            }
+            if let Some(sp) = req.params.get("mic_speak_reply").and_then(Value::as_bool) {
+                next.route.mic_speak_reply = sp;
+            }
+            if let Some(fl) = req.params.get("live_strict_fail_loud").and_then(Value::as_bool) {
+                next.route.live_strict_fail_loud = fl;
+            }
+            if let Err(e) = next.save() {
+                return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None));
+            }
+            state.cfg = next;
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "saved": true,
+                    "mic_stt_target": state.cfg.route.mic_target,
+                    "mic_grace_ms": state.cfg.route.mic_grace_ms,
+                    "mic_speak_reply": state.cfg.route.mic_speak_reply,
+                    "speech_live_provider": state.cfg.live.provider,
+                    "speech_live_model": state.cfg.live.model,
+                    "live_strict_fail_loud": state.cfg.route.live_strict_fail_loud,
                 }),
             )
         }

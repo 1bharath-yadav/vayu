@@ -153,11 +153,17 @@ pub fn system_info_json(cfg: &Config, platform_name: &str) -> Value {
         #[cfg(feature = "live-ws")]
         "live-ws",
     ];
+    let cpu_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let cpu = probe_cpu_name();
+    let gpu = probe_gpu_name();
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "platform": platform_name,
+        "cpu": cpu,
+        "cpu_cores": cpu_cores,
+        "gpu": gpu,
         "features": features,
         "config_path": Config::default_path().display().to_string(),
         "env_path": env_file_path().display().to_string(),
@@ -168,6 +174,34 @@ pub fn system_info_json(cfg: &Config, platform_name: &str) -> Value {
         "action_speed": cfg.execution.action_speed,
         "full_screen_observe": cfg.observe.full_screen,
     })
+}
+
+fn probe_cpu_name() -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(raw) = std::fs::read_to_string("/proc/cpuinfo") {
+        for line in raw.lines() {
+            if let Some(rest) = line.strip_prefix("model name")
+                && let Some((_, val)) = rest.split_once(':')
+            {
+                let v = val.trim();
+                if !v.is_empty() {
+                    return v.to_string();
+                }
+            }
+        }
+    }
+    format!("{} CPU", std::env::consts::ARCH)
+}
+
+fn probe_gpu_name() -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(out) = run_probe_timeout("sh", &["-c", "lspci 2>/dev/null | grep -iE 'vga|3d|display' | head -n 1"], 600) {
+        let trimmed = out.split_once(": ").map(|(_, r)| r).unwrap_or(&out).trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "Unknown GPU".to_string()
 }
 
 #[cfg(target_os = "linux")]

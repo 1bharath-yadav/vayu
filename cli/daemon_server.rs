@@ -141,7 +141,43 @@ pub(crate) async fn handle_stream<R, W>(
         }
 
         if req.method == "prompt" {
-            let resp = handle_prompt_rpc(&state, &req, is_tcp).await;
+            let want_stream = req.params.get("stream").and_then(Value::as_bool).unwrap_or(false);
+            let resp = if want_stream {
+                let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<crate::agent_stream::AgentEvent>();
+                let req_id = req.id.clone();
+                let prompt_fut = handle_prompt_rpc(&state, &req, is_tcp, Some(ev_tx));
+                tokio::pin!(prompt_fut);
+                let mut write_err = false;
+                let mut rx_open = true;
+                let final_resp = loop {
+                    tokio::select! {
+                        maybe_ev = ev_rx.recv(), if rx_open => {
+                            match maybe_ev {
+                                Some(aev) => {
+                                    let ev = aev.to_wire_json(&req_id);
+                                    if write_json_line(&mut writer, &ev).await.is_err() {
+                                        write_err = true;
+                                    }
+                                }
+                                None => rx_open = false,
+                            }
+                        }
+                        res = &mut prompt_fut => break res,
+                    }
+                };
+                if write_err {
+                    break;
+                }
+                while let Ok(aev) = ev_rx.try_recv() {
+                    let ev = aev.to_wire_json(&req_id);
+                    if write_json_line(&mut writer, &ev).await.is_err() {
+                        break;
+                    }
+                }
+                final_resp
+            } else {
+                handle_prompt_rpc(&state, &req, is_tcp, None).await
+            };
             if write_json_line(&mut writer, &resp).await.is_err() {
                 break;
             }
@@ -167,7 +203,12 @@ pub(crate) async fn handle_stream<R, W>(
         if req.method == "live_start" {
             let token_ok = {
                 let st = state.lock().await;
-                (!is_tcp || is_bubble_method_allowed(&req.method)) && verify_token(&st.cfg, req.token.as_deref())
+                let tok_ok = if is_tcp {
+                    verify_tcp_token(&st.cfg, req.token.as_deref())
+                } else {
+                    verify_token(&st.cfg, req.token.as_deref())
+                };
+                (!is_tcp || is_bubble_method_allowed(&req.method)) && tok_ok
             };
             let resp = if !token_ok {
                 RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
@@ -217,7 +258,7 @@ pub(crate) async fn handle_stream<R, W>(
             let (token_ok, cached, cfg_clone) = {
                 let st = state.lock().await;
                 (
-                    verify_token(&st.cfg, req.token.as_deref()),
+                    if is_tcp { verify_tcp_token(&st.cfg, req.token.as_deref()) } else { verify_token(&st.cfg, req.token.as_deref()) },
                     if refresh { None } else { st.readiness_cache.clone() },
                     st.cfg.clone(),
                 )
@@ -359,10 +400,15 @@ async fn handle_prompt_rpc(
     state: &Arc<Mutex<DaemonState>>,
     req: &RpcRequest,
     is_tcp: bool,
+    ev_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::agent_stream::AgentEvent>>,
 ) -> RpcResponse {
     let (cfg, token_ok, tcp_ok) = {
         let st = state.lock().await;
-        let tok = verify_token(&st.cfg, req.token.as_deref());
+        let tok = if is_tcp {
+            verify_tcp_token(&st.cfg, req.token.as_deref())
+        } else {
+            verify_token(&st.cfg, req.token.as_deref())
+        };
         (st.cfg.clone(), tok, !is_tcp || is_tcp_prompt_allowed(&st.cfg))
     };
     if !token_ok {
@@ -407,6 +453,22 @@ async fn handle_prompt_rpc(
     let reset_req = req.params.get("reset").and_then(Value::as_bool).unwrap_or(false);
     let session_req = req.params.get("session").and_then(Value::as_str);
     let project_req = req.params.get("project_id").and_then(Value::as_str);
+    let dot_req = req
+        .params
+        .get("dot_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let grace_ms = req.params.get("grace_ms").and_then(Value::as_u64).unwrap_or(0).min(5000);
+    let grace_job_id = req
+        .params
+        .get("job_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("gr_{}", crate::sessions::now_ms()));
 
     if let Some(pid) = project_req.map(str::trim).filter(|s| !s.is_empty())
         && crate::sessions::get_project(pid).is_none()
@@ -414,7 +476,41 @@ async fn handle_prompt_rpc(
         return RpcResponse::err(&req.id, "not_found", format!("project '{pid}' not found"), None);
     }
 
-        let (full_prompt, effective_agent, project_cwd, scratch_dir, abort_sig) = {
+    // Optional daemon-side grace window: lets user click [Cancel] before spawning any CLI subprocess.
+    if grace_ms > 0 {
+        let target_lbl = dot_req.as_deref().unwrap_or_else(|| agent_opt.as_deref().unwrap_or(&cfg.route.mic_target));
+        {
+            let mut st = state.lock().await;
+            st.broker.register_grace(&grace_job_id, target_lbl, grace_ms);
+            st.last_text = format!("Sending to {target_lbl}…");
+            st.hub_seq += 1;
+            st.emit_state();
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(grace_ms);
+        while std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            let canceled = state.lock().await.broker.is_grace_canceled(&grace_job_id);
+            if canceled {
+                let mut st = state.lock().await;
+                st.broker.finish_grace(&grace_job_id);
+                st.last_text = "Canceled".into();
+                st.hub_seq += 1;
+                st.emit_state();
+                return RpcResponse::ok(
+                    &req.id,
+                    json!({
+                        "ok": true,
+                        "canceled": true,
+                        "job_id": grace_job_id,
+                        "state": "canceled",
+                    }),
+                );
+            }
+        }
+        state.lock().await.broker.finish_grace(&grace_job_id);
+    }
+
+    let (full_prompt, effective_agent, project_cwd, scratch_dir, dot_ws, abort_sig) = {
         let mut st = state.lock().await;
         if reset_req || session_req.is_some_and(|s| !s.trim().is_empty() && s.trim() != st.session) {
             st.reset_session_in_project(session_req, project_req);
@@ -430,7 +526,24 @@ async fn handle_prompt_rpc(
             .as_ref()
             .filter(|p| !p.cwd.is_empty())
             .map(|p| PathBuf::from(&p.cwd));
-        let label = resolve_effective_agent(agent_opt.as_deref(), proj_agent, &cfg.voice.default_backend);
+        let dot_profile = dot_req
+            .as_deref()
+            .and_then(|id| {
+                let base = vayu_core::config::dots_dir();
+                if id == crate::dots::FIRSTMATE_ID {
+                    let _ = crate::dots::ensure_firstmate_dot(&cfg.swarm.default_agent);
+                }
+                crate::dots::get_dot_at(&base, id)
+            });
+        let dot_agent = dot_profile.as_ref().map(|d| d.default_agent.as_str()).unwrap_or("");
+        let effective_hint = if !proj_agent.is_empty() { proj_agent } else { dot_agent };
+        let label = resolve_effective_agent(agent_opt.as_deref(), effective_hint, &cfg.voice.default_backend);
+        let ui_plugin = req
+            .params
+            .get("ui_plugin")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
         let preamble = crate::skills::build_skills_context(st.platform.name(), &prompt_text);
         let fm_note = if cfg.swarm.role.eq_ignore_ascii_case("firstmate") {
             vayu_swarm::SwarmManager::new(cfg.swarm.clone())
@@ -441,8 +554,20 @@ async fn handle_prompt_rpc(
             String::new()
         };
         let mut sections = vec![preamble];
+        if ui_plugin == "openui" && !sections[0].contains("UI plugin `openui` is active") {
+            sections.push(crate::skills::openui_prompt_rule().to_string());
+        }
         if !fm_note.is_empty() {
             sections.push(fm_note);
+        }
+        if let Some(d) = &dot_profile {
+            if !d.instructions.trim().is_empty() {
+                sections.push(format!("Dot '{}' instructions:\n{}", d.id, d.instructions.trim()));
+            }
+            let mem_ctx = crate::dot_memory::format_dot_context_at(&vayu_core::config::dots_dir(), &d.id, &prompt_text);
+            if !mem_ctx.is_empty() {
+                sections.push(mem_ctx);
+            }
         }
         if !proj_inst.trim().is_empty() {
             sections.push(proj_inst.to_string());
@@ -476,11 +601,15 @@ async fn handle_prompt_rpc(
         st.last_text = msg;
         st.hub_seq += 1;
         st.emit_state();
+        let dot_ws = dot_profile
+            .as_ref()
+            .and_then(|d| crate::dots::dot_workspace_at(&vayu_core::config::dots_dir(), &d.id));
         (
             format_prompt_with_context(&combined_inst, &st.history, &prompt_with_atts),
             label,
             proj_cwd,
             crate::attachments::session_scratch_dir(&st.session),
+            dot_ws,
             Arc::clone(&st.abort_signal),
         )
     };
@@ -488,8 +617,14 @@ async fn handle_prompt_rpc(
     let started = std::time::Instant::now();
     let cfg_run = cfg.clone();
     let agent_run = (!effective_agent.is_empty()).then_some(effective_agent);
+    let dot_id_env = dot_req.clone();
+    let on_event = ev_tx.map(|tx| {
+        Arc::new(move |ev: crate::agent_stream::AgentEvent| {
+            let _ = tx.send(ev);
+        }) as crate::agent_stream::EventSink
+    });
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::agent::run_agent_prompt_with_env(
+        crate::agent::run_agent_prompt_with_dot_env_events(
             &cfg_run,
             agent_run.as_deref(),
             &full_prompt,
@@ -497,6 +632,9 @@ async fn handle_prompt_rpc(
             Some(&abort_sig),
             project_cwd.as_deref(),
             Some(&scratch_dir),
+            dot_id_env.as_deref(),
+            dot_ws.as_deref(),
+            on_event,
         )
     })
     .await;

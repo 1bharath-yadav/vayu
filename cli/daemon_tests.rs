@@ -3,14 +3,31 @@
     use vayu_core::Config;
     use crate::daemon_server::suspend_overlay_for_capture;
 
+    const TEST_TCP_TOKEN: &str = "test-tcp-tok";
+
+    fn paired_state(mut cfg: Config) -> DaemonState {
+        cfg.daemon.auth_token = TEST_TCP_TOKEN.into();
+        DaemonState::new(cfg)
+    }
+
     #[test]
     fn tcp_blocks_desktop_methods_and_allows_bubble() {
-        let mut st = DaemonState::new(Config::default());
+        let mut st = paired_state(Config::default());
+        let unauth_req = RpcRequest {
+            id: "0".into(),
+            method: "state".into(),
+            params: json!({}),
+            token: None,
+        };
+        let unauth_resp = dispatch_rpc(&mut st, &unauth_req, true);
+        assert!(!unauth_resp.ok);
+        assert_eq!(unauth_resp.error.unwrap().code, "unauthorized");
+
         let ok_req = RpcRequest {
             id: "1".into(),
             method: "state".into(),
             params: json!({}),
-            token: None,
+            token: Some(TEST_TCP_TOKEN.into()),
         };
         assert!(dispatch_rpc(&mut st, &ok_req, true).ok);
 
@@ -18,7 +35,7 @@
             id: "2".into(),
             method: "windows".into(),
             params: json!({}),
-            token: None,
+            token: Some(TEST_TCP_TOKEN.into()),
         };
         let resp = dispatch_rpc(&mut st, &deny_req, true);
         assert!(!resp.ok);
@@ -64,12 +81,12 @@
 
     #[test]
     fn listen_reports_mic_availability_honestly() {
-        let mut st = DaemonState::new(Config::default());
+        let mut st = paired_state(Config::default());
         let req = RpcRequest {
             id: "l1".into(),
             method: "listen".into(),
             params: json!({}),
-            token: None,
+            token: Some(TEST_TCP_TOKEN.into()),
         };
         let resp = dispatch_rpc(&mut st, &req, true);
         assert!(resp.ok);
@@ -99,13 +116,13 @@
 
     #[test]
     fn reset_session_clears_history_and_rotates_id() {
-        let mut st = DaemonState::new(Config::default());
+        let mut st = paired_state(Config::default());
         st.record_turn("hello", "world");
         let req = RpcRequest {
             id: "r1".into(),
             method: "reset_session".into(),
             params: json!({}),
-            token: None,
+            token: Some(TEST_TCP_TOKEN.into()),
         };
         let resp = dispatch_rpc(&mut st, &req, true);
         assert!(resp.ok);
@@ -116,13 +133,13 @@
 
     #[test]
     fn get_history_returns_saved_turns() {
-        let mut st = DaemonState::new(Config::default());
+        let mut st = paired_state(Config::default());
         st.record_turn("ping?", "pong!");
         let req = RpcRequest {
             id: "h1".into(),
             method: "get_history".into(),
             params: json!({}),
-            token: None,
+            token: Some(TEST_TCP_TOKEN.into()),
         };
         let resp = dispatch_rpc(&mut st, &req, true);
         assert!(resp.ok);
@@ -168,14 +185,14 @@
             .is_err()
         );
 
-        let mut st = DaemonState::new(cfg);
+        let mut st = paired_state(cfg);
         let resp = dispatch_rpc(
             &mut st,
             &RpcRequest {
                 id: "ac1".into(),
                 method: "get_agent_config".into(),
                 params: json!({}),
-                token: None,
+                token: Some(TEST_TCP_TOKEN.into()),
             },
             true,
         );
@@ -187,7 +204,7 @@
 
     #[test]
     fn swarm_link_records_bounded_history_and_surfaces_in_swarm_rpc() {
-        let mut st = DaemonState::new(Config::default());
+        let mut st = paired_state(Config::default());
         for i in 0..30 {
             st.record_swarm_link("parent".into(), format!("w{i}"));
         }
@@ -199,7 +216,7 @@
                 id: "sw1".into(),
                 method: "swarm".into(),
                 params: json!({}),
-                token: None,
+                token: Some(TEST_TCP_TOKEN.into()),
             },
             true,
         );
@@ -237,14 +254,14 @@
         assert_eq!(cfg.swarm.dispatch_rules.len(), 1);
         assert!(apply_swarm_config_patch(&mut cfg, &json!({ "swarm": { "role": "bad" } })).is_err());
 
-        let mut st = DaemonState::new(cfg);
+        let mut st = paired_state(cfg);
         let resp = dispatch_rpc(
             &mut st,
             &RpcRequest {
                 id: "sc1".into(),
                 method: "get_swarm_config".into(),
                 params: json!({}),
-                token: None,
+                token: Some(TEST_TCP_TOKEN.into()),
             },
             true,
         );

@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 pub use crate::config_env::{
-    api_key_status, env_file_path, read_env_file_key_at, resolve_api_key, resolve_live_api_key,
-    runtime_dir, runtime_dir_from, runtime_socket_path, set_env_file_key_at, state_dir,
+    api_key_status, dots_dir, ensure_server_token, env_file_path, read_env_file_key_at,
+    resolve_api_key, resolve_live_api_key, runtime_dir, runtime_dir_from, runtime_socket_path,
+    scratch_dir, server_token_path, set_env_file_key_at, state_dir, user_core_path,
     writable_temp_dir,
 };
 
@@ -537,6 +538,52 @@ pub struct AppRule {
     pub instructions: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub bind_addr: String,
+    pub unix_socket_path: String,
+    pub allowed_tailscale_users: Vec<String>,
+    pub allowed_tailscale_caps: Vec<String>,
+    pub confirm_ttl_sec: u64,
+    pub event_ring_size: usize,
+    pub ws_ping_sec: u64,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind_addr: "127.0.0.1:7878".into(),
+            unix_socket_path: String::new(),
+            allowed_tailscale_users: Vec::new(),
+            allowed_tailscale_caps: vec!["vayu/admin".into(), "vayu/actuate".into(), "vayu/read".into()],
+            confirm_ttl_sec: 60,
+            event_ring_size: 512,
+            ws_ping_sec: 18,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RouteConfig {
+    pub mic_target: String,
+    pub mic_grace_ms: u64,
+    pub mic_speak_reply: bool,
+    pub live_strict_fail_loud: bool,
+}
+
+impl Default for RouteConfig {
+    fn default() -> Self {
+        Self {
+            mic_target: "firstmate".into(),
+            mic_grace_ms: 1800,
+            mic_speak_reply: true,
+            live_strict_fail_loud: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -553,6 +600,8 @@ pub struct Config {
     pub live: LiveConfig,
     pub agents: AgentsConfig,
     pub daemon: DaemonConfig,
+    pub server: ServerConfig,
+    pub route: RouteConfig,
     pub apps: BTreeMap<String, AppRule>,
 }
 

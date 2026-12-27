@@ -193,12 +193,16 @@ pub async fn request_confirmation(
     let req_id = format!("live-cf-{}", crate::sessions::now_ms());
     let rx = {
         let mut st = state.lock().await;
+        let ttl = st.cfg.server.confirm_ttl_sec;
+        let ticket = st.broker.open_confirm(&req_id, ttl);
         let (tx, rx) = oneshot::channel();
         st.pending_confirms.insert(req_id.clone(), tx);
-        let _ = st.tx.send(HudEvent::ConfirmRequest {
+        st.emit_event(HudEvent::ConfirmRequest {
             req_id: req_id.clone(),
             summary,
             reason,
+            confirm_id: Some(ticket.confirm_id),
+            expires_at_ms: Some(ticket.expires_at_ms),
         });
         rx
     };

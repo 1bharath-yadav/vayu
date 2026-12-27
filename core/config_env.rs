@@ -194,6 +194,71 @@ pub fn runtime_socket_path() -> PathBuf {
     runtime_dir().join("vayu.sock")
 }
 
+pub fn dots_dir() -> PathBuf {
+    state_dir().join("dots")
+}
+
+pub fn scratch_dir() -> PathBuf {
+    state_dir().join("scratch")
+}
+
+pub fn user_core_path() -> PathBuf {
+    state_dir().join("user_core.md")
+}
+
+/// Path to the paired 32-byte server bearer token (`~/.config/vayu/server.token`, mode `0600`).
+pub fn server_token_path() -> PathBuf {
+    Config::default_path()
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("server.token")
+}
+
+/// Load or create a 32-byte random hex token at `path` with `0600` permissions on Unix.
+pub fn ensure_server_token_at(path: &Path) -> std::io::Result<String> {
+    if let Ok(existing) = std::fs::read_to_string(path) {
+        let t = existing.trim();
+        if t.len() >= 32 {
+            return Ok(t.to_string());
+        }
+    }
+    let mut bytes = [0u8; 32];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open("/dev/urandom")?;
+        f.read_exact(&mut bytes)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        for (i, b) in bytes.iter_mut().enumerate() {
+            let mix = nanos ^ ((std::process::id() as u128) << 32) ^ ((i as u128) * 0x9e3779b97f4a7c15);
+            *b = (mix.rotate_left((i * 7) as u32) & 0xff) as u8;
+        }
+    }
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("token.tmp");
+    std::fs::write(&tmp, format!("{hex}\n"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(hex)
+}
+
+pub fn ensure_server_token() -> std::io::Result<String> {
+    ensure_server_token_at(&server_token_path())
+}
+
 
 #[cfg(test)]
 mod tests {

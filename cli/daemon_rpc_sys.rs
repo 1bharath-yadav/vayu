@@ -134,16 +134,84 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
         }
         "confirm_reply" => {
             let req_id = req.params.get("req_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let confirm_id = req.params.get("confirm_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let device_id = req.params.get("device_id").and_then(Value::as_str).unwrap_or("local").to_string();
             let approved = req.params.get("approved").and_then(Value::as_bool).unwrap_or(false);
-            let matched = if let Some(tx) = state.pending_confirms.remove(&req_id) {
-                let _ = tx.send(approved);
+            let key = if !confirm_id.is_empty() { confirm_id.as_str() } else { req_id.as_str() };
+            let outcome = state.broker.resolve_confirm(key, approved, &device_id, crate::sessions::now_ms());
+            let (final_approved, resolved_by, already_resolved, expired) = match outcome {
+                crate::daemon_broker::ConfirmOutcome::Resolved {
+                    approved: prev_ok,
+                    resolved_by_device,
+                    already_resolved,
+                } => (prev_ok, Some(resolved_by_device), already_resolved, false),
+                crate::daemon_broker::ConfirmOutcome::Expired => (false, Some("timeout".into()), false, true),
+                crate::daemon_broker::ConfirmOutcome::NotFound => (approved, Some(device_id.clone()), false, false),
+            };
+            let matched = if !already_resolved && let Some(tx) = state.pending_confirms.remove(&req_id) {
+                let _ = tx.send(final_approved);
                 true
             } else {
                 false
             };
-            // Always broadcast ConfirmResolved so HUD and main window both dismiss the prompt.
-            let _ = state.tx.send(HudEvent::ConfirmResolved { req_id: req_id.clone(), approved });
-            RpcResponse::ok(&req.id, json!({ "ok": true, "req_id": req_id, "approved": approved, "matched": matched }))
+            state.emit_event(HudEvent::ConfirmResolved {
+                req_id: req_id.clone(),
+                approved: final_approved,
+                confirm_id: (!confirm_id.is_empty()).then_some(confirm_id.clone()),
+                resolved_by_device: resolved_by.clone(),
+            });
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "ok": true,
+                    "req_id": req_id,
+                    "confirm_id": confirm_id,
+                    "approved": final_approved,
+                    "matched": matched,
+                    "already_resolved": already_resolved,
+                    "expired": expired,
+                    "resolved_by_device": resolved_by,
+                }),
+            )
+        }
+        "cancel_grace" => {
+            let job_id = req.params.get("job_id").and_then(Value::as_str).unwrap_or("").trim();
+            if job_id.is_empty() {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "job_id is required", None));
+            }
+            let canceled = state.broker.cancel_grace(job_id);
+            RpcResponse::ok(&req.id, json!({
+                "ok": true,
+                "job_id": job_id,
+                "canceled": canceled,
+                "state": if canceled { "canceled" } else { "not_pending" },
+            }))
+        }
+        "server_status" => RpcResponse::ok(
+            &req.id,
+            json!({
+                "online": true,
+                "bind_addr": state.cfg.server.bind_addr,
+                "token_ready": vayu_core::config::server_token_path().is_file() || !state.cfg.daemon.auth_token.is_empty(),
+                "nodes_count": state.broker.list_nodes().len(),
+                "seq": state.broker.current_seq(),
+            }),
+        ),
+        "server_nodes" => {
+            let nodes = state.broker.list_nodes();
+            RpcResponse::ok(&req.id, json!({ "count": nodes.len(), "nodes": nodes }))
+        }
+        "resume_from_seq" => {
+            let since_seq = req.params.get("since_seq").or_else(|| req.params.get("seq")).and_then(Value::as_u64).unwrap_or(0);
+            let (events, evicted) = state.broker.events_since(since_seq);
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "current_seq": state.broker.current_seq(),
+                    "evicted": evicted,
+                    "events": events,
+                }),
+            )
         }
         "live_status" => RpcResponse::ok(&req.id, crate::live_runner::live_status_json(state)),
         "live_stop" => RpcResponse::ok(&req.id, crate::live_runner::stop_live_session(state)),
