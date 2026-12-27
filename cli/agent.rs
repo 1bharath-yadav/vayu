@@ -299,6 +299,19 @@ pub fn run_agent_prompt_cancellable(
     cancel: Option<&AtomicBool>,
     cwd: Option<&std::path::Path>,
 ) -> Result<(String, String)> {
+    run_agent_prompt_with_env(cfg, agent_override, prompt, timeout_sec, cancel, cwd, None)
+}
+
+/// Run a bounded headless agent turn with optional `cwd` and `VAYU_CHAT_SCRATCH_DIR`.
+pub fn run_agent_prompt_with_env(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+) -> Result<(String, String)> {
     let agent = resolve_agent(cfg, agent_override)?;
     let bin = find_binary(&agent).ok_or_else(|| {
         VayuError::NotFound(format!(
@@ -315,6 +328,10 @@ pub fn run_agent_prompt_cancellable(
         .stderr(Stdio::piped());
     if let Some(dir) = cwd.filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
+    }
+    if let Some(sd) = scratch_dir {
+        let _ = std::fs::create_dir_all(sd);
+        cmd.env("VAYU_CHAT_SCRATCH_DIR", sd);
     }
     let mut child = cmd
         .spawn()

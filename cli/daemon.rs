@@ -1423,6 +1423,40 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             }
         }
         "export_config" => RpcResponse::ok(&req.id, crate::sys_rpc::export_redacted_config_json(&state.cfg)),
+        "stage_attachment" => {
+            let kind = req.params.get("kind").and_then(Value::as_str).unwrap_or("large_text");
+            let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or(&state.session);
+            let res = match kind {
+                "clipboard_image" => crate::attachments::stage_clipboard_image(),
+                "upload" => {
+                    let name = req.params.get("name").and_then(Value::as_str).unwrap_or("file.bin");
+                    let mime = req.params.get("mime").and_then(Value::as_str).unwrap_or("application/octet-stream");
+                    let data = req.params.get("data_b64").and_then(Value::as_str).unwrap_or("");
+                    crate::attachments::stage_upload_bytes(session_id, name, mime, data)
+                }
+                _ => {
+                    let text = req.params.get("text").and_then(Value::as_str).unwrap_or("");
+                    let name = req.params.get("name").and_then(Value::as_str);
+                    crate::attachments::stage_large_text(session_id, text, name)
+                }
+            };
+            match res {
+                Ok(att) => RpcResponse::ok(&req.id, json!({ "attachment": att })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "list_files" => {
+            let query = req.params.get("query").and_then(Value::as_str).unwrap_or("");
+            let pid = req.params.get("project_id").and_then(Value::as_str).unwrap_or(&state.project_id);
+            let cwd = if pid.is_empty() {
+                None
+            } else {
+                crate::sessions::get_project(pid)
+                    .filter(|p| !p.cwd.is_empty())
+                    .map(|p| PathBuf::from(p.cwd))
+            };
+            RpcResponse::ok(&req.id, crate::attachments::list_workspace_files(cwd.as_deref(), query))
+        }
         other => RpcResponse::err(
             &req.id,
             "unknown_method",
@@ -1835,7 +1869,7 @@ async fn handle_prompt_rpc(
         return RpcResponse::err(&req.id, "not_found", format!("project '{pid}' not found"), None);
     }
 
-    let (full_prompt, effective_agent, project_cwd, abort_sig) = {
+        let (full_prompt, effective_agent, project_cwd, scratch_dir, abort_sig) = {
         let mut st = state.lock().await;
         if reset_req || session_req.is_some_and(|s| !s.trim().is_empty() && s.trim() != st.session) {
             st.reset_session_in_project(session_req, project_req);
@@ -1901,6 +1935,7 @@ async fn handle_prompt_rpc(
             format_prompt_with_context(&combined_inst, &st.history, &prompt_with_atts),
             label,
             proj_cwd,
+            crate::attachments::session_scratch_dir(&st.session),
             Arc::clone(&st.abort_signal),
         )
     };
@@ -1909,13 +1944,14 @@ async fn handle_prompt_rpc(
     let cfg_run = cfg.clone();
     let agent_run = (!effective_agent.is_empty()).then_some(effective_agent);
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::agent::run_agent_prompt_cancellable(
+        crate::agent::run_agent_prompt_with_env(
             &cfg_run,
             agent_run.as_deref(),
             &full_prompt,
             timeout_sec,
             Some(&abort_sig),
             project_cwd.as_deref(),
+            Some(&scratch_dir),
         )
     })
     .await;

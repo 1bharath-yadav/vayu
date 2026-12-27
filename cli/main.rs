@@ -5,6 +5,7 @@ mod artifact_builtins;
 mod artifact_http;
 mod artifact_inferences;
 mod artifacts;
+mod attachments;
 mod audit;
 mod axi;
 mod capture;
