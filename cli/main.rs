@@ -1,12 +1,21 @@
 //! Vayu unified AXI CLI entrypoint (`vayu`).
 
 mod agent;
+mod artifact_builtins;
+mod artifact_http;
+mod artifact_inferences;
+mod artifacts;
 mod audit;
 mod axi;
+mod catalog;
 mod commands;
 mod config_cmd;
 mod daemon;
 mod extras;
+mod jobs;
+mod sessions;
+mod skills;
+mod voice_io;
 
 use std::path::PathBuf;
 
@@ -143,8 +152,21 @@ enum Commands {
         prompt: String,
         #[arg(long)]
         agent: Option<String>,
+        /// Run inside a saved project (applies cwd, instructions, and default_agent)
+        #[arg(long)]
+        project: Option<String>,
         #[arg(long, default_value_t = 120)]
         timeout: u64,
+    },
+    /// Manage saved projects (cwd, instructions, default agent, linked chats)
+    Project {
+        #[command(subcommand)]
+        action: ProjectCmd,
+    },
+    /// Manage plugins & skills (built-in primary + on-demand skills.sh/local)
+    Skills {
+        #[command(subcommand)]
+        action: SkillsCmd,
     },
     /// Start, stop, or inspect the unified Vayu RPC daemon
     Daemon {
@@ -376,26 +398,22 @@ enum SwarmCmd {
 
 #[derive(Subcommand)]
 enum VoiceCmd {
-    /// Probe sherpa-onnx, whisper-cli, OpenAI-HTTP, Sarvam AI, Termux:API, and model readiness
+    /// Probe sherpa-onnx, whisper-cli, OpenAI-HTTP, Sarvam AI, and model readiness
     Status,
     /// Strip markdown/URLs while preserving Indic/Unicode scripts
     Filter { text: String },
-    /// Transcribe audio via sherpa-onnx, Sarvam AI, whisper.cpp (`--provider whisper`), or Termux:API (`--termux`)
+    /// Transcribe audio via sherpa-onnx, Sarvam AI, or whisper.cpp (`--provider whisper`)
     Stt {
         #[arg(default_value = "")]
         file: String,
-        #[arg(long)]
-        termux: bool,
         #[arg(long, default_value = "auto")]
         provider: String,
     },
-    /// Synthesize speech via OpenAI-HTTP (Speaches/Phonon/Ollama), Sarvam AI, or Termux:API
+    /// Synthesize speech via OpenAI-HTTP (Speaches/Phonon/Ollama), Sarvam AI, or sherpa-onnx
     Tts {
         text: String,
         #[arg(long)]
-        out: Option<PathBuf>,
-        #[arg(long)]
-        termux: bool,
+        out: PathBuf,
     },
 }
 
@@ -476,6 +494,60 @@ enum DaemonCmd {
         #[arg(long, default_value = "{}")]
         params: String,
     },
+}
+
+#[derive(Subcommand)]
+enum ProjectCmd {
+    /// List projects sorted by recent activity
+    List,
+    /// Show a project and its linked sessions
+    Get { id: String },
+    /// Create a new project
+    Create {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "")]
+        cwd: String,
+        #[arg(long, default_value = "")]
+        instructions: String,
+        #[arg(long, default_value = "")]
+        agent: String,
+    },
+    /// Update fields on an existing project
+    Update {
+        id: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        instructions: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// Delete a project (keeps linked chat history, clears project_id)
+    Delete { id: String },
+}
+
+#[derive(Subcommand)]
+enum SkillsCmd {
+    /// List primary built-in and on-demand skills
+    List,
+    /// Enable a skill by id
+    Enable { id: String },
+    /// Disable a skill by id
+    Disable { id: String },
+    /// Install a local SKILL.md file
+    Add {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Remove an installed/uploaded on-demand skill
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1045,18 +1117,9 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 let cleaned = strip_markdown_for_tts(&text);
                 Ok((json!({ "speakable": !cleaned.is_empty(), "text": cleaned }), vec![]))
             }
-            VoiceCmd::Stt { file, termux, provider } => {
+            VoiceCmd::Stt { file, provider } => {
                 let p = provider.trim().to_ascii_lowercase();
-                if termux || p == "termux" || cfg.voice.stt_provider.eq_ignore_ascii_case("termux") {
-                    let out = std::process::Command::new("termux-speech-to-text")
-                        .output()
-                        .map_err(|e| VayuError::Unsupported(format!("termux-speech-to-text unavailable: {e}")))?;
-                    if !out.status.success() {
-                        return Err(VayuError::Runtime(String::from_utf8_lossy(&out.stderr).trim().into()));
-                    }
-                    let transcript = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    Ok((json!({ "provider": "termux-api", "transcript": transcript }), vec![]))
-                } else if p == "whisper" || p == "whisper-cli" {
+                if p == "whisper" || p == "whisper-cli" {
                     if file.trim().is_empty() {
                         return Err(VayuError::InvalidArgs("audio WAV path required for --provider whisper".into()));
                     }
@@ -1070,41 +1133,28 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                     Ok((json!({ "provider": "sherpa-onnx", "transcript": transcript }), vec![]))
                 } else {
                     if file.trim().is_empty() {
-                        return Err(VayuError::InvalidArgs("audio file path required (or pass --termux)".into()));
+                        return Err(VayuError::InvalidArgs("audio file path required".into()));
                     }
                     let transcript = stt_transcribe_file(std::path::Path::new(&file), &cfg.voice)?;
                     Ok((json!({ "provider": "sarvam", "transcript": transcript }), vec![]))
                 }
             }
-            VoiceCmd::Tts { text, out, termux } => {
-                if termux || cfg.tts.provider.eq_ignore_ascii_case("termux") {
-                    let cleaned = strip_markdown_for_tts(&text);
-                    let status = std::process::Command::new("termux-tts-speak")
-                        .arg(&cleaned)
-                        .status()
-                        .map_err(|e| VayuError::Unsupported(format!("termux-tts-speak unavailable: {e}")))?;
-                    if !status.success() {
-                        return Err(VayuError::Runtime("termux-tts-speak failed".into()));
-                    }
-                    Ok((json!({ "provider": "termux-api", "spoke": true, "chars": cleaned.chars().count() }), vec![]))
+            VoiceCmd::Tts { text, out } => {
+                let cleaned = strip_markdown_for_tts(&text);
+                let tts_p = cfg.tts.provider.to_ascii_lowercase();
+                let (used, bytes) = if tts_p == "sarvam" {
+                    ("sarvam", tts_synthesize(&cleaned, &cfg.tts)?)
+                } else if tts_p == "ollama" {
+                    ("ollama", vayu_voice::ollama_speak_wav(&cleaned, None, Some("default"), vayu_voice::DEFAULT_OLLAMA_URL)?)
+                } else if tts_p == "sherpa-onnx" {
+                    ("sherpa-onnx", synthesize_with_sherpa_onnx(&cleaned, &out)?)
                 } else {
-                    let Some(out_path) = out else {
-                        return Err(VayuError::InvalidArgs("--out <file> required (or pass --termux)".into()));
-                    };
-                    let cleaned = strip_markdown_for_tts(&text);
-                    let tts_p = cfg.tts.provider.to_ascii_lowercase();
-                    let (used, bytes) = if tts_p == "sarvam" {
-                        ("sarvam", tts_synthesize(&cleaned, &cfg.tts)?)
-                    } else if tts_p == "sherpa-onnx" {
-                        ("sherpa-onnx", synthesize_with_sherpa_onnx(&cleaned, &out_path)?)
-                    } else {
-                        ("openai-http", openai_speech_pcm(&cleaned, &cfg.tts, std::time::Duration::from_secs(15))?)
-                    };
-                    if used != "sherpa-onnx" {
-                        std::fs::write(&out_path, &bytes)?;
-                    }
-                    Ok((json!({ "provider": used, "bytes": bytes.len(), "saved": out_path.display().to_string() }), vec![]))
+                    ("openai-http", openai_speech_pcm(&cleaned, &cfg.tts, std::time::Duration::from_secs(15))?)
+                };
+                if used != "sherpa-onnx" {
+                    std::fs::write(&out, &bytes)?;
                 }
+                Ok((json!({ "provider": used, "bytes": bytes.len(), "saved": out.display().to_string() }), vec![]))
             }
         },
         Commands::Safety { action } => match action {
@@ -1166,9 +1216,26 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 Err(VayuError::Runtime(msg))
             }
         }
-        Commands::Ask { prompt, agent, timeout } => {
+        Commands::Ask { prompt, agent, project, timeout } => {
             let t0 = std::time::Instant::now();
-            let (resolved_agent, reply) = agent::run_agent_prompt(&cfg, agent.as_deref(), &prompt, timeout)?;
+            let backend = default_backend();
+            let preamble = skills::build_skills_context(backend.name(), &prompt);
+            let (full_prompt, effective_agent, proj_cwd) = if let Some(pid) = project.as_deref() {
+                let p = sessions::get_project(pid)
+                    .ok_or_else(|| VayuError::NotFound(format!("project '{pid}' not found")))?;
+                let eff = daemon::resolve_effective_agent(agent.as_deref(), &p.default_agent, &cfg.voice.default_backend);
+                let cwd = (!p.cwd.is_empty()).then(|| PathBuf::from(&p.cwd));
+                let inst = if p.instructions.trim().is_empty() {
+                    preamble
+                } else {
+                    format!("{preamble}\n\n{}", p.instructions)
+                };
+                (daemon::format_prompt_with_context(&inst, &[], &prompt), Some(eff), cwd)
+            } else {
+                (daemon::format_prompt_with_context(&preamble, &[], &prompt), agent, None)
+            };
+            let (resolved_agent, reply) =
+                agent::run_agent_prompt(&cfg, effective_agent.as_deref(), &full_prompt, timeout, proj_cwd.as_deref())?;
             Ok((
                 json!({
                     "agent": resolved_agent,
@@ -1177,6 +1244,70 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 }),
                 vec![],
             ))
+        }
+        Commands::Project { action } => match action {
+            ProjectCmd::List => {
+                let rows = sessions::list_project_summaries();
+                Ok((json!({ "projects": rows, "count": rows.len() }), vec![]))
+            }
+            ProjectCmd::Get { id } => {
+                let (project, linked) = sessions::get_project_detail(&id)
+                    .ok_or_else(|| VayuError::NotFound(format!("project '{id}' not found")))?;
+                Ok((json!({ "project": project, "sessions": linked }), vec![]))
+            }
+            ProjectCmd::Create { name, cwd, instructions, agent } => {
+                let proj = sessions::create_project(&name, &cwd, &instructions, &agent)?;
+                Ok((json!({ "project": proj }), vec![]))
+            }
+            ProjectCmd::Update { id, name, cwd, instructions, agent } => {
+                let proj = sessions::update_project(
+                    &id,
+                    sessions::ProjectPatch {
+                        name,
+                        cwd,
+                        instructions,
+                        default_agent: agent,
+                    },
+                )?;
+                Ok((json!({ "project": proj }), vec![]))
+            }
+            ProjectCmd::Delete { id } => {
+                let res = sessions::delete_project(&id)?;
+                Ok((json!(res), vec![]))
+            }
+        },
+        Commands::Skills { action } => {
+            let platform = default_backend().name().to_string();
+            match action {
+                SkillsCmd::List => {
+                    let rows = skills::list_skills(&platform);
+                    Ok((json!({ "skills": rows, "count": rows.len() }), vec![]))
+                }
+                SkillsCmd::Enable { id } => {
+                    let s = skills::set_skill_enabled(&platform, &id, true)?;
+                    Ok((json!({ "skill": s }), vec![]))
+                }
+                SkillsCmd::Disable { id } => {
+                    let s = skills::set_skill_enabled(&platform, &id, false)?;
+                    Ok((json!({ "skill": s }), vec![]))
+                }
+                SkillsCmd::Add { name, file, description } => {
+                    let content = std::fs::read_to_string(&file)?;
+                    let s = skills::install_skill(
+                        &name,
+                        &name,
+                        &description,
+                        "local",
+                        &file.display().to_string(),
+                        &content,
+                    )?;
+                    Ok((json!({ "skill": s }), vec![]))
+                }
+                SkillsCmd::Remove { id } => {
+                    let deleted = skills::delete_skill(&platform, &id)?;
+                    Ok((json!({ "deleted": deleted, "id": id }), vec![]))
+                }
+            }
         }
         Commands::Daemon { action } => match action {
             DaemonCmd::Start { tcp, allow_prompt } => {
@@ -1329,7 +1460,9 @@ fn main() {
                 "windows" => "valid flags for windows: --fields, --json",
                 "swarm" => "valid subcommands: ls, spawn, peek, send, keys, wait, view, stop, server, link",
                 "daemon" => "valid subcommands: start (--tcp, --allow-prompt), stop, status, abort, interrupt, steer, call",
-                "ask" => "usage: vayu ask \"<prompt>\" [--agent codex|omp|claude|opencode] [--timeout 120]",
+                "ask" => "usage: vayu ask \"<prompt>\" [--agent codex|omp|claude|opencode] [--project <id>] [--timeout 120]",
+                "project" => "valid subcommands: list, get, create, update, delete",
+                "skills" => "valid subcommands: list, enable, disable, add, remove",
                 "config" => "valid subcommands: path, show, init",
                 "act" => "valid subcommands: click, dblclick, drag, scroll, type, paste, press, combo, run",
                 "voice" => "valid subcommands: status, filter, stt, tts",

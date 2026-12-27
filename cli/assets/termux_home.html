@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Termux Home</title>
+<style>
+  :root {
+    --bg: #151515;
+    --surface: #1f1f1f;
+    --surface-alt: #262626;
+    --border: #2e2e2e;
+    --text: #ececec;
+    --muted: #9a9a9a;
+    --white: #ffffff;
+    --ink: #141414;
+    --mint: #7ee0b5;
+    --amber: #f5b74c;
+    --red: #f26d6d;
+    --accent: #7ab7ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 12px 14px 28px; }
+  .top {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-alt); color: var(--text);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .btn.primary { background: var(--white); color: var(--ink); border-color: transparent; }
+  .btn.danger { color: var(--red); border-color: rgba(242,109,109,.35); background: transparent; }
+  .btn.sm { padding: 4px 10px; font-size: 11.5px; }
+  .btn:active { opacity: .78; }
+  .tabs {
+    display: flex; gap: 5px; overflow-x: auto; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border); margin-bottom: 12px;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 5px 10px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .tab.active { background: var(--white); color: var(--ink); border-color: transparent; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
+  }
+  .label {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+  }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kv { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.04); }
+  .kv:last-child { border-bottom: none; }
+  .kv .k { color: var(--muted); font-size: 12px; }
+  .kv .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; text-align: right; }
+  .meter { margin-bottom: 10px; }
+  .meter:last-child { margin-bottom: 0; }
+  .meter-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .track { height: 6px; background: var(--bg); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 999px; background: var(--mint); transition: width .25s ease; }
+  .fill.warn { background: var(--amber); }
+  .fill.crit { background: var(--red); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface-alt); border: 1px solid var(--border);
+    border-radius: 999px; padding: 4px 10px; font-size: 11.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    cursor: pointer;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .dot.on { background: var(--mint); }
+  .dot.off { background: #555; }
+  .dot.err { background: var(--red); }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.04);
+  }
+  .row:last-child { border-bottom: none; }
+  .row-main { min-width: 0; flex: 1; }
+  .row-title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-sub { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge {
+    display: inline-block; padding: 1px 6px; border-radius: 6px;
+    background: rgba(122,183,255,.14); color: var(--accent);
+    font-size: 10px; font-weight: 700; margin-left: 5px;
+  }
+  .search-row { display: flex; gap: 6px; margin-bottom: 10px; align-items: center; }
+  .input {
+    flex: 1; min-width: 0; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px;
+    font-size: 13px; outline: none;
+  }
+  .input:focus { border-color: var(--accent); }
+  .logbox {
+    background: #101010; border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 12px; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--muted); max-height: 210px; overflow-y: auto; white-space: pre-wrap;
+    margin-top: 8px;
+  }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: var(--white); color: var(--ink); padding: 7px 14px;
+    border-radius: 999px; font-size: 12px; font-weight: 700;
+    opacity: 0; pointer-events: none; transition: opacity .18s;
+  }
+  .toast.show { opacity: 1; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .hidden { display: none !important; }
+  @keyframes popIn {
+    0% { transform: scale(.45); opacity: 0; }
+    65% { transform: scale(1.12); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  @keyframes shimmer {
+    0% { background-position: -140px 0; }
+    100% { background-position: 140px 0; }
+  }
+  .status-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; border-radius: 50%;
+    font-size: 12px; font-weight: 800; margin-right: 6px; flex-shrink: 0;
+    animation: popIn .28s cubic-bezier(.22,1.2,.36,1) both;
+  }
+  .status-icon.done { background: var(--mint); color: var(--ink); }
+  .status-icon.fail { background: var(--red); color: var(--ink); }
+  .status-icon.run {
+    width: 14px; height: 14px; border: 2px solid rgba(122,183,255,.3);
+    border-top-color: var(--accent); animation: spin .75s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .run-bar {
+    height: 3px; border-radius: 999px; margin-top: 8px; overflow: hidden;
+    background: linear-gradient(90deg, var(--bg) 0%, var(--accent) 50%, var(--bg) 100%);
+    background-size: 280px 100%; animation: shimmer 1.1s linear infinite;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="title">Termux Home</div>
+      <div class="sub" id="subtitle">Probing environment…</div>
+    </div>
+    <button class="btn sm" id="btnRefresh">Refresh</button>
+  </div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-tab="overview">Overview</button>
+    <button class="tab" data-tab="stack">Stack</button>
+    <button class="tab" data-tab="packages">Packages</button>
+    <button class="tab" data-tab="services">Services</button>
+    <button class="tab" data-tab="manage">Manage</button>
+  </div>
+
+  <div id="view-overview"></div>
+  <div id="view-stack" class="hidden"></div>
+  <div id="view-packages" class="hidden"></div>
+  <div id="view-services" class="hidden"></div>
+  <div id="view-manage" class="hidden"></div>
+
+  <div id="jobCard" class="card hidden">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div id="jobTitle" style="font-weight:700;font-size:12.5px">Running…</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn sm" id="btnToggleLog">Hide</button>
+        <button class="btn sm danger hidden" id="btnCancelJob">Cancel</button>
+      </div>
+    </div>
+    <div class="logbox" id="jobLogs"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  let state = null;
+  let activeTab = "overview";
+  let pkgFilter = "explicit";
+  let pkgQuery = "";
+  let currentJob = null;
+  let logOpen = true;
+  let pendingRemove = "";
+  let backupScope = "light";
+  let pendingDelBackup = "";
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._tm);
+    t._tm = setTimeout(() => t.classList.remove("show"), 1600);
+  }
+
+  function copy(txt) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => toast("Copied")).catch(() => fallbackCopy(txt));
+    } else fallbackCopy(txt);
+  }
+  function fallbackCopy(txt) {
+    const a = document.createElement("textarea");
+    a.value = txt; document.body.appendChild(a); a.select();
+    try { document.execCommand("copy"); toast("Copied"); } catch {}
+    a.remove();
+  }
+
+  function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    const u = ["B","KB","MB","GB","TB"];
+    let i = 0, n = b;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return (i >= 2 ? n.toFixed(1) : Math.round(n)) + " " + u[i];
+  }
+
+  function meterHtml(label, used, total, extra) {
+    const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+    const cls = pct >= 88 ? "crit" : pct >= 70 ? "warn" : "";
+    return `<div class="meter">
+      <div class="meter-head"><span>${esc(label)}</span><span class="sub">${esc(extra || (fmtBytes(used) + " / " + fmtBytes(total) + " · " + pct + "%"))}</span></div>
+      <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+    </div>`;
+  }
+
+  async function runAction(actionId, params = {}, silent = false) {
+    if (!window.vayu || !window.vayu.invoke) {
+      toast("Bridge unavailable"); return null;
+    }
+    try {
+      const res = await window.vayu.invoke(actionId, params);
+      const job = res && res.job;
+      if (!job) { if (res && res.error) toast(res.error); return null; }
+      if (!silent) { currentJob = job; showJob(job); }
+      return await pollJob(job.id, silent);
+    } catch (e) {
+      toast(String(e.message || e));
+      return null;
+    }
+  }
+
+  function pollJob(jobId, silent) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (job) => { if (!settled) { settled = true; resolve(job); } };
+      if (window.vayu && window.vayu.streamJob) {
+        const es = window.vayu.streamJob(jobId, (res) => {
+          const job = res && res.job;
+          if (!job) return;
+          if (!silent) { currentJob = job; showJob(job); }
+          if (job.status !== "running") done(job);
+        });
+        if (es) {
+          setTimeout(() => { if (!settled) { try { es.close(); } catch {} fallbackPoll(jobId, silent).then(done); } }, 15000);
+          return;
+        }
+      }
+      fallbackPoll(jobId, silent).then(done);
+    });
+  }
+
+  async function fallbackPoll(jobId, silent) {
+    for (let i = 0; i < 240; i++) {
+      await new Promise((r) => setTimeout(r, silent ? 160 : 450));
+      const res = await window.vayu.job(jobId);
+      const job = res && res.job;
+      if (!job) break;
+      if (!silent) { currentJob = job; showJob(job); }
+      if (job.status !== "running") return job;
+    }
+    return null;
+  }
+
+  function showJob(job) {
+    $("jobCard").classList.remove("hidden");
+    const isDone = job.status === "done";
+    const isRun = job.status === "running";
+    const color = isDone ? "var(--mint)" : isRun ? "var(--accent)" : "var(--red)";
+    const icon = isDone
+      ? `<span class="status-icon done">✓</span>`
+      : isRun
+        ? `<span class="status-icon run"></span>`
+        : `<span class="status-icon fail">✕</span>`;
+    const bar = isRun ? `<div class="run-bar"></div>` : "";
+    $("jobTitle").innerHTML = `<span style="display:inline-flex;align-items:center;color:${color}">${icon}${esc(job.label)} · ${esc(job.status)}</span>${bar}`;
+    $("btnCancelJob").classList.toggle("hidden", !isRun);
+    $("jobLogs").classList.toggle("hidden", !logOpen);
+    $("jobLogs").textContent = (job.logs || []).slice(-60).join("\n") || job.status_line || "";
+    $("jobLogs").scrollTop = $("jobLogs").scrollHeight;
+    if (isRun) $("jobCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  async function refresh() {
+    $("subtitle").textContent = "Refreshing…";
+    const job = await runAction("snapshot", {}, true);
+    if (!job || job.status !== "done") {
+      $("subtitle").textContent = "Probe failed";
+      return;
+    }
+    const raw = (job.logs || []).join("\n");
+    try {
+      state = JSON.parse(raw);
+    } catch {
+      const m = raw.match(/\{[\s\S]*\}/);
+      if (m) try { state = JSON.parse(m[0]); } catch {}
+    }
+    if (!state) { $("subtitle").textContent = "Invalid snapshot output"; return; }
+    const s = state.system || {};
+    $("subtitle").textContent = [s.host, s.arch, s.uptime].filter(Boolean).join(" · ");
+    renderAll();
+  }
+
+  function renderAll() {
+    if (!state) return;
+    renderOverview();
+    renderStack();
+    renderPackages();
+    renderServices();
+    renderManage();
+  }
+
+  function renderOverview() {
+    const s = state.system || {};
+    const m = state.memory || {};
+    const d = state.disk || {};
+    const ips = state.ips || [];
+    const ports = state.ports || [];
+    const svcs = state.services || [];
+    const runningSvcs = svcs.filter((x) => x.state === "run").length;
+    const pkgs = state.packages || [];
+    const explicitCount = pkgs.filter((p) => p.explicit).length;
+
+    $("view-overview").innerHTML = `
+      <div class="card">
+        <div class="label">Resources</div>
+        ${meterHtml("Memory", m.used || 0, m.total || 0)}
+        ${meterHtml("Storage", d.used || 0, d.total || 0)}
+        ${s.load ? `<div class="kv"><span class="k">Load avg</span><span class="v">${esc(s.load)}</span></div>` : ""}
+      </div>
+      <div class="grid2" style="margin-bottom:10px">
+        <div class="card" style="margin:0;cursor:pointer" data-jump="packages">
+          <div class="label">Packages</div>
+          <div style="font-size:20px;font-weight:700">${explicitCount}<span class="sub"> / ${pkgs.length}</span></div>
+          <div class="sub">explicit · total</div>
+        </div>
+        <div class="card" style="margin:0;cursor:pointer" data-jump="services">
+          <div class="label">Services</div>
+          <div style="font-size:20px;font-weight:700">${runningSvcs}<span class="sub"> / ${svcs.length}</span></div>
+          <div class="sub">running</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Network &amp; Local Ports</div>
+        ${ips.length ? `<div class="chips" style="margin-bottom:10px">${ips.map((ip) => `<span class="chip" data-copy="${esc(ip)}">${esc(ip)}</span>`).join("")}</div>` : `<div class="muted" style="margin-bottom:8px">No non-loopback IP</div>`}
+        <div class="chips">
+          ${ports.map((p) => `<span class="chip" data-copy="127.0.0.1:${p.port}"><span class="dot ${p.open ? "on" : "off"}"></span>${esc(p.name)} :${p.port}</span>`).join("")}
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">System</div>
+        <div class="kv"><span class="k">Host</span><span class="v">${esc(s.host || "-")}</span></div>
+        <div class="kv"><span class="k">Kernel</span><span class="v">${esc(s.kernel || "-")}</span></div>
+        <div class="kv"><span class="k">Arch / Cores</span><span class="v">${esc(s.arch || "-")} · ${esc(s.cpus || "-")}</span></div>
+        ${s.android ? `<div class="kv"><span class="k">Android</span><span class="v">${esc(s.android)}</span></div>` : ""}
+        ${s.prefix ? `<div class="kv"><span class="k">Prefix</span><span class="v">${esc(s.prefix)}</span></div>` : ""}
+      </div>`;
+
+    $("view-overview").querySelectorAll("[data-copy]").forEach((el) => el.onclick = () => copy(el.dataset.copy));
+    $("view-overview").querySelectorAll("[data-jump]").forEach((el) => el.onclick = () => setTab(el.dataset.jump));
+  }
+
+  function renderStack() {
+    const groups = state.stack || [];
+    $("view-stack").innerHTML = groups.map((g) => {
+      const ok = g.items.filter((i) => i.ok).length;
+      return `<div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <span class="label" style="margin:0">${esc(g.group)}</span>
+          <span class="sub">${ok}/${g.items.length}</span>
+        </div>
+        ${g.items.map((it) => `<div class="row">
+          <span class="dot ${it.ok ? "on" : "off"}"></span>
+          <div class="row-main">
+            <div class="row-title">${esc(it.name)}</div>
+            <div class="row-sub">${esc(it.ok ? (it.info || "installed") : "missing")}</div>
+          </div>
+          ${it.pkg && !it.ok ? `<button class="btn sm primary" data-inst="${esc(it.pkg)}">Install</button>` : ""}
+        </div>`).join("")}
+      </div>`;
+    }).join("");
+    $("view-stack").querySelectorAll("[data-inst]").forEach((b) => {
+      b.onclick = async () => {
+        const j = await runAction("pkg-install", { package: b.dataset.inst });
+        if (j && j.status === "done") refresh();
+      };
+    });
+  }
+
+  function renderPackages() {
+    const pkgs = state.packages || [];
+    const expCount = pkgs.filter((p) => p.explicit).length;
+    const q = pkgQuery.trim().toLowerCase();
+    const list = pkgs.filter((p) => (pkgFilter === "all" || p.explicit) && (!q || p.name.toLowerCase().includes(q)));
+    const shown = list.slice(0, 120);
+    const hasPkg = !!(state.system && state.system.has_pkg);
+    $("view-packages").innerHTML = `
+      <div class="card">
+        <div class="search-row">
+          <input class="input" id="pkgSearch" placeholder="Filter packages…" value="${esc(pkgQuery)}">
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <div class="chips">
+            <button class="tab ${pkgFilter === "explicit" ? "active" : ""}" data-pf="explicit">Explicit (${expCount})</button>
+            <button class="tab ${pkgFilter === "all" ? "active" : ""}" data-pf="all">All (${pkgs.length})</button>
+          </div>
+          <span class="sub">${list.length} match</span>
+        </div>
+      </div>
+      <div class="card">
+        ${shown.length ? shown.map((p) => `<div class="row">
+          <div class="row-main">
+            <div class="row-title">${esc(p.name)}${p.explicit ? `<span class="badge">explicit</span>` : ""}</div>
+            <div class="row-sub">${esc(p.version || "")}${p.kb ? " · " + fmtBytes(p.kb * 1024) : ""}</div>
+          </div>
+          ${hasPkg ? `<button class="btn sm ${pendingRemove === p.name ? "danger" : ""}" data-rm="${esc(p.name)}">${pendingRemove === p.name ? "Confirm" : "Remove"}</button>` : ""}
+        </div>`).join("") : `<div class="muted">No matching packages.</div>`}
+        ${list.length > shown.length ? `<div class="sub" style="margin-top:8px">Showing ${shown.length} of ${list.length} — narrow your search.</div>` : ""}
+      </div>`;
+
+    const si = $("pkgSearch");
+    si.oninput = () => {
+      pkgQuery = si.value;
+      const pos = si.selectionStart;
+      renderPackages();
+      const ns = $("pkgSearch");
+      ns.focus(); ns.setSelectionRange(pos, pos);
+    };
+    $("view-packages").querySelectorAll("[data-pf]").forEach((b) => b.onclick = () => { pkgFilter = b.dataset.pf; pendingRemove = ""; renderPackages(); });
+    $("view-packages").querySelectorAll("[data-rm]").forEach((b) => {
+      b.onclick = async () => {
+        const name = b.dataset.rm;
+        if (pendingRemove !== name) { pendingRemove = name; renderPackages(); return; }
+        pendingRemove = "";
+        const j = await runAction("pkg-uninstall", { package: name });
+        if (j && j.status === "done") refresh();
+      };
+    });
+  }
+
+  function renderServices() {
+    const svcs = state.services || [];
+    $("view-services").innerHTML = `<div class="card">
+      <div class="label">runit Services</div>
+      ${svcs.length ? svcs.map((s) => `<div class="row">
+        <span class="dot ${s.state === "run" ? "on" : "off"}"></span>
+        <div class="row-main">
+          <div class="row-title">${esc(s.name)}</div>
+          <div class="row-sub">${esc(s.raw || s.state)}</div>
+        </div>
+        <div style="display:flex;gap:5px">
+          ${s.state === "run"
+            ? `<button class="btn sm" data-sv="restart" data-name="${esc(s.name)}">Restart</button><button class="btn sm danger" data-sv="stop" data-name="${esc(s.name)}">Stop</button>`
+            : `<button class="btn sm primary" data-sv="start" data-name="${esc(s.name)}">Start</button>`}
+        </div>
+      </div>`).join("") : `<div class="muted">No runit services found in $PREFIX/var/service.</div>`}
+    </div>`;
+    $("view-services").querySelectorAll("[data-sv]").forEach((b) => {
+      b.onclick = async () => {
+        const j = await runAction("sv-control", { op: b.dataset.sv, service: b.dataset.name });
+        if (j) refresh();
+      };
+    });
+  }
+
+  function renderManage() {
+    const hasPkg = !!(state.system && state.system.has_pkg);
+    const hasWake = !!(state.system && state.system.has_wake);
+    $("view-manage").innerHTML = `
+      ${hasPkg ? `<div class="card">
+        <div class="label">Install Package</div>
+        <div class="search-row" style="margin:0">
+          <input class="input" id="instInput" placeholder="e.g. ripgrep, jq, tmux">
+          <button class="btn primary" id="btnInstallPkg">Install</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">Maintenance</div>
+        <div class="actions">
+          <button class="btn" id="btnUpdate">Update Index</button>
+          <button class="btn" id="btnUpgrade">Upgrade All</button>
+          <button class="btn" id="btnClean">Clean Cache</button>
+        </div>
+      </div>` : `<div class="card"><div class="muted">Termux pkg manager not detected on this host.</div></div>`}
+      <div class="card">
+        <div class="label">Backup &amp; Restore</div>
+        <div class="sub" style="margin-bottom:8px">Saves to <code>/sdcard/Download/Vayu/backups/</code> (safe across clearing Termux data).</div>
+        <div class="chips" style="margin-bottom:10px">
+          <button class="tab ${backupScope === "light" ? "active" : ""}" data-bs="light">Light (config)</button>
+          <button class="tab ${backupScope === "home" ? "active" : ""}" data-bs="home">Home only</button>
+          <button class="tab ${backupScope === "full" ? "active" : ""}" data-bs="full">Full (home + usr)</button>
+        </div>
+        <div class="actions" style="margin-bottom:${(state.backups || []).length ? "10px" : "0"}">
+          <button class="btn primary" id="btnCreateBackup">Create Backup</button>
+        </div>
+        ${(state.backups || []).map((b) => `<div class="row">
+          <div class="row-main">
+            <div class="row-title">${esc(b.name)}</div>
+            <div class="row-sub">${fmtBytes(b.bytes)}</div>
+          </div>
+          <div style="display:flex;gap:5px">
+            <button class="btn sm" data-bkcopy="${esc(b.path)}">Restore cmd</button>
+            <button class="btn sm" data-bkshare="${esc(b.path)}">Share</button>
+            <button class="btn sm ${pendingDelBackup === b.name ? "danger" : ""}" data-bkdel="${esc(b.name)}">${pendingDelBackup === b.name ? "Confirm" : "Del"}</button>
+          </div>
+        </div>`).join("")}
+      </div>
+      <div class="card">
+        <div class="label">Artifact Storage</div>
+        <div class="sub" id="storageStats" style="margin-bottom:8px">Checking staging folders…</div>
+        <div class="actions">
+          <button class="btn" id="btnCleanJobs">Clean Temp Jobs</button>
+          <button class="btn danger" id="btnCleanAll">Clean Shared Inbox</button>
+        </div>
+      </div>
+      ${hasWake ? `<div class="card">
+        <div class="label">Power / Wakelock</div>
+        <div class="actions">
+          <button class="btn primary" id="btnWakeOn">Acquire Wakelock</button>
+          <button class="btn" id="btnWakeOff">Release Wakelock</button>
+        </div>
+      </div>` : ""}`;
+
+    if (window.vayu && window.vayu.storage) {
+      window.vayu.storage().then((st) => {
+        const el = $("storageStats");
+        if (el && st) el.textContent = `Jobs: ${fmtBytes(st.jobs_bytes || 0)} · Shared: ${fmtBytes(st.shared_bytes || 0)}`;
+      }).catch(() => {});
+    }
+    $("btnCleanJobs").onclick = async () => {
+      const r = await window.vayu.cleanStorage(false);
+      toast("Freed " + fmtBytes((r && r.jobs_freed_bytes) || 0));
+      renderManage();
+    };
+    $("btnCleanAll").onclick = async () => {
+      const r = await window.vayu.cleanStorage(true);
+      toast("Freed " + fmtBytes(((r && r.jobs_freed_bytes) || 0) + ((r && r.shared_freed_bytes) || 0)));
+      renderManage();
+    };
+    $("view-manage").querySelectorAll("[data-bs]").forEach((b) => {
+      b.onclick = () => { backupScope = b.dataset.bs; renderManage(); };
+    });
+    $("btnCreateBackup").onclick = async () => {
+      const j = await runAction("backup", { scope: backupScope });
+      if (j && j.status === "done") { toast("Backup saved"); refresh(); }
+    };
+    $("view-manage").querySelectorAll("[data-bkcopy]").forEach((b) => {
+      b.onclick = () => copy(`tar -zxf "${b.dataset.bkcopy}" -C /data/data/com.termux/files --recursive-unlink --preserve-permissions`);
+    });
+    $("view-manage").querySelectorAll("[data-bkshare]").forEach((b) => {
+      b.onclick = () => { if (window.vayu && window.vayu.shareFile) window.vayu.shareFile([b.dataset.bkshare]); };
+    });
+    $("view-manage").querySelectorAll("[data-bkdel]").forEach((b) => {
+      b.onclick = async () => {
+        const nm = b.dataset.bkdel;
+        if (pendingDelBackup !== nm) { pendingDelBackup = nm; renderManage(); return; }
+        pendingDelBackup = "";
+        const j = await runAction("backup-delete", { backup_name: nm });
+        if (j && j.status === "done") { toast("Backup deleted"); refresh(); }
+      };
+    });
+
+    if (hasPkg) {
+      $("btnInstallPkg").onclick = async () => {
+        const name = $("instInput").value.trim();
+        if (!name) return;
+        const j = await runAction("pkg-install", { package: name });
+        if (j && j.status === "done") { $("instInput").value = ""; refresh(); }
+      };
+      $("btnUpdate").onclick = async () => { const j = await runAction("pkg-update"); if (j) toast("Index updated"); };
+      $("btnUpgrade").onclick = async () => { const j = await runAction("pkg-upgrade"); if (j && j.status === "done") refresh(); };
+      $("btnClean").onclick = async () => { const j = await runAction("cache-clean"); if (j) refresh(); };
+    }
+    if (hasWake) {
+      $("btnWakeOn").onclick = () => runAction("wake-lock").then(() => toast("Wakelock acquired"));
+      $("btnWakeOff").onclick = () => runAction("wake-unlock").then(() => toast("Wakelock released"));
+    }
+  }
+
+  function setTab(t) {
+    activeTab = t;
+    document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+    ["overview","stack","packages","services","manage"].forEach((k) => {
+      $("view-" + k).classList.toggle("hidden", k !== t);
+    });
+  }
+
+  document.querySelectorAll("#tabs .tab").forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+  $("btnRefresh").onclick = refresh;
+  $("btnToggleLog").onclick = () => {
+    logOpen = !logOpen;
+    $("btnToggleLog").textContent = logOpen ? "Hide" : "Logs";
+    $("jobLogs").classList.toggle("hidden", !logOpen);
+  };
+  $("btnCancelJob").onclick = () => {
+    if (currentJob && window.vayu && window.vayu.cancel) {
+      window.vayu.cancel(currentJob.id).then(() => toast("Cancelling…"));
+    }
+  };
+
+  refresh();
+})();
+</script>
+</body>
+</html>

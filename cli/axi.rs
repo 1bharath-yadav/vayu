@@ -139,7 +139,7 @@ vayu voice status | filter "<text>" | stt [wav|--provider whisper|sarvam] | tts 
 vayu safety rules | status | check --app X --cmd Y
 vayu audit [tail|compile] [--limit 20]  # Audit log & macro compiler
 vayu daemon start [--tcp 127.0.0.1:7878] [--allow-prompt] | stop | status | abort | interrupt | steer "<note>"
-vayu ask "<prompt>" [--agent codex|claude|opencode|omp] [--timeout 120]
+vayu ask "<prompt>" [--agent codex|claude|opencode|omp|agy] [--timeout 120]
 vayu hud status | listen | stop | show | hide | toggle
 vayu setup [--claude] [--codex] [--opencode] [--models] [--check]
 vayu skill [--check SKILL.md]
@@ -147,14 +147,15 @@ vayu skill [--check SKILL.md]
 
 ## Cross-Platform Voice & Perception Stack
 
-- **Voice:** `sherpa-onnx` (primary local STT + TTS + VAD), `silero-vad` (always-on speech activity), `openai-http` (`/v1/audio/{transcriptions,speech}`), `sarvam` (cloud Indic/codemix), `moonshine`, optional `whisper-cli`.
+- **Voice:** `sherpa-onnx` (primary local STT + TTS + VAD: Parakeet/Whisper int8, Kokoro-82M 54 voices, Piper/VITS), native `ollama` (`/api/show` capability + live voices discovery, `/v1/audio/{transcriptions,speech}`), `silero-vad`, `sarvam` (cloud Indic/codemix), `moonshine`, optional `whisper-cli`.
+- **Inference Artifacts:** Runtime flags, model import formats, voices, and custom presets live in `sherpa-onnx-studio`, `ollama-studio`, and `whisper-cpp-studio` (category `Inference`); Settings → Voice & Audio points to the active artifact/concept.
 - **Perception:** `raw-grid` (`dhash`, `A1..H8`, `dirty_tiles`, pure Rust), `tesseract` (TSV OCR), `rapidocr-uv`, `llama-mtmd-vlm` (`llama-mtmd-cli` + `mmproj*.gguf`).
 
 ## Contract
 
 - Default stdout is compact **TOON**; pass `--json` for machine JSON.
 - Exit codes: `0` success (including idempotent no-ops), `1` runtime error, `2` usage/flag error.
-- TCP RPC (`--tcp`) permits only allowlisted bubble methods (`state`, `swarm`, `listen`, `stop`, `hide`, `show`, `ping`, `reset_session`, `get_history`); `prompt` requires `--allow-prompt` or a bearer token.
+- TCP RPC (`--tcp`) permits only allowlisted bubble methods (`state`, `swarm`, `listen`, `stop`, `hide`, `show`, `ping`, `reset_session`, `get_history`, `list_sessions`, `switch_session`, `delete_session`, `list_projects`, `get_project`, `create_project`, `update_project`, `delete_project`, `list_skills`, `toggle_skill`, `install_skill`, `delete_skill`, `get_agent_config`, `set_agent_config`, `get_swarm_config`, `set_swarm_config`, `list_artifacts`, `get_artifact`, `install_artifact`, `delete_artifact`, `preview_artifact_job`, `run_artifact_job`, `install_artifact_dep`, `save_artifact_preset`, `delete_artifact_preset`, `artifact_storage`, `clean_artifact_storage`, `list_jobs`, `get_job`, `cancel_job`); `prompt` requires `--allow-prompt` or a bearer token.
 "#
     .to_string()
 }

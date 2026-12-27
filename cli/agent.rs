@@ -9,7 +9,47 @@ use vayu_core::config::Config;
 use vayu_core::{Result, VayuError};
 
 pub const MAX_REPLY_CHARS: usize = 2500;
-pub const SUPPORTED_AGENTS: &[&str] = &["codex", "omp", "claude", "opencode"];
+pub const SUPPORTED_AGENTS: &[&str] = &["codex", "omp", "claude", "opencode", "agy"];
+
+/// Compact skill + device context injected into headless agent turns so the agent
+/// knows its OS, `vayu` CLI primitives, and platform app-launch commands.
+#[cfg(test)]
+pub fn platform_agent_preamble(platform: &str) -> String {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_default();
+    let skill_name = match platform {
+        "android" => "vayu-android",
+        "windows" => "vayu-windows",
+        _ => "vayu-linux",
+    };
+    let skill_path = [
+        format!("{home}/.agents/{skill_name}/SKILL.md"),
+        format!("{home}/.agents/skills/{skill_name}/SKILL.md"),
+    ]
+    .into_iter()
+    .find(|p| !home.is_empty() && std::path::Path::new(p).is_file())
+    .unwrap_or_default();
+    let skill_note = if skill_path.is_empty() {
+        String::new()
+    } else {
+        format!("\nFull platform skill: {skill_path}")
+    };
+    match platform {
+        "android" => format!(
+            "Runtime context: you are running on Android/Termux via `vayu`. You have shell access to control this phone directly.\n\
+             - Open apps: `adb -s 127.0.0.1:5555 shell monkey -p <pkg> -c android.intent.category.LAUNCHER 1` (e.g. com.whatsapp, com.android.chrome, com.google.android.youtube, com.android.settings, org.telegram.messenger, com.instagram.android, com.spotify.music) or `am start` via `rish`/`su`.\n\
+             - Inspect screen: `vayu observe` (Fast AX :7880 + Tesseract OCR). Tap/type/keys: `vayu act click <x> <y>`, `vayu act type \"...\"`, `vayu act press home|back|recents|enter`.\n\
+             - Always attempt the command before claiming you cannot control the device; reply concisely.{skill_note}"
+        ),
+        "windows" => format!(
+            "Runtime context: you are running on Windows via `vayu`. Use `vayu windows`, `vayu observe`, and `vayu act` to inspect and control apps directly; reply concisely.{skill_note}"
+        ),
+        _ => format!(
+            "Runtime context: you are running on Linux via `vayu`. Use `vayu windows`, `vayu observe`, `vayu act`, and native shell/app commands to control the desktop directly; reply concisely.{skill_note}"
+        ),
+    }
+}
 
 /// Resolve target agent from explicit override or `cfg.voice.default_backend`.
 pub fn resolve_agent(cfg: &Config, explicit: Option<&str>) -> Result<String> {
@@ -32,6 +72,30 @@ pub fn resolve_agent(cfg: &Config, explicit: Option<&str>) -> Result<String> {
     Ok(name)
 }
 
+fn push_flag(args: &mut Vec<String>, flag: &str, val: &str) {
+    let v = val.trim();
+    if !v.is_empty() {
+        args.push(flag.into());
+        args.push(v.into());
+    }
+}
+
+fn push_eq_flag(args: &mut Vec<String>, flag: &str, val: &str) {
+    let v = val.trim();
+    if !v.is_empty() {
+        args.push(format!("{flag}={v}"));
+    }
+}
+
+fn push_extra(args: &mut Vec<String>, extra: &[String]) {
+    for raw in extra {
+        let t = raw.trim();
+        if !t.is_empty() {
+            args.push(t.into());
+        }
+    }
+}
+
 /// Build CLI arguments for a single non-interactive turn of `agent`.
 pub fn build_agent_args(cfg: &Config, agent: &str, prompt: &str) -> Result<Vec<String>> {
     let trimmed = prompt.trim();
@@ -41,48 +105,115 @@ pub fn build_agent_args(cfg: &Config, agent: &str, prompt: &str) -> Result<Vec<S
     let mut args = Vec::new();
     match agent {
         "codex" => {
+            let c = &cfg.agents.codex;
             args.push("exec".into());
             args.push("--skip-git-repo-check".into());
-            if cfg.agents.codex.ephemeral {
-                args.push("--ephemeral".into());
-            }
-            if !cfg.agents.codex.model.trim().is_empty() {
-                args.push("--model".into());
-                args.push(cfg.agents.codex.model.trim().into());
-            }
-            if !cfg.agents.codex.sandbox.trim().is_empty() {
-                args.push("--sandbox".into());
-                args.push(cfg.agents.codex.sandbox.trim().into());
-            }
-            for extra in &cfg.agents.codex.extra_args {
-                args.push(extra.clone());
-            }
+            if c.ephemeral { args.push("--ephemeral".into()); }
+            push_flag(&mut args, "--model", &c.model);
+            push_flag(&mut args, "--effort", &c.effort);
+            push_flag(&mut args, "--service-tier", &c.service_tier);
+            push_flag(&mut args, "--sandbox", &c.sandbox);
+            push_flag(&mut args, "--web-search", &c.web_search);
+            push_flag(&mut args, "--reasoning-summary", &c.reasoning_summary);
+            push_flag(&mut args, "--verbosity", &c.verbosity);
+            push_flag(&mut args, "--profile", &c.profile);
+            if c.approve_for_me { args.push("--approve-for-me".into()); }
+            if c.bypass_approvals_and_sandbox { args.push("--dangerously-bypass-approvals-and-sandbox".into()); }
+            if c.no_read_memories { args.push("--no-read-memories".into()); }
+            if c.no_subagents { args.push("--no-subagents".into()); }
+            if c.oss { args.push("--oss".into()); }
+            push_flag(&mut args, "--local-provider", &c.local_provider);
+            push_extra(&mut args, &c.extra_args);
             args.push(trimmed.into());
         }
         "omp" => {
+            let c = &cfg.agents.omp;
             args.push("-p".into());
-            if !cfg.agents.omp.model.trim().is_empty() {
-                args.push(format!("--model={}", cfg.agents.omp.model.trim()));
+            push_eq_flag(&mut args, "--model", &c.model);
+            push_eq_flag(&mut args, "--thinking", &c.thinking);
+            push_eq_flag(&mut args, "--profile", &c.profile);
+            push_eq_flag(&mut args, "--service-tier", &c.service_tier);
+            push_eq_flag(&mut args, "--tools", &c.tools);
+            push_eq_flag(&mut args, "--approval-mode", &c.approval_mode);
+            if c.auto_approve { args.push("--auto-approve".into()); }
+            if c.no_context_files { args.push("--no-context-files".into()); }
+            if c.no_rules { args.push("--no-rules".into()); }
+            if c.no_skills { args.push("--no-skills".into()); }
+            if c.no_judge { args.push("--no-judge".into()); }
+            if c.no_spotlight { args.push("--no-spotlight".into()); }
+            if c.print_thoughts { args.push("--print-thoughts".into()); }
+            if c.no_session { args.push("--no-session".into()); }
+            push_eq_flag(&mut args, "--max-time", &c.max_time);
+            push_eq_flag(&mut args, "--max-cost", &c.max_cost);
+            push_eq_flag(&mut args, "--session-dir", &c.session_dir);
+            for dir in &c.add_dirs {
+                push_eq_flag(&mut args, "--add-dir", dir);
             }
+            push_extra(&mut args, &c.extra_args);
             args.push(trimmed.into());
         }
         "claude" => {
+            let c = &cfg.agents.claude;
             args.push("-p".into());
-            if !cfg.agents.claude.model.trim().is_empty() {
-                args.push("--model".into());
-                args.push(cfg.agents.claude.model.trim().into());
+            push_flag(&mut args, "--model", &c.model);
+            push_flag(&mut args, "--fallback-model", &c.fallback_model);
+            push_flag(&mut args, "--effort", &c.effort);
+            push_flag(&mut args, "--permission-mode", &c.permission_mode);
+            if c.dangerously_skip_permissions { args.push("--dangerously-skip-permissions".into()); }
+            if c.bare { args.push("--bare".into()); }
+            if c.disable_slash_commands { args.push("--disable-slash-commands".into()); }
+            if c.no_session_persistence { args.push("--no-session-persistence".into()); }
+            push_flag(&mut args, "--max-budget-usd", &c.max_budget_usd);
+            push_flag(&mut args, "--append-system-prompt", &c.append_system_prompt);
+            push_eq_flag(&mut args, "--tools", &c.tools);
+            if !c.allowed_tools.is_empty() {
+                let joined = c.allowed_tools.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",");
+                push_eq_flag(&mut args, "--allowedTools", &joined);
             }
+            if !c.disallowed_tools.is_empty() {
+                let joined = c.disallowed_tools.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",");
+                push_eq_flag(&mut args, "--disallowedTools", &joined);
+            }
+            for dir in &c.add_dirs {
+                push_flag(&mut args, "--add-dir", dir);
+            }
+            push_extra(&mut args, &c.extra_args);
             args.push(trimmed.into());
         }
         "opencode" => {
+            let c = &cfg.agents.opencode;
             args.push("run".into());
-            if !cfg.agents.opencode.model.trim().is_empty() {
-                args.push("--model".into());
-                args.push(cfg.agents.opencode.model.trim().into());
+            push_flag(&mut args, "--model", &c.model);
+            let chosen_agent = if !c.agent.trim().is_empty() { &c.agent } else { &c.mode };
+            push_flag(&mut args, "--agent", chosen_agent);
+            push_flag(&mut args, "--format", &c.format);
+            push_flag(&mut args, "--log-level", &c.log_level);
+            if c.auto_approve { args.push("--auto".into()); }
+            if c.thinking { args.push("--thinking".into()); }
+            if c.archived { args.push("--archived".into()); }
+            if c.standalone { args.push("--standalone".into()); }
+            if c.worktree { args.push("--worktree".into()); }
+            push_extra(&mut args, &c.extra_args);
+            args.push(trimmed.into());
+        }
+        "agy" => {
+            let c = &cfg.agents.agy;
+            push_flag(&mut args, "--model", &c.model);
+            push_flag(&mut args, "--effort", &c.effort);
+            push_flag(&mut args, "--mode", &c.mode);
+            if c.dangerously_skip_permissions { args.push("--dangerously-skip-permissions".into()); }
+            if c.sandbox { args.push("--sandbox".into()); }
+            push_flag(&mut args, "--output-format", &c.output_format);
+            push_flag(&mut args, "--print-timeout", &c.print_timeout);
+            if c.disable_slash_commands { args.push("--disable-slash-commands".into()); }
+            if c.no_server { args.push("--no-server".into()); }
+            push_flag(&mut args, "--project", &c.project);
+            push_flag(&mut args, "--agent", &c.agent);
+            for dir in &c.add_dirs {
+                push_flag(&mut args, "--add-dir", dir);
             }
-            for extra in &cfg.agents.opencode.extra_args {
-                args.push(extra.clone());
-            }
+            push_extra(&mut args, &c.extra_args);
+            args.push("-p".into());
             args.push(trimmed.into());
         }
         other => {
@@ -154,17 +285,19 @@ pub fn run_agent_prompt(
     agent_override: Option<&str>,
     prompt: &str,
     timeout_sec: u64,
+    cwd: Option<&std::path::Path>,
 ) -> Result<(String, String)> {
-    run_agent_prompt_cancellable(cfg, agent_override, prompt, timeout_sec, None)
+    run_agent_prompt_cancellable(cfg, agent_override, prompt, timeout_sec, None, cwd)
 }
 
-/// Run a bounded headless agent turn that can be killed promptly via `cancel`.
+/// Run a bounded headless agent turn that can be killed promptly via `cancel` and optional `cwd`.
 pub fn run_agent_prompt_cancellable(
     cfg: &Config,
     agent_override: Option<&str>,
     prompt: &str,
     timeout_sec: u64,
     cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
 ) -> Result<(String, String)> {
     let agent = resolve_agent(cfg, agent_override)?;
     let bin = find_binary(&agent).ok_or_else(|| {
@@ -175,11 +308,15 @@ pub fn run_agent_prompt_cancellable(
     let args = build_agent_args(cfg, &agent, prompt)?;
     let timeout = Duration::from_secs(timeout_sec.clamp(5, 300));
 
-    let mut child = Command::new(&bin)
-        .args(&args)
+    let mut cmd = Command::new(&bin);
+    cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = cwd.filter(|d| d.is_dir()) {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| VayuError::Runtime(format!("failed to start {agent}: {e}")))?;
     wait_child_cancellable(&mut child, &agent, timeout, cancel)
@@ -272,6 +409,7 @@ mod tests {
         cfg.voice.default_backend = "codex".into();
         assert_eq!(resolve_agent(&cfg, None).unwrap(), "codex");
         assert_eq!(resolve_agent(&cfg, Some("OMP")).unwrap(), "omp");
+        assert_eq!(resolve_agent(&cfg, Some("AGY")).unwrap(), "agy");
         assert!(resolve_agent(&cfg, Some("unknown-bot")).is_err());
     }
 
@@ -279,20 +417,71 @@ mod tests {
     fn builds_expected_args_for_each_agent() {
         let mut cfg = Config::default();
         cfg.agents.codex.model = "o4-mini".into();
+        cfg.agents.codex.effort = "high".into();
         cfg.agents.codex.ephemeral = true;
+        cfg.agents.codex.web_search = "live".into();
+        cfg.agents.codex.approve_for_me = true;
+        cfg.agents.codex.no_subagents = true;
         assert_eq!(
             build_agent_args(&cfg, "codex", "hi").unwrap(),
-            vec!["exec", "--skip-git-repo-check", "--ephemeral", "--model", "o4-mini", "hi"]
+            vec![
+                "exec", "--skip-git-repo-check", "--ephemeral",
+                "--model", "o4-mini", "--effort", "high",
+                "--web-search", "live", "--approve-for-me", "--no-subagents", "hi",
+            ]
         );
 
         cfg.agents.omp.model = "sonnet".into();
+        cfg.agents.omp.thinking = "medium".into();
+        cfg.agents.omp.approval_mode = "write".into();
+        cfg.agents.omp.no_skills = true;
+        cfg.agents.omp.max_cost = "1.50".into();
         assert_eq!(
             build_agent_args(&cfg, "omp", "ping").unwrap(),
-            vec!["-p", "--model=sonnet", "ping"]
+            vec![
+                "-p", "--model=sonnet", "--thinking=medium",
+                "--approval-mode=write", "--no-skills", "--max-cost=1.50", "ping",
+            ]
         );
 
-        assert_eq!(build_agent_args(&cfg, "claude", "yo").unwrap(), vec!["-p", "yo"]);
-        assert_eq!(build_agent_args(&cfg, "opencode", "hey").unwrap(), vec!["run", "hey"]);
+        cfg.agents.claude.effort = "low".into();
+        cfg.agents.claude.permission_mode = "acceptEdits".into();
+        cfg.agents.claude.no_session_persistence = true;
+        cfg.agents.claude.tools = "Bash,Read".into();
+        cfg.agents.claude.allowed_tools = vec!["Bash".into(), "Read".into()];
+        assert_eq!(
+            build_agent_args(&cfg, "claude", "yo").unwrap(),
+            vec![
+                "-p", "--effort", "low", "--permission-mode", "acceptEdits",
+                "--no-session-persistence", "--tools=Bash,Read", "--allowedTools=Bash,Read", "yo",
+            ]
+        );
+
+        cfg.agents.opencode.agent = "build".into();
+        cfg.agents.opencode.thinking = true;
+        cfg.agents.opencode.auto_approve = true;
+        cfg.agents.opencode.format = "json".into();
+        assert_eq!(
+            build_agent_args(&cfg, "opencode", "hey").unwrap(),
+            vec!["run", "--agent", "build", "--format", "json", "--auto", "--thinking", "hey"]
+        );
+
+        cfg.agents.agy.model = "Gemini Helium (High)".into();
+        cfg.agents.agy.effort = "high".into();
+        cfg.agents.agy.mode = "accept-edits".into();
+        cfg.agents.agy.sandbox = true;
+        cfg.agents.agy.output_format = "text".into();
+        cfg.agents.agy.print_timeout = "120s".into();
+        cfg.agents.agy.no_server = true;
+        assert_eq!(
+            build_agent_args(&cfg, "agy", "hello").unwrap(),
+            vec![
+                "--model", "Gemini Helium (High)", "--effort", "high", "--mode", "accept-edits",
+                "--sandbox", "--output-format", "text", "--print-timeout", "120s",
+                "--no-server", "-p", "hello",
+            ]
+        );
+
         assert!(build_agent_args(&cfg, "codex", "   ").is_err());
     }
 
@@ -325,5 +514,16 @@ mod tests {
         let err = wait_child_cancellable(&mut child, "sleep", Duration::from_secs(10), Some(&cancel)).unwrap_err();
         assert!(err.to_string().contains("aborted"));
         assert!(t0.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn platform_preamble_includes_os_controls() {
+        let android = platform_agent_preamble("android");
+        assert!(android.contains("com.whatsapp"));
+        assert!(android.contains("vayu observe"));
+        let linux = platform_agent_preamble("linux");
+        assert!(linux.contains("Linux"));
+        let win = platform_agent_preamble("windows");
+        assert!(win.contains("Windows"));
     }
 }
