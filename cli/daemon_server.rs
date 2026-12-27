@@ -1,0 +1,552 @@
+//! Async daemon stream handler, voice/prompt RPC runners, and overlay capture synchronization.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{Mutex, oneshot};
+use vayu_core::fsm::VoicePhase;
+use vayu_core::protocol::{HudEvent, RpcRequest, RpcResponse};
+use vayu_platform::android::is_bubble_method_allowed;
+
+use crate::daemon::{DaemonState, MAX_RPC_LINE_BYTES, SUSPEND_ACK_TIMEOUT_MS, dispatch_rpc};
+use crate::daemon_config::*;
+
+pub async fn suspend_overlay_for_capture(state: &Arc<Mutex<DaemonState>>) -> (Option<u64>, bool) {
+    let (ack_id, rx) = {
+        let mut st = state.lock().await;
+        if !st.has_active_annotations() {
+            return (None, false);
+        }
+        st.suspend_ack_seq = st.suspend_ack_seq.wrapping_add(1).max(1);
+        let id = st.suspend_ack_seq;
+        let (tx, rx) = oneshot::channel();
+        st.pending_suspend_acks.insert(id, tx);
+        let _ = st.tx.send(HudEvent::SuspendOverlay { ack_id: id });
+        (id, rx)
+    };
+    match tokio::time::timeout(Duration::from_millis(SUSPEND_ACK_TIMEOUT_MS), rx).await {
+        Ok(Ok(())) => (Some(ack_id), false),
+        _ => {
+            let mut st = state.lock().await;
+            st.pending_suspend_acks.remove(&ack_id);
+            (Some(ack_id), true)
+        }
+    }
+}
+
+pub async fn resume_overlay_after_capture(state: &Arc<Mutex<DaemonState>>, ack_id: Option<u64>) {
+    if ack_id.is_some() {
+        let st = state.lock().await;
+        let _ = st.tx.send(HudEvent::ResumeOverlay);
+    }
+}
+
+#[allow(dead_code)]
+pub async fn with_overlay_suspended<F, Fut, T>(state: &Arc<Mutex<DaemonState>>, capture: F) -> T
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let (ack_id, _) = suspend_overlay_for_capture(state).await;
+    let out = capture().await;
+    resume_overlay_after_capture(state, ack_id).await;
+    out
+}
+
+pub(crate) async fn handle_stream<R, W>(
+    reader: R,
+    mut writer: W,
+    state: Arc<Mutex<DaemonState>>,
+    is_tcp: bool,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let mut buf_reader = BufReader::new(reader);
+    loop {
+        let mut line = String::new();
+        let n = match tokio::io::AsyncReadExt::take(&mut buf_reader, (MAX_RPC_LINE_BYTES + 1) as u64)
+            .read_line(&mut line)
+            .await
+        {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        if n > MAX_RPC_LINE_BYTES && !line.ends_with('\n') {
+            let resp = RpcResponse::err(
+                "?",
+                "invalid_args",
+                format!("request exceeds {MAX_RPC_LINE_BYTES} byte limit"),
+                None,
+            );
+            let _ = write_json_line(&mut writer, &resp).await;
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: RpcRequest = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(e) => {
+                let resp = RpcResponse::err("?", "invalid_json", e.to_string(), None);
+                if write_json_line(&mut writer, &resp).await.is_err() {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        if req.method == "subscribe" && !is_tcp {
+            let (mut rx, init_state, init_workers, init_hidden) = {
+                let st = state.lock().await;
+                let s = HudEvent::State {
+                    session: st.session.clone(),
+                    voice: voice_state_str(st.fsm.state).into(),
+                    phase: voice_phase_str(st.fsm.phase).into(),
+                    ducked: st.ducked,
+                    turn_id: st.fsm.turn_id,
+                    text: st.last_text.clone(),
+                    user_text: String::new(),
+                    hub_seq: st.hub_seq,
+                };
+                let w = load_swarm_nodes(&st.cfg);
+                (st.tx.subscribe(), s, w, st.hud_hidden)
+            };
+            if write_json_line(&mut writer, &init_state).await.is_err() {
+                break;
+            }
+            if !init_workers.is_empty()
+                && write_json_line(&mut writer, &HudEvent::Swarm { workers: init_workers })
+                    .await
+                    .is_err()
+            {
+                break;
+            }
+            if write_json_line(&mut writer, &HudEvent::HudHidden { hide: init_hidden })
+                .await
+                .is_err()
+            {
+                break;
+            }
+            while let Ok(ev) = rx.recv().await {
+                if write_json_line(&mut writer, &ev).await.is_err() {
+                    break;
+                }
+            }
+            break;
+        }
+
+        if req.method == "prompt" {
+            let resp = handle_prompt_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "listen" && req.params.get("record").and_then(Value::as_bool).unwrap_or(false) {
+            let resp = handle_listen_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "speak" {
+            let resp = handle_speak_rpc(&state, &req, is_tcp).await;
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "live_start" {
+            let token_ok = {
+                let st = state.lock().await;
+                (!is_tcp || is_bubble_method_allowed(&req.method)) && verify_token(&st.cfg, req.token.as_deref())
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else {
+                match crate::live_runner::start_live_session(&state).await {
+                    Ok(v) => RpcResponse::ok(&req.id, v),
+                    Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+                }
+            };
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "suspend_overlay" && !is_tcp {
+            let token_ok = {
+                let st = state.lock().await;
+                verify_token(&st.cfg, req.token.as_deref())
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else {
+                let (ack_id, timed_out) = suspend_overlay_for_capture(&state).await;
+                if timed_out {
+                    // Fail-open guardrail: ensure ResumeOverlay still fires so UI never stays hidden.
+                    resume_overlay_after_capture(&state, ack_id).await;
+                }
+                RpcResponse::ok(
+                    &req.id,
+                    json!({
+                        "ok": true,
+                        "suspended": ack_id.is_some() && !timed_out,
+                        "ack_id": ack_id,
+                        "timed_out": timed_out,
+                    }),
+                )
+            };
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        if req.method == "check_readiness" {
+            let refresh = req.params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            let (token_ok, cached, cfg_clone) = {
+                let st = state.lock().await;
+                (
+                    verify_token(&st.cfg, req.token.as_deref()),
+                    if refresh { None } else { st.readiness_cache.clone() },
+                    st.cfg.clone(),
+                )
+            };
+            let resp = if !token_ok {
+                RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
+            } else if let Some(c) = cached {
+                RpcResponse::ok(&req.id, c)
+            } else {
+                // Probe external tools off the RPC lock so vayu.sock stays responsive.
+                let probed = tokio::task::spawn_blocking(move || crate::sys_rpc::probe_readiness(&cfg_clone))
+                    .await
+                    .unwrap_or_else(|e| json!({ "checks": [], "error": e.to_string() }));
+                let mut st = state.lock().await;
+                st.readiness_cache = Some(probed.clone());
+                RpcResponse::ok(&req.id, probed)
+            };
+            if write_json_line(&mut writer, &resp).await.is_err() {
+                break;
+            }
+            continue;
+        }
+
+        let resp = {
+            let mut st = state.lock().await;
+            dispatch_rpc(&mut st, &req, is_tcp)
+        };
+        if write_json_line(&mut writer, &resp).await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn handle_listen_rpc(
+    state: &Arc<Mutex<DaemonState>>,
+    req: &RpcRequest,
+    is_tcp: bool,
+) -> RpcResponse {
+    if is_tcp {
+        return RpcResponse::err(&req.id, "forbidden_tcp", "desktop mic capture is Unix-socket only", None);
+    }
+    let (cfg, token_ok) = {
+        let st = state.lock().await;
+        (st.cfg.clone(), verify_token(&st.cfg, req.token.as_deref()))
+    };
+    if !token_ok {
+        return RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None);
+    }
+    let provider = req.params.get("stt_provider").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&cfg.voice.stt_provider).to_string();
+    let model = req.params.get("stt_model").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from);
+    let lang = req.params.get("lang").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&cfg.voice.stt_language).to_string();
+    let seconds = req.params.get("seconds").and_then(Value::as_u64).unwrap_or(4).clamp(1, 15) as u32;
+    {
+        let mut st = state.lock().await;
+        let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(VoicePhase::Recording), "Listening…");
+        st.last_text = "Listening…".into();
+        st.emit_state();
+    }
+    let level_tx = state.lock().await.tx.clone();
+    let p_clone = provider.clone();
+    let l_clone = lang.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::voice_io::record_and_transcribe_with_levels(&cfg, &p_clone, model.as_deref(), &l_clone, seconds, move |value| {
+            let _ = level_tx.send(HudEvent::Level { value });
+        })
+    }).await;
+    let mut st = state.lock().await;
+    match res {
+        Ok(Ok(transcript)) => {
+            let trimmed = transcript.trim().to_string();
+            let note = if trimmed.is_empty() { "No speech detected".to_string() } else { trimmed.clone() };
+            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &note);
+            st.last_text = note.clone();
+            st.emit_state();
+            RpcResponse::ok(&req.id, json!({ "mic_available": true, "stt_provider": provider, "transcript": trimmed, "text": note }))
+        }
+        Ok(Err(e)) => {
+            let msg = e.to_string();
+            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &msg);
+            st.last_text = msg.clone();
+            st.emit_state();
+            RpcResponse::err(&req.id, e.code(), msg, None)
+        }
+        Err(e) => {
+            let msg = format!("mic task failed: {e}");
+            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &msg);
+            st.emit_state();
+            RpcResponse::err(&req.id, "runtime", msg, None)
+        }
+    }
+}
+
+async fn handle_speak_rpc(
+    state: &Arc<Mutex<DaemonState>>,
+    req: &RpcRequest,
+    is_tcp: bool,
+) -> RpcResponse {
+    if is_tcp {
+        return RpcResponse::err(&req.id, "forbidden_tcp", "desktop TTS playback is Unix-socket only", None);
+    }
+    let (cfg, token_ok) = {
+        let st = state.lock().await;
+        (st.cfg.clone(), verify_token(&st.cfg, req.token.as_deref()))
+    };
+    if !token_ok {
+        return RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None);
+    }
+    let text = req.params.get("text").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if text.is_empty() {
+        return RpcResponse::err(&req.id, "invalid_args", "missing 'text' for speak", None);
+    }
+    let provider = req.params.get("tts_provider").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&cfg.tts.provider).to_string();
+    let model = req.params.get("tts_model").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from);
+    let voice = req.params.get("tts_voice").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from);
+    let lang = req.params.get("lang").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&cfg.tts.sarvam_language_code).to_string();
+    {
+        let mut st = state.lock().await;
+        let _ = st.fsm.transition(vayu_core::VoiceState::Speaking, Some(VoicePhase::Speaking), &preview_for_hud(&text));
+        st.last_text = preview_for_hud(&text);
+        st.emit_state();
+    }
+    let p_clone = provider.clone();
+    let t_clone = text.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::voice_io::speak_text(&cfg, &p_clone, model.as_deref(), voice.as_deref(), &lang, &t_clone)
+    }).await;
+    let mut st = state.lock().await;
+    let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), "Ready");
+    st.last_text = "Ready".into();
+    st.emit_state();
+    match res {
+        Ok(Ok(())) => RpcResponse::ok(&req.id, json!({ "played": true, "tts_provider": provider, "text": text })),
+        Ok(Err(e)) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+        Err(e) => RpcResponse::err(&req.id, "runtime", format!("tts task failed: {e}"), None),
+    }
+}
+
+async fn handle_prompt_rpc(
+    state: &Arc<Mutex<DaemonState>>,
+    req: &RpcRequest,
+    is_tcp: bool,
+) -> RpcResponse {
+    let (cfg, token_ok, tcp_ok) = {
+        let st = state.lock().await;
+        let tok = verify_token(&st.cfg, req.token.as_deref());
+        (st.cfg.clone(), tok, !is_tcp || is_tcp_prompt_allowed(&st.cfg))
+    };
+    if !token_ok {
+        return RpcResponse::err(
+            &req.id,
+            "unauthorized",
+            "missing or invalid bearer token",
+            Some("Pass matching daemon auth_token (VAYU_DAEMON_TOKEN).".into()),
+        );
+    }
+    if !tcp_ok {
+        return RpcResponse::err(
+            &req.id,
+            "forbidden_tcp",
+            "method 'prompt' is disabled over TCP by default",
+            Some("Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN.".into()),
+        );
+    }
+    let prompt_text = req
+        .params
+        .get("text")
+        .or_else(|| req.params.get("prompt"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if prompt_text.is_empty() {
+        return RpcResponse::err(&req.id, "invalid_args", "prompt text is required", None);
+    }
+    let agent_opt = req
+        .params
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(String::from);
+    let timeout_sec = req
+        .params
+        .get("timeout_sec")
+        .and_then(Value::as_u64)
+        .unwrap_or(120)
+        .clamp(5, 300);
+
+    let reset_req = req.params.get("reset").and_then(Value::as_bool).unwrap_or(false);
+    let session_req = req.params.get("session").and_then(Value::as_str);
+    let project_req = req.params.get("project_id").and_then(Value::as_str);
+
+    if let Some(pid) = project_req.map(str::trim).filter(|s| !s.is_empty())
+        && crate::sessions::get_project(pid).is_none()
+    {
+        return RpcResponse::err(&req.id, "not_found", format!("project '{pid}' not found"), None);
+    }
+
+        let (full_prompt, effective_agent, project_cwd, scratch_dir, abort_sig) = {
+        let mut st = state.lock().await;
+        if reset_req || session_req.is_some_and(|s| !s.trim().is_empty() && s.trim() != st.session) {
+            st.reset_session_in_project(session_req, project_req);
+        } else if let Some(pid) = project_req {
+            st.project_id = pid.trim().to_string();
+        }
+        let active_proj = (!st.project_id.is_empty())
+            .then(|| crate::sessions::get_project(&st.project_id))
+            .flatten();
+        let proj_inst = active_proj.as_ref().map(|p| p.instructions.as_str()).unwrap_or("");
+        let proj_agent = active_proj.as_ref().map(|p| p.default_agent.as_str()).unwrap_or("");
+        let proj_cwd = active_proj
+            .as_ref()
+            .filter(|p| !p.cwd.is_empty())
+            .map(|p| PathBuf::from(&p.cwd));
+        let label = resolve_effective_agent(agent_opt.as_deref(), proj_agent, &cfg.voice.default_backend);
+        let preamble = crate::skills::build_skills_context(st.platform.name(), &prompt_text);
+        let fm_note = if cfg.swarm.role.eq_ignore_ascii_case("firstmate") {
+            vayu_swarm::SwarmManager::new(cfg.swarm.clone())
+                .ok()
+                .map(|mut m| m.render_firstmate_context())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let mut sections = vec![preamble];
+        if !fm_note.is_empty() {
+            sections.push(fm_note);
+        }
+        if !proj_inst.trim().is_empty() {
+            sections.push(proj_inst.to_string());
+        }
+        let raw_atts: Vec<crate::sessions::AttachmentRef> = req
+            .params
+            .get("attachments")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let valid_atts = crate::sessions::validate_attachments(&raw_atts);
+        let att_block = crate::sessions::format_attachments_block(&label, &valid_atts);
+        let prompt_with_atts = if att_block.is_empty() {
+            prompt_text.clone()
+        } else {
+            format!("{att_block}\n\n{prompt_text}")
+        };
+        if let Some(srec) = crate::sessions::load_session(&st.session) {
+            if !srec.summary.trim().is_empty() {
+                sections.push(format!("Session memory summary:\n{}", srec.summary.trim()));
+            }
+            if !srec.notes.is_empty() {
+                sections.push(format!("Pinned session notes:\n- {}", srec.notes.join("\n- ")));
+            }
+        }
+        let combined_inst = sections.join("\n\n");
+
+        st.aborted = false;
+        st.abort_signal.store(false, Ordering::Relaxed);
+        let msg = format!("Thinking ({label})...");
+        let _ = st.fsm.transition(vayu_core::VoiceState::Processing, Some(VoicePhase::Thinking), &msg);
+        st.last_text = msg;
+        st.hub_seq += 1;
+        st.emit_state();
+        (
+            format_prompt_with_context(&combined_inst, &st.history, &prompt_with_atts),
+            label,
+            proj_cwd,
+            crate::attachments::session_scratch_dir(&st.session),
+            Arc::clone(&st.abort_signal),
+        )
+    };
+
+    let started = std::time::Instant::now();
+    let cfg_run = cfg.clone();
+    let agent_run = (!effective_agent.is_empty()).then_some(effective_agent);
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::agent::run_agent_prompt_with_env(
+            &cfg_run,
+            agent_run.as_deref(),
+            &full_prompt,
+            timeout_sec,
+            Some(&abort_sig),
+            project_cwd.as_deref(),
+            Some(&scratch_dir),
+        )
+    })
+    .await;
+    let latency_ms = started.elapsed().as_millis() as u64;
+
+    match outcome {
+        Ok(Ok((resolved_agent, reply))) => {
+            let mut st = state.lock().await;
+            st.record_turn(&prompt_text, &reply);
+            let preview = preview_for_hud(&reply);
+            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &preview);
+            st.last_text = preview.clone();
+            st.hub_seq += 1;
+            st.emit_state();
+            let mut snap = st.snapshot_json();
+            snap["agent"] = json!(resolved_agent);
+            snap["reply"] = json!(reply);
+            snap["latency_ms"] = json!(latency_ms);
+            RpcResponse::ok(&req.id, snap)
+        }
+        Ok(Err(e)) => {
+            let mut st = state.lock().await;
+            let err_msg = preview_for_hud(&e.to_string());
+            let _ = st.fsm.transition(vayu_core::VoiceState::Error, Some(VoicePhase::Error), &err_msg);
+            st.last_text = err_msg;
+            st.hub_seq += 1;
+            st.emit_state();
+            RpcResponse::err(&req.id, e.code(), e.to_string(), None)
+        }
+        Err(join_err) => {
+            let mut st = state.lock().await;
+            let err_msg = format!("agent worker panicked: {join_err}");
+            let _ = st.fsm.transition(vayu_core::VoiceState::Error, Some(VoicePhase::Error), &err_msg);
+            st.last_text = err_msg.clone();
+            st.hub_seq += 1;
+            st.emit_state();
+            RpcResponse::err(&req.id, "internal_error", err_msg, None)
+        }
+    }
+}
+
+pub(crate) async fn write_json_line<W, T>(writer: &mut W, value: &T) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    T: serde::Serialize,
+{
+    let mut buf = serde_json::to_vec(value)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    buf.push(b'\n');
+    writer.write_all(&buf).await?;
+    writer.flush().await
+}
+

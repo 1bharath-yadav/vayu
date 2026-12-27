@@ -1,0 +1,264 @@
+//! Safety, overlay, Live, system config, attachment staging, and file-list RPC handlers.
+
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use vayu_core::{HudEvent, OverlayKind, OverlayShape, RpcRequest, RpcResponse, SafetyPolicy};
+use crate::daemon::DaemonState;
+use crate::daemon_config::*;
+
+pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> {
+    let resp = match req.method.as_str() {
+        "safety_status" => RpcResponse::ok(
+            &req.id,
+            json!({
+                "mode": state.cfg.gate.mode,
+                "aborted": state.aborted,
+                "steer_queued": state.steer_queue.len(),
+                "deny_apps": state.cfg.gate.deny_apps.len(),
+                "patterns": state.cfg.gate.patterns.len(),
+            }),
+        ),
+        "windows" => match state.platform.list_windows() {
+            Ok(list) => RpcResponse::ok(&req.id, json!({ "windows": list })),
+            Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+        },
+        "safety_check" => {
+            let pol = SafetyPolicy::new(state.cfg.gate.clone());
+            let app = req.params.get("app").and_then(Value::as_str).unwrap_or("");
+            let title = req.params.get("title").and_then(Value::as_str).unwrap_or("");
+            let cmd = req.params.get("cmd").and_then(Value::as_str).unwrap_or("");
+            let text = req.params.get("text").and_then(Value::as_str).unwrap_or("");
+            let d = pol.evaluate(app, title, cmd, text);
+            RpcResponse::ok(&req.id, serde_json::to_value(d).unwrap_or(Value::Null))
+        }
+        "draw" => {
+            let kind = match req.params.get("kind").and_then(Value::as_str) {
+                Some(raw) => match OverlayKind::parse(raw) {
+                    Some(k) => k,
+                    None => {
+                        return Some(RpcResponse::err(
+                            &req.id,
+                            "invalid_args",
+                            format!("unknown overlay kind '{raw}'"),
+                            Some("Valid kinds: box, circle, arrow, underline, text, badge, pointer".into()),
+                        ));
+                    }
+                },
+                None => OverlayKind::Box,
+            };
+            let coord = |key: &str, default: f32| -> std::result::Result<f32, RpcResponse> {
+                let v = req.params.get(key).and_then(Value::as_f64).unwrap_or(default as f64) as f32;
+                if !v.is_finite() {
+                    return Err(RpcResponse::err(&req.id, "invalid_args", format!("'{key}' must be finite"), None));
+                }
+                Ok(v.clamp(0.0, 1000.0))
+            };
+            let (x, y, w, h) = match (coord("x", 100.0), coord("y", 100.0), coord("w", 200.0), coord("h", 80.0)) {
+                (Ok(x), Ok(y), Ok(w), Ok(h)) => (x, y, w, h),
+                (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => return Some(e),
+            };
+            let id = req
+                .params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| format!("ann-{}", crate::sessions::now_ms()));
+            let explicit_ttl = req.params.get("ttl_ms").and_then(Value::as_u64);
+            let ttl_ms = crate::reflex::resolve_overlay_ttl_ms(&state.cfg, explicit_ttl);
+            let shape = OverlayShape {
+                id: id.clone(),
+                kind,
+                x,
+                y,
+                w,
+                h,
+                label: req.params.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
+                color: req.params.get("color").and_then(Value::as_str).unwrap_or("#D97757").to_string(),
+                ttl_ms,
+            };
+            state.track_annotation(&shape);
+            let active_count = state.active_annotations.len();
+            let _ = state.tx.send(HudEvent::DrawOverlay(shape));
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "ok": true,
+                    "id": id,
+                    "kind": kind.as_str(),
+                    "ttl_ms": ttl_ms,
+                    "active_count": active_count,
+                }),
+            )
+        }
+        "clear_overlay" => {
+            let id = req
+                .params
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let cleared = state.clear_annotations(id.as_deref());
+            let active_count = state.active_annotations.len();
+            let _ = state.tx.send(HudEvent::ClearOverlay { id: id.clone() });
+            RpcResponse::ok(
+                &req.id,
+                json!({ "ok": true, "id": id, "cleared": cleared, "active_count": active_count }),
+            )
+        }
+        "overlay_status" => {
+            state.prune_expired_annotations();
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "active_count": state.active_annotations.len(),
+                    "suspend_ack_seq": state.suspend_ack_seq,
+                }),
+            )
+        }
+        "overlay_suspended" => {
+            let ack_id = req.params.get("ack_id").and_then(Value::as_u64).unwrap_or(0);
+            let matched = if let Some(tx) = state.pending_suspend_acks.remove(&ack_id) {
+                let _ = tx.send(());
+                true
+            } else {
+                false
+            };
+            RpcResponse::ok(&req.id, json!({ "ok": true, "ack_id": ack_id, "matched": matched }))
+        }
+        "resume_overlay" => {
+            let _ = state.tx.send(HudEvent::ResumeOverlay);
+            RpcResponse::ok(&req.id, json!({ "ok": true }))
+        }
+        "confirm_reply" => {
+            let req_id = req.params.get("req_id").and_then(Value::as_str).unwrap_or("").to_string();
+            let approved = req.params.get("approved").and_then(Value::as_bool).unwrap_or(false);
+            let matched = if let Some(tx) = state.pending_confirms.remove(&req_id) {
+                let _ = tx.send(approved);
+                true
+            } else {
+                false
+            };
+            // Always broadcast ConfirmResolved so HUD and main window both dismiss the prompt.
+            let _ = state.tx.send(HudEvent::ConfirmResolved { req_id: req_id.clone(), approved });
+            RpcResponse::ok(&req.id, json!({ "ok": true, "req_id": req_id, "approved": approved, "matched": matched }))
+        }
+        "live_status" => RpcResponse::ok(&req.id, crate::live_runner::live_status_json(state)),
+        "live_stop" => RpcResponse::ok(&req.id, crate::live_runner::stop_live_session(state)),
+        "get_live_config" => RpcResponse::ok(&req.id, live_config_snapshot_json(state)),
+        "set_live_config" => {
+            let mut next = state.cfg.clone();
+            if let Err(e) = apply_live_config_patch(&mut next, &req.params) {
+                return Some(RpcResponse::err(&req.id, e.code(), e.to_string(), None));
+            }
+            if let Err(e) = next.save() {
+                return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None));
+            }
+            state.cfg = next;
+            let mut out = live_config_snapshot_json(state);
+            out["saved"] = json!(true);
+            RpcResponse::ok(&req.id, out)
+        }
+        "set_api_key" => {
+            let name = req.params.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            if !ALLOWED_API_KEYS.contains(&name) {
+                return Some(RpcResponse::err(
+                    &req.id,
+                    "invalid_args",
+                    format!("unsupported API key '{name}'"),
+                    Some(format!("Allowed: {}", ALLOWED_API_KEYS.join(", "))),
+                ));
+            }
+            let clear = req.params.get("clear").and_then(Value::as_bool).unwrap_or(false);
+            let value = if clear {
+                None
+            } else {
+                req.params.get("value").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            };
+            let path = vayu_core::config::env_file_path();
+            if let Err(e) = vayu_core::config::set_env_file_key_at(&path, name, value) {
+                return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save env file: {e}"), None));
+            }
+            let mut out = live_config_snapshot_json(state);
+            out["saved"] = json!(true);
+            out["name"] = json!(name);
+            out["status"] = json!(vayu_core::config::api_key_status(name));
+            RpcResponse::ok(&req.id, out)
+        }
+        "get_system_info" => RpcResponse::ok(
+            &req.id,
+            crate::sys_rpc::system_info_json(&state.cfg, state.platform.name()),
+        ),
+        "check_readiness" => {
+            let refresh = req.params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+            if !refresh && let Some(cached) = &state.readiness_cache {
+                return Some(RpcResponse::ok(&req.id, cached.clone()));
+            }
+            let res = crate::sys_rpc::probe_readiness(&state.cfg);
+            state.readiness_cache = Some(res.clone());
+            RpcResponse::ok(&req.id, res)
+        }
+        "get_app_config" => RpcResponse::ok(&req.id, crate::sys_rpc::app_config_json(&state.cfg)),
+        "set_app_config" => {
+            let mut next = state.cfg.clone();
+            if let Err(e) = crate::sys_rpc::apply_app_config_patch(&mut next, &req.params) {
+                return Some(RpcResponse::err(&req.id, e.code(), e.to_string(), None));
+            }
+            if let Err(e) = next.save() {
+                return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None));
+            }
+            state.cfg = next;
+            let mut out = crate::sys_rpc::app_config_json(&state.cfg);
+            out["saved"] = json!(true);
+            RpcResponse::ok(&req.id, out)
+        }
+        "get_autostart" => RpcResponse::ok(&req.id, crate::sys_rpc::get_autostart_json()),
+        "set_autostart" => {
+            let enabled = req.params.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+            match crate::sys_rpc::set_autostart(enabled) {
+                Ok(v) => RpcResponse::ok(&req.id, v),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "export_config" => RpcResponse::ok(&req.id, crate::sys_rpc::export_redacted_config_json(&state.cfg)),
+        "stage_attachment" => {
+            let kind = req.params.get("kind").and_then(Value::as_str).unwrap_or("large_text");
+            let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or(&state.session);
+            let res = match kind {
+                "clipboard_image" => crate::attachments::stage_clipboard_image(),
+                "screen_capture" => crate::attachments::stage_screen_capture(),
+                "upload" => {
+                    let name = req.params.get("name").and_then(Value::as_str).unwrap_or("file.bin");
+                    let mime = req.params.get("mime").and_then(Value::as_str).unwrap_or("application/octet-stream");
+                    let data = req.params.get("data_b64").and_then(Value::as_str).unwrap_or("");
+                    crate::attachments::stage_upload_bytes(session_id, name, mime, data)
+                }
+                _ => {
+                    let text = req.params.get("text").and_then(Value::as_str).unwrap_or("");
+                    let name = req.params.get("name").and_then(Value::as_str);
+                    crate::attachments::stage_large_text(session_id, text, name)
+                }
+            };
+            match res {
+                Ok(att) => RpcResponse::ok(&req.id, json!({ "attachment": att })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
+        "list_files" => {
+            let query = req.params.get("query").and_then(Value::as_str).unwrap_or("");
+            let pid = req.params.get("project_id").and_then(Value::as_str).unwrap_or(&state.project_id);
+            let cwd = if pid.is_empty() {
+                None
+            } else {
+                crate::sessions::get_project(pid)
+                    .filter(|p| !p.cwd.is_empty())
+                    .map(|p| PathBuf::from(p.cwd))
+            };
+            RpcResponse::ok(&req.id, crate::attachments::list_workspace_files(cwd.as_deref(), query))
+        }
+        _ => return None,
+    };
+    Some(resp)
+}
