@@ -1,0 +1,16 @@
+[package]
+name = "vayu-live"
+version = "0.5.4"
+edition = "2024"
+license = "MIT"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+vayu-core = { path = "../core" }
+gemini-live = "0.1.9"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.55", features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+tracing = "0.1"

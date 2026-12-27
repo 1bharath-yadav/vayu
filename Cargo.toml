@@ -8,7 +8,7 @@ members = [
     "swarm",
     "cli",
 ]
-exclude = ["ui"]
+exclude = ["ui", "live"]
 
 [workspace.package]
 version = "0.5.4"
@@ -25,22 +25,52 @@ tokio = { version = "1.55", features = ["rt", "rt-multi-thread", "net", "io-util
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "ansi"] }
 png = "0.18"
+fast_image_resize = "6.2.0"
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 
 vayu-core = { path = "core" }
 vayu-platform = { path = "platform" }
 vayu-perception = { path = "perception" }
 vayu-voice = { path = "voice" }
 vayu-swarm = { path = "swarm" }
+vayu-live = { path = "live" }
 
 [profile.dev]
 debug = "line-tables-only"
 incremental = false
 
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+
+[profile.dev.package.jpeg-encoder]
+opt-level = 3
+
+[profile.dev.package.vayu-perception]
+opt-level = 3
+
 [profile.test]
 debug = "line-tables-only"
 incremental = false
+
+[profile.test.package.fast_image_resize]
+opt-level = 3
+
+[profile.test.package.jpeg-encoder]
+opt-level = 3
+
+[profile.test.package.vayu-perception]
+opt-level = 3
 
 [profile.release]
 lto = "thin"
 strip = true
 opt-level = "z"
+
+[profile.release.package.fast_image_resize]
+opt-level = 3
+
+[profile.release.package.jpeg-encoder]
+opt-level = 3
+
+[profile.release.package.vayu-perception]
+opt-level = 3

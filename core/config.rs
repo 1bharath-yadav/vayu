@@ -485,6 +485,179 @@ impl Default for DaemonConfig {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub thinking_level: String,
+    pub max_frame_edge: u32,
+    pub jpeg_quality: u8,
+    pub default_ttl_ms: u64,
+    pub post_action_delay_ms: u64,
+    pub proactive_video: bool,
+    #[serde(default = "default_true")]
+    pub coordinate_grid: bool,
+    pub duplex_mode: String,
+}
+
+impl Default for LiveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: "gemini".into(),
+            model: "gemini-4-live".into(),
+            thinking_level: "minimal".into(),
+            max_frame_edge: 1024,
+            jpeg_quality: 75,
+            default_ttl_ms: crate::protocol::DEFAULT_OVERLAY_TTL_MS,
+            post_action_delay_ms: 200,
+            proactive_video: false,
+            coordinate_grid: true,
+            duplex_mode: "half_duplex".into(),
+        }
+    }
+}
+
+/// Path to Vayu's `0600` secrets env file (`~/.config/vayu/env`), separate from `config.toml`.
+pub fn env_file_path() -> PathBuf {
+    Config::default_path()
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("env")
+}
+
+fn strip_env_quotes(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        &t[1..t.len() - 1]
+    } else {
+        t
+    }
+}
+
+pub fn read_env_file_key_at(path: &Path, name: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let body = trimmed.strip_prefix("export ").unwrap_or(trimmed);
+        let Some((k, v)) = body.split_once('=') else {
+            continue;
+        };
+        if k.trim() == name {
+            let val = strip_env_quotes(v);
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn set_env_file_key_at(path: &Path, name: &str, value: Option<&str>) -> std::io::Result<()> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid env var name"));
+    }
+    let clean_val = match value.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) if v.contains('\n') || v.contains('\r') => {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "env value cannot contain newlines"));
+        }
+        Some(v) => Some(v),
+        None => None,
+    };
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        let body = trimmed.strip_prefix("export ").unwrap_or(trimmed);
+        if let Some((k, _)) = body.split_once('=')
+            && k.trim() == name
+        {
+            if let Some(v) = clean_val
+                && !replaced
+            {
+                lines.push(format!("{name}={v}"));
+                replaced = true;
+            }
+            continue;
+        }
+        lines.push(line.to_string());
+    }
+    if let Some(v) = clean_val
+        && !replaced
+    {
+        lines.push(format!("{name}={v}"));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let body = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    let tmp = path.with_extension("env.tmp");
+    std::fs::write(&tmp, body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// Resolve an API key from process env first, then `~/.config/vayu/env` (`0600`).
+pub fn resolve_api_key(names: &[&str]) -> Option<(String, &'static str)> {
+    for &name in names {
+        if let Ok(v) = std::env::var(name) {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                return Some((trimmed.to_string(), "env"));
+            }
+        }
+    }
+    let path = env_file_path();
+    for &name in names {
+        if let Some(v) = read_env_file_key_at(&path, name) {
+            return Some((v, "env_file"));
+        }
+    }
+    None
+}
+
+/// Return `"env"`, `"env_file"`, or `"unset"` without ever exposing the key value.
+pub fn api_key_status(name: &str) -> &'static str {
+    if std::env::var(name).is_ok_and(|v| !v.trim().is_empty()) {
+        "env"
+    } else if read_env_file_key_at(&env_file_path(), name).is_some() {
+        "env_file"
+    } else {
+        "unset"
+    }
+}
+
+/// Resolve the live WebSocket API key from process env or `0600` `~/.config/vayu/env` (never `config.toml` or logs).
+pub fn resolve_live_api_key() -> Option<String> {
+    resolve_api_key(&["VAYU_LIVE_API_KEY", "GEMINI_API_KEY"]).map(|(v, _)| v)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppRule {
@@ -505,6 +678,7 @@ pub struct Config {
     pub stream: StreamConfig,
     pub voice: VoiceConfig,
     pub tts: TtsConfig,
+    pub live: LiveConfig,
     pub agents: AgentsConfig,
     pub daemon: DaemonConfig,
     pub apps: BTreeMap<String, AppRule>,
@@ -586,6 +760,18 @@ impl Config {
         }
         if let Ok(v) = std::env::var("VAYU_ALLOW_TCP_PROMPT") {
             self.daemon.allow_tcp_prompt = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+        }
+        if let Ok(v) = std::env::var("VAYU_LIVE_ENABLED") {
+            self.live.enabled = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
+        }
+        if let Ok(v) = std::env::var("VAYU_LIVE_PROVIDER") {
+            self.live.provider = v;
+        }
+        if let Ok(v) = std::env::var("VAYU_LIVE_MODEL") {
+            self.live.model = v;
+        }
+        if let Ok(v) = std::env::var("VAYU_LIVE_PROACTIVE_VIDEO") {
+            self.live.proactive_video = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
         }
     }
 }
@@ -702,6 +888,16 @@ max_keyframes = 60
         assert_eq!(parsed.swarm.backend, "auto");
         assert_eq!(parsed.voice.stt_provider, "sherpa-onnx");
         assert_eq!(parsed.voice.transcript_wait_sec, 3.0);
+        assert!(!parsed.live.enabled);
+        assert_eq!(parsed.live.provider, "gemini");
+        assert_eq!(parsed.live.model, "gemini-4-live");
+        assert_eq!(parsed.live.thinking_level, "minimal");
+        assert_eq!(parsed.live.max_frame_edge, 1024);
+        assert_eq!(parsed.live.jpeg_quality, 75);
+        assert_eq!(parsed.live.default_ttl_ms, 5000);
+        assert_eq!(parsed.live.post_action_delay_ms, 200);
+        assert!(!parsed.live.proactive_video);
+        assert_eq!(parsed.live.duplex_mode, "half_duplex");
     }
 
     #[test]
@@ -729,5 +925,39 @@ max_keyframes = 60
             Some("/data/data/com.termux/files/home".into()),
         );
         assert_eq!(p3, PathBuf::from("/data/data/com.termux/files/home/.local/state/vayu"));
+    }
+
+    #[test]
+    fn env_file_key_roundtrip_update_and_clear() {
+        let dir = std::env::temp_dir().join(format!("vayu-env-test-{}", std::process::id()));
+        let path = dir.join("env");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(set_env_file_key_at(&path, "bad-name", Some("x")).is_err());
+        assert!(set_env_file_key_at(&path, "GEMINI_API_KEY", Some("a\nb")).is_err());
+
+        set_env_file_key_at(&path, "GEMINI_API_KEY", Some("secret-one")).unwrap();
+        set_env_file_key_at(&path, "SARVAM_API_KEY", Some("sarv-two")).unwrap();
+        assert_eq!(read_env_file_key_at(&path, "GEMINI_API_KEY").as_deref(), Some("secret-one"));
+        assert_eq!(read_env_file_key_at(&path, "SARVAM_API_KEY").as_deref(), Some("sarv-two"));
+
+        // Update replaces existing entry in place without duplicating.
+        set_env_file_key_at(&path, "GEMINI_API_KEY", Some("secret-updated")).unwrap();
+        assert_eq!(read_env_file_key_at(&path, "GEMINI_API_KEY").as_deref(), Some("secret-updated"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(raw.matches("GEMINI_API_KEY=").count(), 1);
+
+        // Clear removes entry cleanly.
+        set_env_file_key_at(&path, "GEMINI_API_KEY", None).unwrap();
+        assert_eq!(read_env_file_key_at(&path, "GEMINI_API_KEY"), None);
+        assert_eq!(read_env_file_key_at(&path, "SARVAM_API_KEY").as_deref(), Some("sarv-two"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

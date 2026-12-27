@@ -10,7 +10,8 @@ pub mod toon;
 pub use config::{Config, WarmMode};
 pub use fsm::{VoiceFsm, VoicePhase, VoiceState};
 pub use protocol::{
-    CaptureTarget, FrameRgba, HudEvent, MouseButton, RpcError, RpcRequest, RpcResponse, WindowInfo,
+    CaptureTarget, CapturedFrame, DEFAULT_OVERLAY_TTL_MS, HudEvent, MouseButton, OverlayKind,
+    OverlayShape, PixelFormat, RpcError, RpcRequest, RpcResponse, WindowInfo,
 };
 pub use safety::{GateDecision, SafetyPolicy};
 pub use toon::{emit_error, format_toon};
