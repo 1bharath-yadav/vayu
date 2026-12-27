@@ -8,9 +8,10 @@ use crate::components::{
     tone_bad, tone_ok, tone_warn,
 };
 use crate::icons::{
-    IC_ALERT, IC_CHECK_CIRCLE, IC_COPY, IC_DEVICE, IC_HUD, IC_INFO, IC_KEY, IC_KEYBOARD,
+    IC_ALERT, IC_CHECK_CIRCLE, IC_DEVICE, IC_HUD, IC_INFO, IC_KEY, IC_KEYBOARD,
     IC_POWER, IC_SEARCH, IC_SETUP, IC_SHIELD, IC_THEME, IC_VOICE,
 };
+use crate::platform_ui::UiContext;
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
@@ -18,57 +19,102 @@ use crate::theme::{
     surface_alt, text_col,
 };
 
-pub(super) fn render_appearance(s: &DesktopState) -> El {
+pub(super) fn render_appearance(s: &DesktopState, ctx: UiContext) -> El {
     let cur = s.prefs.theme.to_ascii_lowercase();
-    let theme_seg = segmented_groove(
+    let full_seg = ctx.metrics.segmented_full_width;
+    let seg_h = (ctx.metrics.min_tap_height - 10.0).max(28.0);
+    let mut theme_seg = segmented_groove(
         [("system", "System"), ("black", "Black"), ("white", "White")]
             .into_iter()
             .map(|(id, label)| {
                 let active = cur == id || (id == "system" && cur.is_empty());
                 let v = id.to_string();
-                segmented_item(format!("theme-{id}"), label, active).on_press(move |st: &mut DesktopState| {
+                let mut item = segmented_item(format!("theme-{id}"), label, active);
+                if full_seg {
+                    item = item.grow(1.0).h(seg_h);
+                }
+                item.on_press(move |st: &mut DesktopState| {
                     st.prefs.theme = v.clone();
                     st.prefs.save();
                 })
             })
             .collect(),
     );
+    if full_seg {
+        theme_seg = theme_seg.w_full();
+    }
 
+    let mut rows = vec![settings_row(
+        None,
+        Some(&IC_THEME),
+        "Theme",
+        "Match system appearance or force Black / White",
+        muted(),
+        theme_seg,
+    )];
+    if ctx.caps.desktop_overlay_hud {
+        rows.push(
+            settings_switch_row(
+                "app-hud-visible",
+                Some(&IC_HUD),
+                "Overlay HUD",
+                if s.hud_hidden { "Hidden · floating voice & swarm strip" } else { "Visible · draggable orb & status pill" },
+                !s.hud_hidden,
+                false,
+            )
+            .on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::ToggleHud)),
+        );
+    }
+    if ctx.caps.android_floating_bubble {
+        rows.push(
+            settings_switch_row(
+                "app-floating-bubble",
+                Some(&IC_HUD),
+                "Floating Bubble",
+                if s.bubble_active { "Active · overlay pill over other apps" } else { "Off · tap to show overlay pill over other apps" },
+                s.bubble_active,
+                false,
+            )
+            .on_press(|st: &mut DesktopState| {
+                let next = !st.bubble_active;
+                let cmd = if next { "bubble_start" } else { "bubble_stop" };
+                let pay = serde_json::json!({
+                    "endpoint": st.prefs.endpoint,
+                    "token": st.prefs.token,
+                    "runtime": st.prefs.default_agent,
+                }).to_string();
+                if crate::android_jni::dispatch_android_cmd(cmd, &pay) {
+                    st.bubble_active = next;
+                }
+            }),
+        );
+    }
+    if ctx.caps.system_tray {
+        rows.push(
+            settings_switch_row(
+                "app-close-tray",
+                Some(&IC_POWER),
+                "Keep running in tray",
+                "Closing the main window keeps the HUD overlay active",
+                s.prefs.close_to_tray,
+                false,
+            )
+            .on_press(|st: &mut DesktopState| {
+                st.prefs.close_to_tray = !st.prefs.close_to_tray;
+                st.prefs.save();
+            }),
+        );
+    }
+
+    let _ = ctx;
     col()
         .w_full()
         .gap(18.0)
-        .child(page_header("Appearance", Some("Theme, floating HUD overlay, and window tray behavior"), Vec::new()))
+        .child(page_header("Appearance", None, Vec::new()))
+        .child(col().w_full().child(group_heading("Interface")).child(settings_group(rows)))
         .child(
-            col().w_full().child(group_heading("Interface")).child(settings_group(vec![
-                settings_row(
-                    None,
-                    Some(&IC_THEME),
-                    "Theme",
-                    "Match system appearance or force Black / White",
-                    muted(),
-                    theme_seg,
-                ),
-                settings_switch_row(
-                    "app-hud-visible",
-                    Some(&IC_HUD),
-                    "Overlay HUD",
-                    if s.hud_hidden { "Hidden · floating voice & swarm strip" } else { "Visible · draggable orb & status pill" },
-                    !s.hud_hidden,
-                    false,
-                )
-                .on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::ToggleHud)),
-                settings_switch_row(
-                    "app-close-tray",
-                    Some(&IC_POWER),
-                    "Keep running in tray",
-                    "Closing the main window keeps the HUD overlay active",
-                    s.prefs.close_to_tray,
-                    false,
-                )
-                .on_press(|st: &mut DesktopState| {
-                    st.prefs.close_to_tray = !st.prefs.close_to_tray;
-                    st.prefs.save();
-                }),
+            col().w_full().child(group_heading("Color palette")).child(settings_group(vec![
+                el().w_full().py(12.0).child(crate::palettes::render_palette_swatches(s)),
             ])),
         )
 }
@@ -80,7 +126,7 @@ pub(super) fn render_shortcuts(s: &DesktopState) -> El {
     col()
         .w_full()
         .gap(18.0)
-        .child(page_header("Shortcuts", Some("Desktop keybinds stored locally (bind matching keys in Hyprland/OS settings)"), Vec::new()))
+        .child(page_header("Shortcuts", None, Vec::new()))
         .child(
             col().w_full().child(group_heading("Global hotkeys")).child(settings_group(vec![
                 settings_row(
@@ -169,15 +215,17 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-pub(super) fn render_device(s: &DesktopState) -> El {
+pub(super) fn render_device(s: &DesktopState, ctx: UiContext) -> El {
     let total_bytes = s.artifact_storage.get("total_bytes").and_then(Value::as_u64).unwrap_or(0);
     let armed_clean = s.confirm_state.is_armed("clean-storage", s.now);
+    let full = ctx.metrics.segmented_full_width;
+    let in_box = |inner: El| if full { el().w_full().child(inner) } else { el().w(240.0).child(inner) };
     col()
         .w_full()
         .gap(18.0)
         .child(page_header(
-            "Device & Daemon",
-            Some("Local or remote daemon connection, output folder, and artifact cache"),
+            "Device",
+            None,
             vec![
                 status_badge(
                     if s.online { "Online" } else { "Offline" },
@@ -185,6 +233,13 @@ pub(super) fn render_device(s: &DesktopState) -> El {
                     if s.online { tone_ok() } else { tone_bad() },
                 ),
                 secondary_pill("dev-reconnect", "Reconnect", text_col()).on_press(|st: &mut DesktopState| {
+                    let ep = st.cfg_endpoint.text.trim().to_string();
+                    let tok = st.cfg_token.text.trim().to_string();
+                    if !ep.is_empty() && (ep != st.prefs.endpoint || tok != st.prefs.token) {
+                        st.prefs.endpoint = ep;
+                        st.prefs.token = tok;
+                        st.prefs.save();
+                    }
                     st.send_rpc(RpcCmd::SyncAll);
                 }),
             ],
@@ -197,7 +252,7 @@ pub(super) fn render_device(s: &DesktopState) -> El {
                     "Endpoint",
                     "TCP host:port (Unix socket is used automatically on Linux)",
                     muted(),
-                    el().w(240.0).child(
+                    in_box(
                         input_box(&s.cfg_endpoint, "dev-ep", "Endpoint", "127.0.0.1:7878")
                             .on_edit(|st: &mut DesktopState| &mut st.cfg_endpoint),
                     ),
@@ -208,7 +263,7 @@ pub(super) fn render_device(s: &DesktopState) -> El {
                     "Bearer token",
                     "Optional auth token for remote TCP daemon",
                     muted(),
-                    el().w(240.0).child(
+                    in_box(
                         input_box(&s.cfg_token, "dev-tok", "Token", "Optional")
                             .on_edit(|st: &mut DesktopState| &mut st.cfg_token),
                     ),
@@ -219,14 +274,66 @@ pub(super) fn render_device(s: &DesktopState) -> El {
                     "Output folder",
                     "Default destination for downloaded media and exports",
                     muted(),
-                    row().gap(6.0).center_y()
-                        .child(el().w(210.0).child(
+                    row().w_full().flex_wrap().gap(6.0).center_y()
+                        .child(el().grow(1.0).min_w(160.0).child(
                             input_box(&s.cfg_outdir, "dev-out", "Output folder", "~/Downloads/Vayu")
                                 .on_edit(|st: &mut DesktopState| &mut st.cfg_outdir),
                         ))
                         .child(secondary_pill("dev-pick-out", "Browse", text_col()).on_press(|st: &mut DesktopState| {
-                            st.send_rpc(RpcCmd::PickFolder { target: "cfg_outdir".into() });
+                            let cur = st.cfg_outdir.text.clone();
+                            crate::file_picker::open_picker(
+                                st,
+                                crate::ui_overlays::FilePickerMode::Folder,
+                                "cfg_outdir",
+                                Some(&cur),
+                            );
                         })),
+                ),
+            ])),
+        )
+        .child(
+            col().w_full().child(group_heading("Security & Pairing")).child(settings_group(vec![
+                settings_row(
+                    None,
+                    Some(&IC_SHIELD),
+                    "One-time pairing code",
+                    if s.overlays.issued_pair_code.is_empty() {
+                        "Generate a single-use 6-digit code to pair another device (Funnel rejected)".into()
+                    } else {
+                        format!("Active code: {} · {}", s.overlays.issued_pair_code, s.overlays.issued_pair_link)
+                    },
+                    muted(),
+                    row().gap(6.0).center_y()
+                        .child(if s.overlays.issued_pair_link.is_empty() {
+                            el()
+                        } else {
+                            secondary_pill("dev-pair-copy", "Copy URL", text_col()).on_press(|st: &mut DesktopState, tx: &mut rune::Tx| {
+                                let url = st.overlays.issued_pair_link.clone();
+                                tx.copy(url.clone());
+                                #[cfg(target_os = "android")]
+                                {
+                                    let _ = crate::android_jni::dispatch_android_cmd("copy_text", &serde_json::json!({ "text": url }).to_string());
+                                }
+                                st.show_toast("Copied pairing URL");
+                            })
+                        })
+                        .child(
+                            secondary_pill("dev-pair-code", "Generate code", text_col()).on_press(|st: &mut DesktopState| {
+                                st.send_rpc(RpcCmd::RequestPairCode);
+                            }),
+                        ),
+                ),
+                settings_row(
+                    None,
+                    Some(&IC_KEY),
+                    "Setup & pairing wizard",
+                    "Re-open first-run pairing and recommended platform model setup",
+                    muted(),
+                    secondary_pill("dev-rerun-wizard", "Open wizard", text_col()).on_press(|st: &mut DesktopState| {
+                        st.overlays.onboarding_step = 0;
+                        st.prefs.onboarded = false;
+                        st.prefs.save();
+                    }),
                 ),
             ])),
         )
@@ -262,39 +369,34 @@ pub(super) fn render_device(s: &DesktopState) -> El {
         )
 }
 
-pub(super) fn render_safety(s: &DesktopState) -> El {
+pub(super) fn render_safety(s: &DesktopState, ctx: UiContext) -> El {
     let gate_mode = s.app_config.pointer("/gate/mode").and_then(Value::as_str).unwrap_or("smart");
     let strict_exit = s.app_config.pointer("/gate/strict_exit").and_then(Value::as_bool).unwrap_or(false);
     let speed = s.app_config.pointer("/execution/action_speed").and_then(Value::as_str).unwrap_or("fast");
     let full_obs = s.app_config.pointer("/observe/full_screen").and_then(Value::as_bool).unwrap_or(false);
+    let full = ctx.metrics.segmented_full_width;
+    let mh = ctx.metrics.min_tap_height;
 
-    let gate_seg = segmented_groove(
-        [("smart", "Smart"), ("strict", "Strict"), ("off", "Off")]
-            .into_iter()
-            .map(|(id, label)| {
-                let v = id.to_string();
-                segmented_item(format!("gate-{id}"), label, gate_mode == id).on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::SaveAppConfig(json!({ "gate": { "mode": v } })));
-                })
-            })
-            .collect(),
-    );
-    let speed_seg = segmented_groove(
-        [("fast", "Fast"), ("normal", "Normal"), ("safe", "Safe")]
-            .into_iter()
-            .map(|(id, label)| {
-                let v = id.to_string();
-                segmented_item(format!("speed-{id}"), label, speed == id).on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::SaveAppConfig(json!({ "execution": { "action_speed": v } })));
-                })
-            })
-            .collect(),
-    );
+    let gate_opts = vec![
+        crate::ui_overlays::SelectOption::new("smart", "Smart", "Confirm risky or destructive UI actions"),
+        crate::ui_overlays::SelectOption::new("strict", "Strict", "Prompt before every state-changing action"),
+        crate::ui_overlays::SelectOption::new("off", "Off", "Skip interactive confirmation gates"),
+    ];
+    let gate_disp = gate_opts.iter().find(|o| o.value == gate_mode).map(|o| o.label.clone()).unwrap_or_else(|| gate_mode.to_string());
+    let gate_seg = crate::select::select_trigger("safe-gate", "Safety Gate Mode", gate_mode, gate_disp, gate_opts, full, mh);
+
+    let speed_opts = vec![
+        crate::ui_overlays::SelectOption::new("fast", "Fast", "Minimal delay between synthesized inputs"),
+        crate::ui_overlays::SelectOption::new("normal", "Normal", "Balanced human-paced interaction"),
+        crate::ui_overlays::SelectOption::new("safe", "Safe", "Extra settle time for slow apps"),
+    ];
+    let speed_disp = speed_opts.iter().find(|o| o.value == speed).map(|o| o.label.clone()).unwrap_or_else(|| speed.to_string());
+    let speed_seg = crate::select::select_trigger("safe-speed", "Action Speed", speed, speed_disp, speed_opts, full, mh);
 
     col()
         .w_full()
         .gap(18.0)
-        .child(page_header("Safety & Gate", Some("Confirmation policy, action speed, and capture defaults stored in config.toml"), Vec::new()))
+        .child(page_header("Safety", None, Vec::new()))
         .child(
             col().w_full().child(group_heading("Action gating")).child(settings_group(vec![
                 settings_row(
@@ -389,7 +491,7 @@ pub(super) fn render_readiness(s: &DesktopState) -> El {
         .gap(18.0)
         .child(page_header(
             "Readiness",
-            Some("Cached system & permission checks (non-blocking 500 ms probe per tool)"),
+            None,
             vec![
                 if total > 0 {
                     status_badge(
@@ -414,8 +516,6 @@ pub(super) fn render_about(s: &DesktopState) -> El {
     let ver = s.system_info.get("version").and_then(Value::as_str).unwrap_or(env!("CARGO_PKG_VERSION"));
     let os = s.system_info.get("os").and_then(Value::as_str).unwrap_or(std::env::consts::OS);
     let arch = s.system_info.get("arch").and_then(Value::as_str).unwrap_or(std::env::consts::ARCH);
-    let cfg_p = s.system_info.get("config_path").and_then(Value::as_str).unwrap_or("~/.config/vayu/config.toml");
-    let env_p = s.system_info.get("env_path").and_then(Value::as_str).unwrap_or("~/.config/vayu/env");
     let sessions = s.system_info.get("sessions_count").and_then(Value::as_u64).unwrap_or(s.sessions.len() as u64);
     let auto_sup = s.system_info.pointer("/autostart/supported").and_then(Value::as_bool).unwrap_or(false);
     let auto_on = s.system_info.pointer("/autostart/enabled").and_then(Value::as_bool).unwrap_or(false);
@@ -430,7 +530,7 @@ pub(super) fn render_about(s: &DesktopState) -> El {
         .gap(18.0)
         .child(page_header(
             "About",
-            Some("Desktop app version, daemon startup service, and redacted diagnostics"),
+            None,
             vec![
                 secondary_pill("about-export", "Copy diagnostics", text_col())
                     .on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::ExportDiagnostics)),
@@ -474,26 +574,6 @@ pub(super) fn render_about(s: &DesktopState) -> El {
                     row().gap(6.0).center_y()
                         .child(status_dot(if s.online { green() } else { red() }, 8.0))
                         .child(lbl_b(if s.online { "Connected" } else { "Offline" }, 12.0, text_col())),
-                ),
-            ])),
-        )
-        .child(
-            col().w_full().child(group_heading("Paths & Diagnostics")).child(settings_group(vec![
-                settings_row(
-                    None,
-                    Some(&IC_COPY),
-                    "Config file",
-                    cfg_p.to_string(),
-                    muted(),
-                    el(),
-                ),
-                settings_row(
-                    None,
-                    Some(&IC_KEY),
-                    "Secrets env file (0600)",
-                    env_p.to_string(),
-                    muted(),
-                    el(),
                 ),
             ])),
         )

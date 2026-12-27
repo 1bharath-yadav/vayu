@@ -6,13 +6,13 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 use crate::composer::{COMPOSER_MAX_W, render_composer};
 use crate::composer_cards::render_attachment_strip;
 use crate::hud::render_chakra_orb;
-use crate::icons::{IC_CHEVRON, IC_CHEVRON_DOWN, IC_COPY, IC_QUOTE, IC_SHIELD};
+use crate::icons::{IC_COPY, IC_QUOTE, IC_SEARCH, IC_SHIELD};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::swarm_view::worker_color;
 use crate::theme::{
-    accent, bg, border, green, IC_CLOSE, IC_MENU, IC_NEW, IC_PANEL, IC_PIN, ink, muted, red,
-    surface, surface_alt, text_col, white, card, icon_btn, input_box, lbl, lbl_b, pill_badge,
+    accent, bg, border, green, IC_CLOSE, IC_MENU, IC_NEW, ink, muted, red,
+    surface, surface_alt, text_col, white, card, icon_btn, input_box, lbl, lbl_b,
     primary_pill, secondary_pill, section_label, status_dot,
 };
 
@@ -48,17 +48,20 @@ fn render_header(s: &DesktopState) -> El {
     let right_actions = row()
         .center_y()
         .gap(6.0)
-        .child(if !s.active_session_id.is_empty() {
-            let sid = s.active_session_id.clone();
-            let next_pin = !s.active_session_pinned;
-            row().gap(6.0).center_y()
-                .child(icon_btn("hdr-pin", &IC_PIN, 34.0, if s.active_session_pinned { surface() } else { surface_alt() }, if s.active_session_pinned { accent() } else { muted() })
-                    .on_press(move |st: &mut DesktopState| {
-                        st.active_session_pinned = next_pin;
-                        st.send_rpc(RpcCmd::PinSession { id: sid.clone(), pinned: next_pin });
-                    }))
-                .child(icon_btn("hdr-mem", &IC_PANEL, 34.0, if s.session_panel_open { white() } else { surface_alt() }, if s.session_panel_open { ink() } else { text_col() })
-                    .on_press(|st: &mut DesktopState| { st.session_panel_open = !st.session_panel_open; }))
+        .child(if !s.messages.is_empty() && s.chat_mode != "swarm" {
+            icon_btn(
+                "hdr-find",
+                &IC_SEARCH,
+                34.0,
+                if s.overlays.find_bar.open { white() } else { surface_alt() },
+                if s.overlays.find_bar.open { ink() } else { text_col() },
+            )
+            .on_press(|st: &mut DesktopState| {
+                st.overlays.find_bar.open = !st.overlays.find_bar.open;
+                if !st.overlays.find_bar.open {
+                    st.overlays.find_bar.query.clear();
+                }
+            })
         } else { el() })
         .child(
             icon_btn("hdr-new-chat", &IC_NEW, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
@@ -66,6 +69,20 @@ fn render_header(s: &DesktopState) -> El {
                 st.chat_mode = "chat".into();
                 st.send_rpc(RpcCmd::NewSession { project_id: st.active_project_id.clone() });
             }),
+        )
+        .child(
+            el().key("hdr-more")
+                .role("button")
+                .w(34.0)
+                .h(34.0)
+                .radius(17.0)
+                .fill(if s.overlays.session_menu_open { white() } else { surface_alt() })
+                .border(1.0, border())
+                .center()
+                .child(lbl_b("⋮", 16.0, if s.overlays.session_menu_open { ink() } else { text_col() }))
+                .on_press(|st: &mut DesktopState| {
+                    st.overlays.session_menu_open = !st.overlays.session_menu_open;
+                }),
         );
 
     // Pin order in Rune is `(left, top, right, bottom)`: toggle sits at exact 50% regardless of right icon count.
@@ -162,11 +179,12 @@ fn render_swarm_constellation(s: &DesktopState) -> El {
         return col()
             .w_full()
             .grow(1.0)
+            .px(24.0)
             .center()
             .gap(16.0)
             .child(render_chakra_orb("IDLE", s.now, 72.0))
             .child(crate::theme::lbl_b("No active swarm workers", 15.0, text_col()))
-            .child(crate::theme::lbl("Spawn crew agents from chat or configure defaults in Settings → Swarm.", 12.5, muted()));
+            .child(crate::theme::lbl("Spawn crew agents from chat or configure defaults in Settings → Swarm.", 12.5, muted()).wrap());
     }
     for w in &s.workers {
         let dot_c = worker_color(&w.status);
@@ -210,7 +228,13 @@ fn render_swarm_constellation(s: &DesktopState) -> El {
         .child(crate::theme::lbl("Click any worker node to open its chat context", 11.5, muted()))
 }
 
-fn render_messages(s: &DesktopState) -> El {
+fn render_messages(s: &DesktopState, win_w: f32) -> El {
+    let side_pad = if win_w > 0.0 && win_w < 600.0 { 16.0 } else { 20.0 };
+    let bubble_max_w = if win_w > 0.0 {
+        (win_w - side_pad * 2.0 - 44.0).clamp(180.0, 620.0)
+    } else {
+        620.0
+    };
     if s.messages.is_empty() {
         return col()
             .w_full()
@@ -224,32 +248,38 @@ fn render_messages(s: &DesktopState) -> El {
                     format!("{} ready · press Enter to send", s.active_agent())
                 } else {
                     "Daemon offline — configure endpoint in Settings → Device".into()
-                }, 12.5, if s.online { muted() } else { accent() }),
+                }, 12.5, if s.online { muted() } else { accent() }).wrap(),
             );
     }
 
-    let mut list = col().w_full().gap(14.0).py(16.0).px(28.0);
+    let find_hits = if s.overlays.find_bar.open { crate::find_bar::matching_indices(s) } else { Vec::new() };
+    let active_hit = (!find_hits.is_empty()).then(|| find_hits[s.overlays.find_bar.active_idx % find_hits.len()]);
+    let mut list = col().w_full().min_w(0.0).gap(14.0).py(16.0).px(side_pad);
     for (i, m) in s.messages.iter().enumerate() {
+        let is_hit = find_hits.contains(&i);
+        let is_active_hit = active_hit == Some(i);
         if m.from_user {
-            let mut bubble_col = col().w_full().gap(6.0);
+            let mut bubble_col = col().w_full().min_w(0.0).gap(6.0);
             if !m.attachments.is_empty() {
                 bubble_col = bubble_col.child(
-                    row().w_full().child(el().grow(1.0)).child(
-                        render_attachment_strip(&m.attachments, 0, s.now, false).max_w(640.0),
+                    row().w_full().min_w(0.0).child(el().grow(1.0).min_w(0.0)).child(
+                        render_attachment_strip(&m.attachments, 0, s.now, false).max_w(bubble_max_w).min_w(0.0),
                     ),
                 );
             }
             if !m.text.is_empty() {
+                let bubble_txt = m.text.replace("**", "").replace("__", "").replace('`', "");
                 bubble_col = bubble_col.child(
-                    row().w_full().child(el().grow(1.0)).child(
+                    row().w_full().min_w(0.0).child(el().grow(1.0).min_w(0.0)).child(
                         el().key(format!("msg-{i}"))
-                            .max_w(640.0)
-                            .px(16.0)
-                            .py(11.0)
-                            .radius(18.0)
+                            .max_w(bubble_max_w)
+                            .min_w(0.0)
+                            .px(14.0)
+                            .py(10.0)
+                            .radius(16.0)
                             .fill(surface_alt())
-                            .border(1.0, border())
-                            .child(lbl(m.text.clone(), 14.0, text_col()).wrap().w_full()),
+                            .border(if is_active_hit { 1.5 } else { 1.0 }, if is_hit { accent() } else { border() })
+                            .child(lbl(bubble_txt, 14.0, text_col()).wrap().w_full()),
                     ),
                 );
             }
@@ -258,19 +288,38 @@ fn render_messages(s: &DesktopState) -> El {
             let txt = m.text.clone();
             let q_txt = m.text.clone();
             let q_role = if m.meta.is_empty() { "assistant".to_string() } else { m.meta.clone() };
+            let openui_on = s.orch.ui_mode == "openui"
+                || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
             list = list.child(
                 col()
                     .key(format!("msg-{i}"))
                     .w_full()
+                    .min_w(0.0)
                     .gap(6.0)
-                    .child(lbl(m.text.clone(), 14.0, text_col()).wrap().w_full())
+                    .child(crate::chat_render::render_assistant_message(&m.text, openui_on, i))
                     .child(
                         row()
-                            .gap(6.0)
+                            .w_full()
+                            .flex_wrap()
+                            .gap(10.0)
                             .center_y()
-                            .child(if !m.meta.is_empty() { pill_badge(m.meta.clone(), muted(), surface()) } else { el() })
+                            .pt(2.0)
+                            .child(if !m.meta.is_empty() && m.meta != "streaming…" {
+                                lbl_b(m.meta.clone(), 11.0, muted())
+                            } else {
+                                el()
+                            })
+                            .child({
+                                let is_last_reply = i + 1 == s.messages.len();
+                                if is_last_reply && s.last_msg_usage_tok > 0 {
+                                    lbl(format!("{} tok", s.last_msg_usage_tok), 11.0, muted())
+                                } else {
+                                    let est_tok = (m.text.chars().count() + 3) / 4;
+                                    if est_tok > 0 { lbl(format!("~{est_tok} tok"), 11.0, muted()) } else { el() }
+                                }
+                            })
                             .child(
-                                row().key(format!("copy-{i}")).role("button").px(7.0).py(3.0).radius(6.0).gap(4.0).center_y()
+                                row().key(format!("copy-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
                                     .child(icon(&IC_COPY, 12.0).color(muted()))
                                     .child(lbl("Copy", 11.0, muted()))
                                     .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
@@ -279,7 +328,7 @@ fn render_messages(s: &DesktopState) -> El {
                                     }),
                             )
                             .child(
-                                row().key(format!("quote-{i}")).role("button").px(7.0).py(3.0).radius(6.0).gap(4.0).center_y()
+                                row().key(format!("quote-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
                                     .child(icon(&IC_QUOTE, 12.0).color(muted()))
                                     .child(lbl("Quote", 11.0, muted()))
                                     .on_press(move |st: &mut DesktopState| {
@@ -292,23 +341,76 @@ fn render_messages(s: &DesktopState) -> El {
         }
     }
     if s.prompt_busy {
-        let pulse = 0.45 + 0.55 * ((s.now * 4.5).sin().abs() as f32);
         let ag = s.active_agent();
-        let proj = s.projects.iter().find(|p| p.id == s.active_project_id).map(|p| p.name.as_str()).unwrap_or("no project");
-        let mut thinking = col().w_full().gap(6.0).child(
-            row().key("thinking-row").role("button").center_y().gap(7.0).py(2.0)
-                .child(el().w(7.0).h(7.0).radius(3.5).fill(accent().alpha(pulse)))
-                .child(lbl(format!("Thinking via {ag}…"), 12.4, muted()))
-                .child(icon(if s.thinking_expanded { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 12.5).color(muted()))
-                .on_press(|st: &mut DesktopState| { st.thinking_expanded = !st.thinking_expanded; }),
+        let streaming = s.messages.last().filter(|m| !m.from_user && m.meta == "streaming…");
+        let has_running_tool = s.live_tools.iter().any(|(_, _, st)| st != "completed" && st != "done");
+        let status_txt = if streaming.is_some() {
+            "Receiving"
+        } else if has_running_tool {
+            "Working"
+        } else {
+            "Thinking"
+        };
+        let live_tok = if s.live_usage_tok > 0 {
+            s.live_usage_tok
+        } else {
+            streaming.map(|m| ((m.text.chars().count() + 3) / 4) as u64).unwrap_or(0)
+        };
+        let elapsed = if s.prompt_started_at > 0.0 && s.now >= s.prompt_started_at {
+            s.now - s.prompt_started_at
+        } else {
+            0.0
+        };
+        let mut status_row = row().key("thinking-row").w_full().min_w(0.0).flex_wrap().center_y().gap(8.0).py(4.0)
+            .child(crate::opencode_anim::soft_radar_spinner(s.now, 16.0, accent()))
+            .child(crate::opencode_anim::activity_shimmer(status_txt, s.now))
+            .child(if streaming.is_some() { crate::opencode_anim::streaming_cursor(s.now) } else { el() })
+            .child(lbl(ag, 11.5, muted()));
+        if elapsed >= 0.1 {
+            status_row = status_row.child(lbl(format!("{elapsed:.1}s"), 11.5, muted()));
+        }
+        if s.live_usage_tok > 0 {
+            status_row = status_row.child(lbl(format!("{live_tok} tok"), 11.5, muted()));
+        } else if live_tok > 0 {
+            status_row = status_row.child(lbl(format!("~{live_tok} tok"), 11.5, muted()));
+        }
+        status_row = status_row.child(el().grow(1.0).min_w(0.0)).child(
+            el().key("thinking-stop").role("button").px(8.0).py(3.0).radius(6.0).fill(surface_alt())
+                .child(lbl("Stop", 11.0, red()))
+                .on_press(|st: &mut DesktopState| {
+                    st.send_rpc(RpcCmd::AbortRun);
+                    st.prompt_busy = false;
+                }),
         );
-        if s.thinking_expanded {
-            thinking = thinking.child(
-                el().px(12.0).py(6.0).radius(8.0).fill(surface()).border(1.0, border())
-                    .child(lbl(format!("Agent: {ag}  ·  Effort: {}  ·  Project: {proj}  ·  Permission: {}", s.current_agent_effort(), s.permission_mode()), 11.4, muted())),
+        let mut activity = col().w_full().min_w(0.0).gap(5.0)
+            .child(crate::opencode_anim::indeterminate_bar(s.now, accent()))
+            .child(status_row);
+        if !s.live_thought.trim().is_empty() {
+            let tail: String = s.live_thought.trim().chars().rev().take(160).collect::<String>().chars().rev().collect();
+            activity = activity.child(
+                row().w_full().min_w(0.0).px(10.0).py(6.0).radius(8.0).fill(surface()).gap(8.0)
+                    .child(el().w(2.0).grow(0.0).min_h(14.0).radius(1.0).fill(accent().alpha(0.55)))
+                    .child(lbl(tail, 11.2, muted()).grow(1.0).min_w(0.0).wrap()),
             );
         }
-        list = list.child(thinking);
+        if !s.live_tools.is_empty() {
+            let mut tc_col = col().w_full().min_w(0.0).gap(3.0);
+            for (tid, title, status) in s.live_tools.iter().rev().take(4).rev() {
+                let done = status == "completed" || status == "done";
+                tc_col = tc_col.child(
+                    row().key(format!("live-tc-{tid}")).w_full().min_w(0.0).px(10.0).py(5.0).radius(7.0).fill(surface()).center_y().gap(8.0)
+                        .child(if done {
+                            status_dot(green(), 6.5)
+                        } else {
+                            crate::opencode_anim::soft_radar_spinner(s.now, 14.0, accent())
+                        })
+                        .child(lbl(title.clone(), 11.4, text_col()).grow(1.0).min_w(0.0).wrap())
+                        .child(lbl(status.clone(), 10.6, muted())),
+                );
+            }
+            activity = activity.child(tc_col);
+        }
+        list = list.child(activity);
     }
 
     col()
@@ -320,10 +422,13 @@ fn render_messages(s: &DesktopState) -> El {
         .child(list)
 }
 
-pub fn render_chat_view(s: &DesktopState) -> El {
-    let confirm_banner = if let Some((req_id, summary, reason)) = &s.pending_confirm {
+pub fn render_chat_view(s: &DesktopState, win_w: f32) -> El {
+    let side_pad = if win_w > 0.0 && win_w < 600.0 { 16.0 } else { 24.0 };
+    let confirm_banner = if let Some((req_id, summary, reason, confirm_id)) = &s.pending_confirm {
         let id_yes = req_id.clone();
         let id_no = req_id.clone();
+        let cid_yes = confirm_id.clone();
+        let cid_no = confirm_id.clone();
         el().w_full().max_w(COMPOSER_MAX_W).pb(8.0).child(
             row().w_full().padding(12.0).radius(12.0).fill(surface()).border(1.0, accent()).center_y().gap(10.0)
                 .child(icon(&IC_SHIELD, 18.0).color(accent()))
@@ -333,11 +438,11 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                         .child(lbl(reason.clone(), 11.3, muted())),
                 )
                 .child(secondary_pill("chat-conf-deny", "Deny", red()).on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_no.clone(), approved: false });
+                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_no.clone(), confirm_id: cid_no.clone(), approved: false });
                     st.pending_confirm = None;
                 }))
                 .child(primary_pill("chat-conf-allow", "Allow").on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_yes.clone(), approved: true });
+                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_yes.clone(), confirm_id: cid_yes.clone(), approved: true });
                     st.pending_confirm = None;
                 })),
         )
@@ -354,7 +459,7 @@ pub fn render_chat_view(s: &DesktopState) -> El {
             .child(render_header(s))
             .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
             .child(
-                col().w_full().grow(1.0).center().px(24.0).pb(48.0).gap(16.0)
+                col().w_full().grow(1.0).center().px(side_pad).pb(48.0).gap(16.0)
                     .child(render_chakra_orb(&s.voice_state, s.now, 60.0))
                     .child(lbl_b("How can I help?", 24.0, white()))
                     .child(confirm_banner)
@@ -366,10 +471,11 @@ pub fn render_chat_view(s: &DesktopState) -> El {
             .h_full()
             .fill(bg())
             .child(render_header(s))
+            .child(crate::find_bar::render_find_bar(s))
             .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
-            .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s) })
+            .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s, win_w) })
             .child(
-                col().w_full().px(24.0).pb(16.0).pt(6.0).center()
+                col().w_full().px(side_pad).pb(10.0).pt(6.0).center()
                     .child(confirm_banner)
                     .child(render_composer(s, false)),
             )

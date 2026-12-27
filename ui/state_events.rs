@@ -23,6 +23,7 @@ impl DesktopState {
         for ev in drained {
             match ev {
                 UiEvent::Status { online, voice, workers, note, hud_hidden } => {
+                    let reconnected = online && !self.online;
                     self.online = online;
                     self.voice_state = voice;
                     if !workers.is_empty() || !online {
@@ -32,6 +33,118 @@ impl DesktopState {
                         self.hud_hidden = h;
                     }
                     self.status_note = note;
+                    #[cfg(target_os = "android")]
+                    if self.bubble_active {
+                        let pay = serde_json::json!({
+                            "endpoint": self.prefs.endpoint,
+                            "token": self.prefs.token,
+                            "runtime": self.prefs.default_agent,
+                            "voice": self.voice_state,
+                            "workers": self.workers.len(),
+                        }).to_string();
+                        let _ = crate::android_jni::dispatch_android_cmd("bubble_sync", &pay);
+                    }
+                    if reconnected {
+                        self.send_rpc(RpcCmd::SyncAll);
+                    }
+                }
+                UiEvent::PromptChunk { text } => {
+                    if let Some(last) = self.messages.last_mut().filter(|m| !m.from_user && m.meta == "streaming…") {
+                        last.text.push_str(&text);
+                    } else {
+                        self.messages.push(ChatMessage {
+                            from_user: false,
+                            text,
+                            meta: "streaming…".into(),
+                            turn_id: 0,
+                            attachments: Vec::new(),
+                        });
+                    }
+                    tx.scroll_to_bottom("chat-messages");
+                }
+                UiEvent::PromptThought { text } => {
+                    self.live_thought.push_str(&text);
+                    if self.live_thought.len() > 600 {
+                        let skip = self.live_thought.len() - 600;
+                        let cut = self.live_thought.char_indices().find(|(i, _)| *i >= skip).map(|(i, _)| i).unwrap_or(0);
+                        self.live_thought = self.live_thought[cut..].to_string();
+                    }
+                }
+                UiEvent::PromptToolCall { id, title, status } => {
+                    if let Some(slot) = self.live_tools.iter_mut().find(|(k, _, _)| k == &id) {
+                        slot.1 = title;
+                        slot.2 = status;
+                    } else {
+                        self.live_tools.push((id, title, status));
+                        if self.live_tools.len() > 12 {
+                            self.live_tools.remove(0);
+                        }
+                    }
+                }
+                UiEvent::PromptUsage { total_tokens } => {
+                    self.live_usage_tok = total_tokens;
+                }
+                UiEvent::PairResult { ok, token, err } => {
+                    self.overlays.pair_busy = false;
+                    if ok {
+                        self.prefs.token = token.clone();
+                        self.cfg_token = TextEdit::new(&token);
+                        self.prefs.save();
+                        self.overlays.pair_code_in.clear();
+                        self.overlays.pair_error.clear();
+                        self.overlays.pair_sheet = 0;
+                        self.overlays.onboarding_step = 1;
+                        #[cfg(target_os = "android")]
+                        {
+                            let pay = serde_json::json!({
+                                "endpoint": self.prefs.endpoint,
+                                "token": self.prefs.token,
+                                "runtime": self.prefs.default_agent,
+                            }).to_string();
+                            let _ = crate::android_jni::dispatch_android_cmd("sync_prefs", &pay);
+                        }
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("request_permissions", "{}");
+                        self.send_rpc(RpcCmd::GetSystemInfo);
+                        self.send_rpc(RpcCmd::GetCatalog);
+                        self.send_rpc(RpcCmd::SyncAll);
+                    } else {
+                        self.overlays.pair_error = if err.is_empty() { "Invalid or expired pairing code".into() } else { err };
+                    }
+                }
+                UiEvent::ManualVerifyResult { ok, err } => {
+                    self.overlays.pair_busy = false;
+                    if ok {
+                        self.overlays.pair_error.clear();
+                        self.overlays.pair_sheet = 0;
+                        self.overlays.onboarding_step = 1;
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("request_permissions", "{}");
+                        self.send_rpc(RpcCmd::GetSystemInfo);
+                        self.send_rpc(RpcCmd::GetCatalog);
+                        self.send_rpc(RpcCmd::SyncAll);
+                    } else {
+                        self.overlays.pair_error = if err.is_empty() { "Server rejected credentials".into() } else { err };
+                    }
+                }
+                UiEvent::PairCodeIssued { code, expires_in_sec } => {
+                    let ep = self.prefs.endpoint.trim();
+                    let cfg_ep = self.cfg_endpoint.text.trim();
+                    let srv_ep = self.server_status.get("bind_addr").and_then(Value::as_str).unwrap_or("").trim();
+                    let chosen = if !ep.is_empty() && !ep.starts_with("127.0.0.1:") {
+                        ep
+                    } else if !cfg_ep.is_empty() && !cfg_ep.starts_with("127.0.0.1:") {
+                        cfg_ep
+                    } else if !srv_ep.is_empty() && !srv_ep.starts_with("127.0.0.1:") && !srv_ep.starts_with("0.0.0.0:") {
+                        srv_ep
+                    } else if !ep.is_empty() {
+                        ep
+                    } else {
+                        "127.0.0.1:7878"
+                    };
+                    self.overlays.issued_pair_code = format!("{code} ({}m)", (expires_in_sec + 59) / 60);
+                    self.overlays.issued_pair_link = format!("vayu://pair?ep={chosen}&code={code}");
+                    self.show_toast(format!("Pairing code: {code}"));
                 }
                 UiEvent::HudHidden(h) => self.hud_hidden = h,
                 UiEvent::Sessions(s) => self.sessions = s,
@@ -64,11 +177,31 @@ impl DesktopState {
                     self.apply_live_transcript(turn_id, &role, &text, is_final);
                     tx.scroll_to_bottom("chat-messages");
                 }
-                UiEvent::ConfirmRequest { req_id, summary, reason } => {
-                    self.pending_confirm = Some((req_id, summary, reason));
+                UiEvent::Dots(dots) => {
+                    self.dots = dots;
+                }
+                UiEvent::DotDetail(d) => {
+                    if let Some(id) = d.get("id").and_then(Value::as_str) {
+                        self.orch.selected_dot_id = id.to_string();
+                    }
+                    self.orch.dot_detail = d;
+                    self.orch.sync_dot_edits();
+                }
+                UiEvent::DotMemList(rows) => {
+                    self.orch.dot_mem = rows;
+                }
+                UiEvent::RouteConfig(v) => {
+                    self.orch.route_config = v;
+                    self.orch.sync_route_edits();
+                }
+                UiEvent::ServerStatus(v) => {
+                    self.server_status = v;
+                }
+                UiEvent::ConfirmRequest { req_id, summary, reason, confirm_id } => {
+                    self.pending_confirm = Some((req_id, summary, reason, confirm_id));
                 }
                 UiEvent::ConfirmResolved { req_id } => {
-                    if self.pending_confirm.as_ref().is_some_and(|(id, _, _)| id == &req_id) {
+                    if self.pending_confirm.as_ref().is_some_and(|(id, _, _, _)| id == &req_id) {
                         self.pending_confirm = None;
                     }
                 }
@@ -92,11 +225,23 @@ impl DesktopState {
                 }
                 UiEvent::ArtifactStorage(v) => self.artifact_storage = v,
                 UiEvent::JobsList(jobs) => self.jobs_list = jobs,
-                UiEvent::PromptReply { ok, agent, text, err } => {
+                UiEvent::PromptReply { ok, canceled, agent, text, err } => {
                     self.prompt_busy = false;
+                    self.last_msg_usage_tok = self.live_usage_tok;
+                    self.live_usage_tok = 0;
+                    self.live_tools.clear();
+                    self.live_thought.clear();
+                    self.pending_grace = None;
                     let should_speak = std::mem::take(&mut self.speak_next_reply);
-                    if ok {
-                        self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0, attachments: Vec::new() });
+                    if canceled {
+                        self.show_toast("Canceled before sending");
+                    } else if ok {
+                        if let Some(last) = self.messages.last_mut().filter(|m| !m.from_user && m.meta == "streaming…") {
+                            last.text = text.clone();
+                            last.meta = agent;
+                        } else {
+                            self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0, attachments: Vec::new() });
+                        }
                         if should_speak && !text.trim().is_empty() {
                             self.send_rpc(RpcCmd::VoiceSpeak {
                                 text,
@@ -164,29 +309,56 @@ impl DesktopState {
                         self.formats_error = err;
                     }
                 }
-                UiEvent::VoiceTranscript { target, ok, text, err } => {
-                    self.voice_busy = false;
-                    self.mic_levels.clear();
-                    if let Ok(mut lv) = self.shared_levels.lock() { lv.clear(); }
+                UiEvent::VoiceTranscript { target, ok, text, err, keep_listening } => {
+                    let was_listening = self.voice_busy;
+                    let keep_open = ok && keep_listening && was_listening;
+                    let is_empty = text.is_empty() || text == "No speech detected";
+                    if !keep_open {
+                        self.voice_busy = false;
+                        self.mic_levels.clear();
+                        if let Ok(mut lv) = self.shared_levels.lock() { lv.clear(); }
+                    }
                     if !ok {
                         self.voice_status = format!("Mic/STT error: {err}");
                         self.show_toast(format!("Mic/STT error: {err}"));
-                    } else if text.is_empty() || text == "No speech detected" {
-                        self.voice_status = "No speech detected".into();
-                        self.show_toast("No speech detected");
+                    } else if is_empty {
+                        if keep_open {
+                            self.voice_status = "Listening…".into();
+                        } else {
+                            self.voice_status = "No speech detected".into();
+                            self.show_toast("No speech detected");
+                        }
                     } else {
                         match target.as_str() {
                             "voice_test" => {
                                 self.voice_test_in = TextEdit::new(&text);
                                 self.voice_status = format!("Transcribed: {text}");
                             }
-                            "speech_send" => {
-                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: "speech".into(), turn_id: 0, attachments: Vec::new() });
+                            "mic_send" | "speech_send" => {
+                                let dot_target = if self.active_dot_id.trim().is_empty() {
+                                    "firstmate".to_string()
+                                } else {
+                                    self.active_dot_id.clone()
+                                };
+                                let job_id = format!("gr_{}", (self.now * 1000.0) as u64);
+                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: format!("→ {dot_target}"), turn_id: 0, attachments: Vec::new() });
                                 self.prompt_busy = true;
+                                self.prompt_started_at = self.now;
                                 self.speak_next_reply = true;
+                                self.pending_grace = Some((job_id.clone(), dot_target.clone(), text.clone()));
                                 let ag = self.active_agent();
                                 let pid = self.active_project_id.clone();
-                                self.send_rpc(RpcCmd::SendPrompt { text, agent: ag, project_id: pid, attachments: Vec::new() });
+                                let ui_plugin = (self.orch.ui_mode == "openui").then(|| "openui".to_string());
+                                self.send_rpc(RpcCmd::SendPrompt {
+                                    text,
+                                    agent: ag,
+                                    project_id: pid,
+                                    attachments: Vec::new(),
+                                    dot_id: dot_target,
+                                    grace_ms: 1800,
+                                    job_id,
+                                    ui_plugin,
+                                });
                                 tx.scroll_to_bottom("chat-messages");
                             }
                             _ => {
@@ -198,6 +370,17 @@ impl DesktopState {
                                 self.composer = TextEdit::new(&merged);
                             }
                         }
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    if keep_open && (target == "composer" || (target == "speech_send" && is_empty)) {
+                        self.send_rpc(RpcCmd::VoiceListen {
+                            target,
+                            stt_provider: self.prefs.stt_provider.clone(),
+                            stt_model: self.prefs.stt_model.clone(),
+                            lang: self.prefs.voice_lang.clone(),
+                            sarvam_key: self.prefs.sarvam_key.clone(),
+                            seconds: if self.overlays.call_mode_open { 6 } else { 4 },
+                        });
                     }
                 }
                 UiEvent::VoiceSpeakDone { ok, text, err } => {

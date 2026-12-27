@@ -9,23 +9,30 @@ use crate::components::{
 use crate::icons::{IC_PLUGINS, IC_SEARCH};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
+use crate::models::ActiveTab;
 use crate::theme::{
-    bg, divider, green, input_box, multiline_input, muted, primary_pill, search_bg, surface_alt,
-    text_col,
+    IC_BACK, bg, divider, green, icon_btn, input_box, multiline_input, muted, primary_pill,
+    search_bg, surface_alt, text_col,
 };
 
 pub fn render_plugins_view(s: &DesktopState) -> El {
     let q = s.skill_filter.text.trim().to_lowercase();
     let enabled_n = s.skills.iter().filter(|sk| sk.enabled).count();
-    let mut inner = col().w_full().gap(16.0).child(page_header(
-        "Plugins & Skills",
-        Some("Built-in and imported agent skills"),
-        vec![
-            status_badge(format!("{enabled_n} enabled"), green(), tone_ok()),
-            primary_pill("skill-toggle-imp", if s.skill_import_open { "Cancel" } else { "+ Import skill" })
-                .on_press(|st: &mut DesktopState| { st.skill_import_open = !st.skill_import_open; }),
-        ],
-    ));
+    let mut inner = col().w_full().gap(16.0).child(
+        row().w_full().center_y().gap(10.0)
+            .child(icon_btn("plug-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                st.active_tab = ActiveTab::Chat;
+            }))
+            .child(el().grow(1.0).min_w(0.0).child(page_header(
+                "Plugins",
+                None,
+                vec![
+                    status_badge(format!("{enabled_n} enabled"), green(), tone_ok()),
+                    primary_pill("skill-toggle-imp", if s.skill_import_open { "Cancel" } else { "+ Import skill" })
+                        .on_press(|st: &mut DesktopState| { st.skill_import_open = !st.skill_import_open; }),
+                ],
+            ))),
+    );
 
     if s.skill_import_open {
         inner = inner.child(

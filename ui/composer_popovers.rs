@@ -3,7 +3,7 @@
 use rune::{El, col, el, icon, row, text_input};
 
 use crate::icons::{
-    IC_CHECK, IC_CHEVRON, IC_FILE, IC_FOLDER, IC_IMAGE, IC_LIVE, IC_PLUS, IC_SEARCH, IC_SETTINGS,
+    IC_CHECK, IC_CHEVRON, IC_FILE, IC_FOLDER, IC_IMAGE, IC_PLUS, IC_SEARCH, IC_SETTINGS,
     IC_TERMINAL, IC_CAMERA,
 };
 use crate::models::{ActiveTab, ComposerPopover, SettingsSubTab};
@@ -12,7 +12,7 @@ use crate::state::DesktopState;
 use crate::theme::{accent, divider, lbl, lbl_b, muted, search_bg, surface, surface_alt, text_col, white};
 use crate::composer::{AGENT_META, BUILTIN_SLASH, EFFORT_META, PERM_META, menu_item, option_row, popover_shell, run_slash, title_case};
 
-pub(super) fn render_add_menu(live_running: bool) -> El {
+pub(super) fn render_add_menu() -> El {
     popover_shell(
         248.0,
         col().w_full().gap(1.0)
@@ -28,7 +28,7 @@ pub(super) fn render_add_menu(live_running: bool) -> El {
             }))
             .child(menu_item("add-file", &IC_FILE, "Attach file…", None).on_press(|st: &mut DesktopState| {
                 st.composer_popover = ComposerPopover::None;
-                st.send_rpc(RpcCmd::PickFile { target: "chat_attach".into() });
+                crate::file_picker::open_picker(st, crate::ui_overlays::FilePickerMode::File, "chat_attach", None);
             }))
             .child(menu_item("add-stage", &IC_TERMINAL, "Stage draft as file", None).on_press(|st: &mut DesktopState| {
                 st.composer_popover = ComposerPopover::None;
@@ -40,11 +40,6 @@ pub(super) fn render_add_menu(live_running: bool) -> El {
                     st.staging_count += 1;
                     st.send_rpc(RpcCmd::StageLargeText { text: txt, name: Some("draft.txt".into()) });
                 }
-            }))
-            .child(el().w_full().h(1.0).fill(divider()).my(3.0))
-            .child(menu_item("add-live", &IC_LIVE, if live_running { "Stop Live voice" } else { "Start Live voice" }, None).on_press(|st: &mut DesktopState| {
-                st.composer_popover = ComposerPopover::None;
-                if st.live_running { st.send_rpc(RpcCmd::LiveStop); } else { st.send_rpc(RpcCmd::LiveStart); }
             })),
     )
 }

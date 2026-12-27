@@ -3,13 +3,15 @@
 use rune::{El, col, el, row};
 
 use crate::components::{
-    group_heading, page_header, segmented_groove, segmented_item, settings_group, settings_row,
-    status_badge, tone_ok, tone_warn,
+    group_heading, page_header, settings_group, settings_row, status_badge, tone_ok, tone_warn,
 };
 use crate::models::{ActiveTab, SettingsSubTab};
+use crate::platform_ui::UiContext;
 use crate::rpc::RpcCmd;
+use crate::select::select_trigger;
 use crate::state::DesktopState;
 use crate::theme::{accent, green, input_box, mint, muted, primary_pill, secondary_pill, surface_alt, text_col};
+use crate::ui_overlays::SelectOption;
 
 fn default_pointer(role: &str, provider: &str) -> (&'static str, &'static str) {
     match (role, provider) {
@@ -52,74 +54,53 @@ fn pointer_action(id: &str, art_id: &str, concept_id: &str, loaded: bool) -> El 
         ))
 }
 
-pub fn render_voice(s: &DesktopState) -> El {
-    let stts = ["sherpa-onnx", "ollama", "whisper-cli", "sarvam"];
-    let ttss = ["sherpa-onnx", "ollama", "sarvam"];
-    let vads = [("silero-vad-v5", "Silero v5"), ("energy", "Energy"), ("off", "Off")];
-    let langs = ["auto", "en-US", "en-IN", "te-IN", "hi-IN"];
+pub fn render_voice(s: &DesktopState, ctx: UiContext) -> El {
+    let full = ctx.metrics.segmented_full_width;
+    let mh = ctx.metrics.min_tap_height;
     let active_vad = if s.prefs.vad_provider.is_empty() { "silero-vad-v5" } else { s.prefs.vad_provider.as_str() };
 
-    let stt_seg = segmented_groove(
-        stts.into_iter().map(|p| {
-            let v = p.to_string();
-            segmented_item(format!("stt-{p}"), p, s.prefs.stt_provider == p).on_press(move |st: &mut DesktopState| {
-                if st.prefs.stt_provider != v {
-                    st.prefs.stt_provider = v.clone();
-                    st.prefs.stt_model.clear();
-                    let (aid, cid) = default_pointer("stt", &v);
-                    st.prefs.stt_artifact_id = aid.into();
-                    st.prefs.stt_concept_id = cid.into();
-                    st.prefs.save();
-                    if v == "ollama" {
-                        st.send_rpc(RpcCmd::GetCatalog);
-                    }
-                }
-            })
-        }).collect(),
-    );
+    let mut stt_opts = Vec::new();
+    if ctx.caps.android_floating_bubble {
+        stt_opts.push(SelectOption::new("android", "Android Speech", "Built-in SpeechRecognizer (zero download)"));
+    }
+    stt_opts.extend([
+        SelectOption::new("sherpa-onnx", "Sherpa ONNX", "Local Parakeet / Whisper ONNX"),
+        SelectOption::new("ollama", "Ollama", "Local Ollama audio endpoint"),
+        SelectOption::new("whisper-cli", "whisper.cpp", "Local whisper-cli binary"),
+        SelectOption::new("sarvam", "Sarvam AI", "Cloud REST STT (Indic & English)"),
+    ]);
+    let stt_disp = stt_opts.iter().find(|o| o.value == s.prefs.stt_provider).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.stt_provider.clone());
+    let stt_seg = select_trigger("voice-stt", "Speech-to-Text Engine", &s.prefs.stt_provider, stt_disp, stt_opts, full, mh);
 
-    let tts_seg = segmented_groove(
-        ttss.into_iter().map(|p| {
-            let v = p.to_string();
-            segmented_item(format!("tts-{p}"), p, s.prefs.tts_provider == p).on_press(move |st: &mut DesktopState| {
-                if st.prefs.tts_provider != v {
-                    st.prefs.tts_provider = v.clone();
-                    st.prefs.tts_model.clear();
-                    st.prefs.tts_voice.clear();
-                    let (aid, cid) = default_pointer("tts", &v);
-                    st.prefs.tts_artifact_id = aid.into();
-                    st.prefs.tts_concept_id = cid.into();
-                    st.prefs.save();
-                    if v == "ollama" {
-                        st.send_rpc(RpcCmd::GetCatalog);
-                    }
-                }
-            })
-        }).collect(),
-    );
+    let mut tts_opts = Vec::new();
+    if ctx.caps.android_floating_bubble {
+        tts_opts.push(SelectOption::new("android", "Android TTS", "Built-in system TextToSpeech"));
+    }
+    tts_opts.extend([
+        SelectOption::new("sherpa-onnx", "Sherpa ONNX", "Local Kokoro TTS"),
+        SelectOption::new("ollama", "Ollama", "Local Ollama voice endpoint"),
+        SelectOption::new("sarvam", "Sarvam AI", "Cloud REST TTS (Bulbul)"),
+    ]);
+    let tts_disp = tts_opts.iter().find(|o| o.value == s.prefs.tts_provider).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.tts_provider.clone());
+    let tts_seg = select_trigger("voice-tts", "Text-to-Speech Engine", &s.prefs.tts_provider, tts_disp, tts_opts, full, mh);
 
-    let lang_seg = segmented_groove(
-        langs.into_iter().map(|l| {
-            let v = l.to_string();
-            segmented_item(format!("lang-{l}"), l, s.prefs.voice_lang == l).on_press(move |st: &mut DesktopState| {
-                st.prefs.voice_lang = v.clone();
-                st.prefs.save();
-            })
-        }).collect(),
-    );
+    let lang_opts = vec![
+        SelectOption::new("auto", "Auto-detect", "Detect spoken language automatically"),
+        SelectOption::new("en-US", "English (US)", "Standard US English"),
+        SelectOption::new("en-IN", "English (India)", "Indian English"),
+        SelectOption::new("te-IN", "Telugu (te-IN)", "Telugu speech & voice"),
+        SelectOption::new("hi-IN", "Hindi (hi-IN)", "Hindi speech & voice"),
+    ];
+    let lang_disp = lang_opts.iter().find(|o| o.value == s.prefs.voice_lang).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.voice_lang.clone());
+    let lang_seg = select_trigger("voice-lang", "Voice Language", &s.prefs.voice_lang, lang_disp, lang_opts, full, mh);
 
-    let vad_seg = segmented_groove(
-        vads.into_iter().map(|(id, label)| {
-            let v = id.to_string();
-            segmented_item(format!("vad-{id}"), label, active_vad == id).on_press(move |st: &mut DesktopState| {
-                st.prefs.vad_provider = v.clone();
-                let (aid, cid) = default_pointer("vad", &v);
-                st.prefs.vad_artifact_id = aid.into();
-                st.prefs.vad_concept_id = cid.into();
-                st.prefs.save();
-            })
-        }).collect(),
-    );
+    let vad_opts = vec![
+        SelectOption::new("silero-vad-v5", "Silero VAD v5", "Neural speech onset & silence detector"),
+        SelectOption::new("energy", "Energy threshold", "Lightweight RMS volume gate"),
+        SelectOption::new("off", "Off", "Disable automatic silence detection"),
+    ];
+    let vad_disp = vad_opts.iter().find(|o| o.value == active_vad).map(|o| o.label.clone()).unwrap_or_else(|| active_vad.to_string());
+    let vad_seg = select_trigger("voice-vad", "Voice Activity Detector", active_vad, vad_disp, vad_opts, full, mh);
 
     let (def_stt_a, def_stt_c) = default_pointer("stt", &s.prefs.stt_provider);
     let stt_art = if !s.prefs.stt_artifact_id.is_empty() && s.prefs.stt_provider != "sarvam" {
@@ -210,6 +191,28 @@ pub fn render_voice(s: &DesktopState) -> El {
             muted(),
             pointer_action("voice-open-denoise-art", "audio-cleaner", "gtcrn", s.artifacts.iter().any(|a| a.id == "audio-cleaner")),
         ),
+        crate::components::settings_switch_row(
+            "voice-ambient",
+            None,
+            "Ambient sound cues",
+            "Play subtle cues when listening, completing, or encountering errors",
+            s.prefs.ambient_sounds,
+            false,
+        )
+        .on_press(|st: &mut DesktopState| {
+            st.prefs.ambient_sounds = !st.prefs.ambient_sounds;
+            st.prefs.save();
+        }),
+        settings_row(
+            None,
+            None,
+            "Live Speech Call Mode",
+            "Full-screen RMS-reactive orb with duplex & ambient cues",
+            muted(),
+            secondary_pill("voice-open-call", "Open Call UI", accent()).on_press(|st: &mut DesktopState| {
+                st.overlays.call_mode_open = true;
+            }),
+        ),
         settings_row(
             None,
             None,
@@ -250,8 +253,8 @@ pub fn render_voice(s: &DesktopState) -> El {
         .w_full()
         .gap(16.0)
         .child(page_header(
-            "Voice & Audio",
-            Some("Select active STT, TTS, VAD, and denoise engines; deep tuning lives in Inference Artifacts"),
+            "Voice",
+            None,
             vec![secondary_pill("voice-cat-sync", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
                 st.send_rpc(RpcCmd::GetCatalog);
                 st.send_rpc(RpcCmd::SyncAll);
@@ -268,8 +271,8 @@ pub fn render_voice(s: &DesktopState) -> El {
                     "Test speech & mic",
                     test_sub,
                     test_sub_c,
-                    row().gap(8.0).center_y()
-                        .child(el().w(200.0).child(
+                    row().w_full().flex_wrap().gap(8.0).center_y()
+                        .child(el().grow(1.0).min_w(160.0).child(
                             input_box(&s.voice_test_in, "voice-test-in", "Voice test", "Text to speak…")
                                 .on_edit(|st: &mut DesktopState| &mut st.voice_test_in),
                         ))

@@ -8,10 +8,22 @@ use rune::{Color, El, Icon, TextEdit, col, el, icon, row, text, text_input};
 pub use crate::icons::*;
 
 static IS_LIGHT: AtomicBool = AtomicBool::new(false);
+static PALETTE_IDX: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[inline]
 pub fn is_light() -> bool {
     IS_LIGHT.load(Ordering::Relaxed)
+}
+
+pub fn set_palette(id: &str) {
+    let idx = crate::palettes::PALETTES.iter().position(|p| p.id == id).unwrap_or(0);
+    PALETTE_IDX.store(idx, Ordering::Relaxed);
+}
+
+#[inline]
+fn active_palette() -> &'static crate::palettes::PalettePreset {
+    let idx = PALETTE_IDX.load(Ordering::Relaxed);
+    crate::palettes::PALETTES.get(idx).unwrap_or(&crate::palettes::PALETTES[0])
 }
 
 /// Apply `"white"` (light), `"black"` (dark), or `"system"` (follows OS `system_dark`).
@@ -33,13 +45,21 @@ macro_rules! theme_color {
     };
 }
 
-theme_color!(bg, Color { r: 0.00750, g: 0.00750, b: 0.00750, a: 1.00 }, Color { r: 0.92158, g: 0.90466, b: 0.85499, a: 1.00 }); // #151515 / #F6F4EE
+#[inline]
+pub fn bg() -> Color {
+    let p = active_palette();
+    if is_light() { p.light_bg } else { p.dark_bg }
+}
 theme_color!(drawer_bg, Color { r: 0.00561, g: 0.00561, b: 0.00561, a: 1.00 }, Color { r: 0.84687, g: 0.82279, b: 0.76052, a: 1.00 }); // #111111 / #EDEAE2
 theme_color!(surface, Color { r: 0.01444, g: 0.01444, b: 0.01370, a: 1.00 }, Color { r: 1.00000, g: 1.00000, b: 1.00000, a: 1.00 }); // #20201F / #FFFFFF
 theme_color!(surface_alt, Color { r: 0.01938, g: 0.01938, b: 0.01938, a: 1.00 }, Color { r: 0.79910, g: 0.76815, b: 0.70110, a: 1.00 }); // #262626 / #E7E3DA
 theme_color!(search_bg, Color { r: 0.03434, g: 0.03434, b: 0.03434, a: 1.00 }, Color { r: 0.76052, g: 0.72306, b: 0.64448, a: 1.00 }); // #343434 / #E2DDD2
 theme_color!(border, Color { r: 0.02843, g: 0.02843, b: 0.02843, a: 1.00 }, Color { r: 0.68669, g: 0.65141, b: 0.57112, a: 1.00 }); // #2F2F2F / #D8D3C7
-theme_color!(accent, Color { r: 0.69387, g: 0.18447, b: 0.09531, a: 1.00 }, Color { r: 0.55201, g: 0.10946, b: 0.04231, a: 1.00 }); // #D97757 / #C45D3A
+#[inline]
+pub fn accent() -> Color {
+    let p = active_palette();
+    if is_light() { p.light_accent } else { p.dark_accent }
+}
 theme_color!(text_col, Color { r: 0.83880, g: 0.83880, b: 0.81485, a: 1.00 }, Color { r: 0.01161, g: 0.01096, b: 0.00913, a: 1.00 }); // #ECECE9 / #1C1B18
 theme_color!(muted, Color { r: 0.32314, g: 0.32314, b: 0.30054, a: 1.00 }, Color { r: 0.13287, g: 0.12477, b: 0.10702, a: 1.00 }); // #9A9A95 / #66635C
 theme_color!(nav_inactive, Color { r: 0.25016, g: 0.24228, b: 0.21953, a: 1.00 }, Color { r: 0.15896, g: 0.14996, b: 0.12744, a: 1.00 }); // #898781 / #6F6C64

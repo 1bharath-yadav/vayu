@@ -12,24 +12,30 @@ use crate::models::ActiveTab;
 use crate::rpc::RpcCmd;
 use crate::state::{AGENTS, DesktopState};
 use crate::theme::{
-    accent, bg, input_box, muted, primary_pill, secondary_pill, surface_alt, text_col,
+    IC_BACK, accent, bg, icon_btn, input_box, muted, primary_pill, secondary_pill, surface_alt, text_col,
 };
 
 pub fn render_projects_view(s: &DesktopState) -> El {
-    let mut inner = col().w_full().gap(16.0).child(page_header(
-        "Projects",
-        Some("Scoped folders, instructions, and default agent runtimes"),
-        vec![primary_pill("proj-toggle-new", if s.proj_form_open { "Cancel" } else { "+ New project" })
-            .on_press(|st: &mut DesktopState| {
-                st.proj_form_open = !st.proj_form_open;
-                if !st.proj_form_open {
-                    st.proj_edit_id = None;
-                    st.proj_name.clear();
-                    st.proj_cwd.clear();
-                    st.proj_inst.clear();
-                }
-            })],
-    ));
+    let mut inner = col().w_full().gap(16.0).child(
+        row().w_full().center_y().gap(10.0)
+            .child(icon_btn("proj-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                st.active_tab = ActiveTab::Chat;
+            }))
+            .child(el().grow(1.0).min_w(0.0).child(page_header(
+                "Projects",
+                None,
+                vec![primary_pill("proj-toggle-new", if s.proj_form_open { "Cancel" } else { "+ New project" })
+                    .on_press(|st: &mut DesktopState| {
+                        st.proj_form_open = !st.proj_form_open;
+                        if !st.proj_form_open {
+                            st.proj_edit_id = None;
+                            st.proj_name.clear();
+                            st.proj_cwd.clear();
+                            st.proj_inst.clear();
+                        }
+                    })],
+            ))),
+    );
 
     if s.proj_form_open {
         let is_edit = s.proj_edit_id.is_some();

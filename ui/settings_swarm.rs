@@ -1,7 +1,7 @@
 //! Settings → Swarm (Firstmate) view using flat hairline rows, segmented controls,
 //! sliding switches, and press-to-arm rule deletion.
 
-use rune::{El, col, el};
+use rune::{El, col, el, row};
 use serde_json::{Value, json};
 
 use crate::components::{
@@ -10,7 +10,7 @@ use crate::components::{
 };
 use crate::rpc::RpcCmd;
 use crate::state::{AGENTS, DesktopState};
-use crate::theme::{accent, input_box, muted, primary_pill, secondary_pill, text_col};
+use crate::theme::{accent, input_box, muted, primary_pill, red, secondary_pill, text_col};
 
 fn str_field(s: &DesktopState, key: &str, default: &str) -> String {
     s.swarm_config.get(key).and_then(Value::as_str).unwrap_or(default).to_string()
@@ -125,8 +125,8 @@ pub fn render_swarm(s: &DesktopState) -> El {
         .w_full()
         .gap(16.0)
         .child(page_header(
-            "Swarm (Firstmate)",
-            Some("Orchestrator contract, watcher behavior, capacity guards, and dispatch profiles"),
+            "Swarm",
+            None,
             vec![
                 secondary_pill("sw-refresh", "Reload", text_col()).on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::SyncAll)),
                 primary_pill("sw-save", "Save").on_press(|st: &mut DesktopState| {
@@ -173,5 +173,100 @@ pub fn render_swarm(s: &DesktopState) -> El {
                 sw_input_row(s, "min_disk_gb", "Min disk reserve (GB)", "Pause spawning below free disk", "10", 100.0),
             ])),
         )
+        .child(col().w_full().child(group_heading("Per-Project Capacity")).child(render_project_caps(s)))
         .child(col().w_full().child(group_heading("Crew Dispatch Profiles")).child(settings_group(disp_rows)))
+        .child(render_add_rule_section(s))
+}
+
+fn render_project_caps(s: &DesktopState) -> El {
+    let mut rows = Vec::new();
+    if let Some(map) = s.swarm_config.get("project_capacity").and_then(Value::as_object) {
+        let mut keys: Vec<String> = map.keys().cloned().collect();
+        keys.sort();
+        for k in keys {
+            let cap = map.get(&k).and_then(Value::as_u64).unwrap_or(1);
+            let k_rm = k.clone();
+            rows.push(settings_row(
+                None, None, k.clone(), format!("Max {cap} concurrent workers"), muted(),
+                secondary_pill(format!("sw-pc-rm-{k}"), "Remove", red()).on_press(move |st: &mut DesktopState| {
+                    if let Some(m) = st.swarm_config.as_object_mut()
+                        && let Some(pc) = m.get_mut("project_capacity").and_then(Value::as_object_mut)
+                    {
+                        pc.remove(&k_rm);
+                    }
+                }),
+            ));
+        }
+    }
+    rows.push(settings_row(
+        None, None, "Add project cap", "Limit concurrent workers per repo name", muted(),
+        row().gap(6.0)
+            .child(el().w(150.0).child(input_box(&s.orch.sw_proj_name, "sw-pc-name", "Repo", "vayu").on_edit(|st: &mut DesktopState| &mut st.orch.sw_proj_name)))
+            .child(el().w(68.0).child(input_box(&s.orch.sw_proj_cap, "sw-pc-cap", "Cap", "2").on_edit(|st: &mut DesktopState| &mut st.orch.sw_proj_cap)))
+            .child(primary_pill("sw-pc-add", "Add").on_press(|st: &mut DesktopState| {
+                let name = st.orch.sw_proj_name.text.trim().to_string();
+                let cap = st.orch.sw_proj_cap.text.trim().parse::<u64>().unwrap_or(1).max(1);
+                if name.is_empty() { return; }
+                if !st.swarm_config.is_object() { st.swarm_config = json!({}); }
+                if let Some(m) = st.swarm_config.as_object_mut() {
+                    let pc = m.entry("project_capacity").or_insert_with(|| json!({}));
+                    if let Some(pm) = pc.as_object_mut() { pm.insert(name, json!(cap)); }
+                }
+                st.orch.sw_proj_name.clear();
+            })),
+    ));
+    settings_group(rows)
+}
+
+fn render_add_rule_section(s: &DesktopState) -> El {
+    if !s.orch.sw_rule_open {
+        return row().w_full().child(
+            secondary_pill("sw-rule-open", "+ Add dispatch rule", accent())
+                .on_press(|st: &mut DesktopState| { st.orch.sw_rule_open = true; }),
+        );
+    }
+    col().w_full().child(group_heading("New Dispatch Rule")).child(settings_group(vec![
+        settings_row(None, None, "When", "Task match keywords", muted(),
+            el().w(260.0).child(input_box(&s.orch.sw_rule_when, "sw-nr-when", "When", "UI design, architecture, tests").on_edit(|st: &mut DesktopState| &mut st.orch.sw_rule_when))),
+        settings_row(None, None, "Agent", "Target runtime", muted(), segmented_groove(
+            AGENTS.iter().map(|&ag| {
+                let v = ag.to_string();
+                segmented_item(format!("sw-nr-ag-{ag}"), ag, s.orch.sw_rule_agent == ag)
+                    .on_press(move |st: &mut DesktopState| { st.orch.sw_rule_agent = v.clone(); })
+            }).collect(),
+        )),
+        settings_row(None, None, "Effort", "Reasoning depth", muted(), segmented_groove(
+            ["", "low", "medium", "high", "xhigh"].into_iter().map(|ef| {
+                let disp = if ef.is_empty() { "Default" } else { ef };
+                let v = ef.to_string();
+                segmented_item(format!("sw-nr-ef-{disp}"), disp, s.orch.sw_rule_effort == ef)
+                    .on_press(move |st: &mut DesktopState| { st.orch.sw_rule_effort = v.clone(); })
+            }).collect(),
+        )),
+        settings_row(None, None, "Model override", "Optional model pin", muted(),
+            el().w(220.0).child(input_box(&s.orch.sw_rule_model, "sw-nr-model", "Model", "optional").on_edit(|st: &mut DesktopState| &mut st.orch.sw_rule_model))),
+        settings_row(None, None, "Rationale", "Optional note for Firstmate", muted(),
+            el().w(260.0).child(input_box(&s.orch.sw_rule_why, "sw-nr-why", "Why", "Fast low-cost execution").on_edit(|st: &mut DesktopState| &mut st.orch.sw_rule_why))),
+        settings_row(None, None, "Save rule", "Remember to click Save at top to persist", muted(),
+            row().gap(8.0)
+                .child(secondary_pill("sw-nr-cancel", "Cancel", text_col()).on_press(|st: &mut DesktopState| { st.orch.sw_rule_open = false; }))
+                .child(primary_pill("sw-nr-add", "Add rule").on_press(|st: &mut DesktopState| {
+                    let when = st.orch.sw_rule_when.text.trim().to_string();
+                    if when.is_empty() { st.show_toast("Rule 'when' text is required"); return; }
+                    let mut list = st.swarm_config.get("dispatch_rules").and_then(Value::as_array).cloned().unwrap_or_default();
+                    list.push(json!({
+                        "when": when,
+                        "agent": st.orch.sw_rule_agent,
+                        "model": st.orch.sw_rule_model.text.trim(),
+                        "effort": st.orch.sw_rule_effort,
+                        "why": st.orch.sw_rule_why.text.trim(),
+                    }));
+                    set_field(st, "dispatch_rules", Value::Array(list));
+                    st.orch.sw_rule_when.clear();
+                    st.orch.sw_rule_model.clear();
+                    st.orch.sw_rule_why.clear();
+                    st.orch.sw_rule_open = false;
+                })),
+        ),
+    ]))
 }

@@ -19,12 +19,12 @@ fn default_ui_ttl_ms() -> u64 {
     5000
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn socket_path() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("vayu.sock")
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 pub(super) fn send_daemon_fire_and_forget(method: &'static str, params: serde_json::Value, delay_ms: u64) {
     let tok = models::UiPrefs::load().token;
     std::thread::spawn(move || {
@@ -47,10 +47,10 @@ pub(super) fn send_daemon_fire_and_forget(method: &'static str, params: serde_js
     });
 }
 
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "android"))]
 pub(super) fn send_daemon_fire_and_forget(_method: &'static str, _params: serde_json::Value, _delay_ms: u64) {}
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 pub(super) fn spawn_hud_listener(
     shared: Arc<Mutex<SharedHud>>,
     shared_ann: Arc<Mutex<SharedAnnotate>>,
@@ -135,10 +135,11 @@ pub(super) fn spawn_hud_listener(
                                         st.level_seq += 1;
                                         push_level = Some(v);
                                     }
-                                    IncomingEvent::ConfirmRequest { req_id, summary, reason } => {
+                                    IncomingEvent::ConfirmRequest { req_id, summary, reason, confirm_id, expires_at_ms } => {
+                                        let _ = expires_at_ms;
                                         st.confirm = Some(ConfirmPrompt { req_id: req_id.clone(), summary: summary.clone(), reason: reason.clone() });
                                         if let Some(tx) = &ui_ev_tx {
-                                            let _ = tx.send(rpc::UiEvent::ConfirmRequest { req_id, summary, reason });
+                                            let _ = tx.send(rpc::UiEvent::ConfirmRequest { req_id, summary, reason, confirm_id });
                                         }
                                         if st.hidden {
                                             st.hidden = false;
@@ -207,7 +208,7 @@ pub(super) fn spawn_hud_listener(
     });
 }
 
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "android"))]
 pub(super) fn spawn_hud_listener(
     _: Arc<Mutex<SharedHud>>,
     _: Arc<Mutex<SharedAnnotate>>,
@@ -248,9 +249,13 @@ enum IncomingEvent {
         req_id: String,
         summary: String,
         #[serde(default)] reason: String,
+        #[serde(default)] confirm_id: Option<String>,
+        #[serde(default)] expires_at_ms: Option<u64>,
     },
     ConfirmResolved {
         req_id: String,
+        #[serde(default)] confirm_id: Option<String>,
+        #[serde(default)] resolved_by_device: Option<String>,
     },
     LiveTranscript {
         #[serde(default)] turn_id: u64,

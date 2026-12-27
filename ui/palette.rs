@@ -8,6 +8,7 @@ use crate::icons::{
     IC_LIVE, IC_NEW, IC_PLUGINS, IC_SEARCH, IC_SETTINGS, IC_SHIELD, IC_SWARM, IC_THEME, IC_VOICE,
 };
 use crate::models::{ActiveTab, SettingsSubTab};
+use crate::platform_ui::{PlatformCapabilities, UiContext, WindowSizeClass};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{divider, lbl, lbl_b, muted, search_bg, surface, surface_alt, text_col};
@@ -31,29 +32,46 @@ struct PaletteItem {
 }
 
 fn build_items(s: &DesktopState, q: &str) -> Vec<PaletteItem> {
+    let caps = PlatformCapabilities::current();
     let needle = q.trim().to_ascii_lowercase();
     let mut all = vec![
         PaletteItem { id: "new-chat".into(), label: "New chat".into(), hint: "Action".into(), ic: &IC_NEW, act: PaletteAct::NewChat },
-        PaletteItem { id: "hud-tog".into(), label: if s.hud_hidden { "Show HUD overlay" } else { "Hide HUD overlay" }.into(), hint: "Action".into(), ic: &IC_HUD, act: PaletteAct::ToggleHud },
         PaletteItem { id: "live-tog".into(), label: if s.live_running { "Stop Live session" } else { "Start Live session" }.into(), hint: "Live".into(), ic: &IC_LIVE, act: PaletteAct::LiveToggle },
         PaletteItem { id: "th-sys".into(), label: "Theme: System".into(), hint: "Appearance".into(), ic: &IC_THEME, act: PaletteAct::Theme("system") },
         PaletteItem { id: "th-blk".into(), label: "Theme: Black (dark)".into(), hint: "Appearance".into(), ic: &IC_THEME, act: PaletteAct::Theme("black") },
         PaletteItem { id: "th-wht".into(), label: "Theme: White (light)".into(), hint: "Appearance".into(), ic: &IC_THEME, act: PaletteAct::Theme("white") },
         PaletteItem { id: "t-chat".into(), label: "Go to Chat".into(), hint: "Tab".into(), ic: &IC_CHAT, act: PaletteAct::Tab(ActiveTab::Chat) },
         PaletteItem { id: "t-proj".into(), label: "Go to Projects".into(), hint: "Tab".into(), ic: &IC_FOLDER, act: PaletteAct::Tab(ActiveTab::Projects) },
-        PaletteItem { id: "t-plug".into(), label: "Go to Plugins & Skills".into(), hint: "Tab".into(), ic: &IC_PLUGINS, act: PaletteAct::Tab(ActiveTab::Plugins) },
+        PaletteItem { id: "t-plug".into(), label: "Go to Plugins".into(), hint: "Tab".into(), ic: &IC_PLUGINS, act: PaletteAct::Tab(ActiveTab::Plugins) },
         PaletteItem { id: "t-art".into(), label: "Go to Artifacts".into(), hint: "Tab".into(), ic: &IC_ARTIFACTS, act: PaletteAct::Tab(ActiveTab::Artifacts) },
         PaletteItem { id: "s-app".into(), label: "Settings: Appearance".into(), hint: "Settings".into(), ic: &IC_THEME, act: PaletteAct::Setting(SettingsSubTab::Appearance) },
-        PaletteItem { id: "s-voice".into(), label: "Settings: Voice & Audio".into(), hint: "Settings".into(), ic: &IC_VOICE, act: PaletteAct::Setting(SettingsSubTab::Voice) },
-        PaletteItem { id: "s-live".into(), label: "Settings: Live Providers".into(), hint: "Settings".into(), ic: &IC_LIVE, act: PaletteAct::Setting(SettingsSubTab::Live) },
-        PaletteItem { id: "s-keys".into(), label: "Settings: API Keys".into(), hint: "Settings".into(), ic: &IC_KEY, act: PaletteAct::Setting(SettingsSubTab::ApiKeys) },
+        PaletteItem { id: "s-voice".into(), label: "Settings: Voice".into(), hint: "Settings".into(), ic: &IC_VOICE, act: PaletteAct::Setting(SettingsSubTab::Voice) },
+        PaletteItem { id: "s-live".into(), label: "Settings: Live".into(), hint: "Settings".into(), ic: &IC_LIVE, act: PaletteAct::Setting(SettingsSubTab::Live) },
+        PaletteItem { id: "s-keys".into(), label: "Settings: Keys".into(), hint: "Settings".into(), ic: &IC_KEY, act: PaletteAct::Setting(SettingsSubTab::ApiKeys) },
         PaletteItem { id: "s-agents".into(), label: "Settings: Agents".into(), hint: "Settings".into(), ic: &IC_AGENTS, act: PaletteAct::Setting(SettingsSubTab::Agents) },
         PaletteItem { id: "s-swarm".into(), label: "Settings: Swarm".into(), hint: "Settings".into(), ic: &IC_SWARM, act: PaletteAct::Setting(SettingsSubTab::Swarm) },
-        PaletteItem { id: "s-dev".into(), label: "Settings: Device & Daemon".into(), hint: "Settings".into(), ic: &IC_DEVICE, act: PaletteAct::Setting(SettingsSubTab::Device) },
-        PaletteItem { id: "s-safe".into(), label: "Settings: Safety & Gate".into(), hint: "Settings".into(), ic: &IC_SHIELD, act: PaletteAct::Setting(SettingsSubTab::Safety) },
+        PaletteItem { id: "s-dev".into(), label: "Settings: Device".into(), hint: "Settings".into(), ic: &IC_DEVICE, act: PaletteAct::Setting(SettingsSubTab::Device) },
+        PaletteItem { id: "s-safe".into(), label: "Settings: Safety".into(), hint: "Settings".into(), ic: &IC_SHIELD, act: PaletteAct::Setting(SettingsSubTab::Safety) },
         PaletteItem { id: "s-ready".into(), label: "Settings: Readiness".into(), hint: "Settings".into(), ic: &IC_SETTINGS, act: PaletteAct::Setting(SettingsSubTab::Readiness) },
         PaletteItem { id: "s-about".into(), label: "Settings: About".into(), hint: "Settings".into(), ic: &IC_INFO, act: PaletteAct::Setting(SettingsSubTab::About) },
     ];
+    if caps.desktop_overlay_hud {
+        all.insert(1, PaletteItem {
+            id: "hud-tog".into(),
+            label: if s.hud_hidden { "Show HUD overlay" } else { "Hide HUD overlay" }.into(),
+            hint: "Action".into(),
+            ic: &IC_HUD,
+            act: PaletteAct::ToggleHud,
+        });
+    } else if caps.android_floating_bubble {
+        all.insert(1, PaletteItem {
+            id: "bub-tog".into(),
+            label: if s.bubble_active { "Hide Floating Bubble" } else { "Show Floating Bubble" }.into(),
+            hint: "Action".into(),
+            ic: &IC_HUD,
+            act: PaletteAct::ToggleHud,
+        });
+    }
     for sess in s.sessions.iter().take(6) {
         all.push(PaletteItem {
             id: format!("sess-{}", sess.id),
@@ -100,7 +118,23 @@ fn run_action(st: &mut DesktopState, act: PaletteAct) {
             st.chat_mode = "chat".into();
             st.send_rpc(RpcCmd::NewSession { project_id: st.active_project_id.clone() });
         }
-        PaletteAct::ToggleHud => st.send_rpc(RpcCmd::ToggleHud),
+        PaletteAct::ToggleHud => {
+            let caps = PlatformCapabilities::current();
+            if caps.android_floating_bubble {
+                let next = !st.bubble_active;
+                let cmd = if next { "bubble_start" } else { "bubble_stop" };
+                let pay = serde_json::json!({
+                    "endpoint": st.prefs.endpoint,
+                    "token": st.prefs.token,
+                    "runtime": st.prefs.default_agent,
+                }).to_string();
+                if crate::android_jni::dispatch_android_cmd(cmd, &pay) {
+                    st.bubble_active = next;
+                }
+            } else if caps.desktop_overlay_hud {
+                st.send_rpc(RpcCmd::ToggleHud);
+            }
+        }
         PaletteAct::LiveToggle => {
             if st.live_running { st.send_rpc(RpcCmd::LiveStop); } else { st.send_rpc(RpcCmd::LiveStart); }
         }
@@ -112,8 +146,10 @@ fn run_action(st: &mut DesktopState, act: PaletteAct) {
     }
 }
 
-pub fn render_palette(s: &DesktopState) -> El {
+pub fn render_palette(s: &DesktopState, window_w: f32, ui_ctx: UiContext) -> El {
     let items = build_items(s, &s.palette_query.text);
+    let compact = ui_ctx.size_class == WindowSizeClass::Compact;
+    let card_w = if window_w > 0.0 { (window_w - 24.0).clamp(260.0, 520.0) } else { 520.0 };
     let mut list = col().w_full().gap(2.0).px(8.0).py(8.0);
     if items.is_empty() {
         list = list.child(el().px(10.0).py(16.0).center().child(lbl("No matching commands", 12.5, muted())));
@@ -125,7 +161,7 @@ pub fn render_palette(s: &DesktopState) -> El {
                     .key(format!("pal-{}", it.id))
                     .role("button")
                     .w_full()
-                    .h(38.0)
+                    .h(if compact { 44.0 } else { 38.0 })
                     .px(10.0)
                     .gap(10.0)
                     .radius(8.0)
@@ -149,7 +185,8 @@ pub fn render_palette(s: &DesktopState) -> El {
 
     let modal = col()
         .key("palette-card")
-        .w(520.0)
+        .w(card_w)
+        .max_w(520.0)
         .radius(14.0)
         .fill(surface())
         .border(1.0, divider())
@@ -181,9 +218,10 @@ pub fn render_palette(s: &DesktopState) -> El {
     el().key("palette-backdrop")
         .w_full()
         .h_full()
+        .px(12.0)
         .fill(rune::Color::BLACK.alpha(0.42))
         .center()
-        .pt(80.0)
+        .pt(if compact { 24.0 } else { 80.0 })
         .child(modal)
         .on_press(|st: &mut DesktopState| { st.palette_open = false; })
 }

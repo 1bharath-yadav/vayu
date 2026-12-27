@@ -6,8 +6,10 @@ use std::time::Duration;
 use rune::{
     App, AppHandle, Availability, Cursor, Cx, DisplayTarget, El, ExclusiveZone,
     OverlayHandle, OverlayInput, OverlayOptions, OverlayPlacement, OverlaySpec, Phase,
-    Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WaylandLayer, col, el, row, text,
+    Tx, WaylandLayer, col, el, row, text,
 };
+#[cfg(not(target_os = "android"))]
+use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
 use crate::annotate::{self, SharedAnnotate};
 use crate::hud::{self, HAlign, ORB_BOX, compute_hud_layout, has_displayable_pill};
@@ -27,7 +29,7 @@ pub(super) struct ConfirmPrompt {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct SharedHud {
+pub struct SharedHud {
     pub(super) voice: String,
     pub(super) user_text: String,
     pub(super) reply_text: String,
@@ -41,7 +43,7 @@ pub(super) struct SharedHud {
 }
 
 impl SharedHud {
-    pub(super) fn demo() -> Self {
+    pub fn demo() -> Self {
         Self {
             voice: "SPEAKING".into(),
             user_text: "Summarize the latest benchmark run".into(),
@@ -59,7 +61,7 @@ impl SharedHud {
         }
     }
 
-    pub(super) fn live_default() -> Self {
+    pub fn live_default() -> Self {
         Self {
             voice: "IDLE".into(),
             user_text: String::new(),
@@ -77,15 +79,15 @@ impl SharedHud {
 
 pub(super) type HudSig = (String, String, String, bool, usize, usize, u64, bool);
 
-pub(super) struct AnnotateState {
-    pub(super) shared: Arc<Mutex<SharedAnnotate>>,
-    pub(super) handle: Option<OverlayHandle<AnnotateState>>,
-    pub(super) bounds: (f32, f32),
-    pub(super) last_seq: u64,
-    pub(super) was_shown: bool,
+pub struct AnnotateState {
+    pub shared: Arc<Mutex<SharedAnnotate>>,
+    pub handle: Option<OverlayHandle<AnnotateState>>,
+    pub bounds: (f32, f32),
+    pub last_seq: u64,
+    pub was_shown: bool,
 }
 
-pub(super) fn annotate_view(st: &AnnotateState, _: &mut Cx<AnnotateState>) -> El {
+pub fn annotate_view(st: &AnnotateState, _: &mut Cx<AnnotateState>) -> El {
     let snap = st.shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
     annotate::render_annotations(&snap.items, st.bounds.0, st.bounds.1, snap.suspended)
 }
@@ -154,7 +156,7 @@ pub(super) fn attach_annotate_overlays<S: 'static>(
     handles
 }
 
-pub(super) struct HudState {
+pub struct HudState {
     shared: Arc<Mutex<SharedHud>>,
     handle: Option<OverlayHandle<HudState>>,
     last_sig: HudSig,
@@ -166,7 +168,7 @@ pub(super) struct HudState {
 }
 
 impl HudState {
-    pub(super) fn new(shared: Arc<Mutex<SharedHud>>, orb_pos: (f32, f32), bounds: (f32, f32), now: f64) -> Self {
+    pub fn new(shared: Arc<Mutex<SharedHud>>, orb_pos: (f32, f32), bounds: (f32, f32), now: f64) -> Self {
         let layout = compute_hud_layout(orb_pos, bounds, false, false);
         Self {
             shared,
@@ -225,7 +227,7 @@ fn on_hud_availability(h: &mut HudState, availability: Availability, _: &mut Tx)
     }
 }
 
-pub(super) fn attach_hud_overlay<S: 'static>(
+pub fn attach_hud_overlay<S: 'static>(
     app: &mut App<S>,
     shared_levels: Arc<Mutex<Vec<f32>>>,
     ui_ev_tx: Option<std::sync::mpsc::Sender<rpc::UiEvent>>,
@@ -261,7 +263,8 @@ pub(super) fn attach_hud_overlay<S: 'static>(
     overlay
 }
 
-pub(super) fn spawn_system_tray(app_handle: AppHandle<DesktopState>, rpc: RpcClient) -> Option<Tray> {
+#[cfg(not(target_os = "android"))]
+pub fn spawn_system_tray(app_handle: AppHandle<DesktopState>, rpc: RpcClient) -> Option<Tray> {
     // Use transparent Chakra-only PNG pixmap without `.icon_name(...)` so SNI hosts
     // (quickshell/Waybar/KDE) draw the crisp Vayu emblem instead of a boxed or stale theme icon.
     let icon = TrayIcon::from_png(include_bytes!("../packaging/icons/vayu-tray-64.png"))
@@ -302,7 +305,12 @@ pub(super) fn spawn_system_tray(app_handle: AppHandle<DesktopState>, rpc: RpcCli
     }
 }
 
-pub(super) fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
+#[cfg(target_os = "android")]
+pub fn spawn_system_tray(_app_handle: AppHandle<DesktopState>, _rpc: RpcClient) -> Option<()> {
+    None
+}
+
+pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
     let snap = state.shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let Some((orb_row, pill)) = hud::render_hud_parts(
         &snap.voice,
@@ -438,7 +446,7 @@ pub(super) fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
     stack
 }
 
-pub(super) fn hud_poll(state: &mut HudState, t: f64, tx: &mut Tx) -> bool {
+pub fn hud_poll(state: &mut HudState, t: f64, tx: &mut Tx) -> bool {
     state.now = t;
     let (animating, sig, has_pill, has_workers) = {
         let mut st = state.shared.lock().unwrap_or_else(|e| e.into_inner());

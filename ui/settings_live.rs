@@ -6,12 +6,12 @@ use serde_json::{Value, json};
 
 use crate::components::{
     confirm_pill, group_heading, page_header, segmented_groove, segmented_item, settings_group,
-    settings_row, settings_switch_row, status_badge, tone_ok, tone_warn,
+    settings_row, settings_switch_row, status_badge, tone_ok,
 };
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
-    accent, green, input_box, mint, muted, primary_pill, red, secondary_pill, surface_alt,
+    accent, green, input_box, mint, muted, primary_pill, secondary_pill, surface_alt,
     text_col,
 };
 
@@ -25,7 +25,7 @@ const API_KEYS: &[(&str, &str, &str)] = &[
     ("GEMINI_API_KEY", "Gemini Live (primary)", "Used by models/gemini-4-live & fallbacks"),
     ("VAYU_LIVE_API_KEY", "Live API key override", "Optional override taking priority over GEMINI_API_KEY"),
     ("OPENAI_API_KEY", "OpenAI Realtime (reserved)", "Saved for future OpenAI Realtime adapter"),
-    ("SARVAM_API_KEY", "Sarvam Voice (STT/TTS)", "Used when Sarvam is selected in Voice & Audio"),
+    ("SARVAM_API_KEY", "Sarvam Voice (STT/TTS)", "Used when Sarvam is selected in Voice"),
 ];
 
 fn live_str(s: &DesktopState, key: &str, default: &str) -> String {
@@ -160,8 +160,8 @@ pub fn render_api_keys_pane(s: &DesktopState) -> El {
         .w_full()
         .gap(18.0)
         .child(page_header(
-            "API Keys",
-            Some("Stored in ~/.config/vayu/env (mode 0600). Secret values are never logged or echoed back."),
+            "Keys",
+            None,
             vec![secondary_pill("keys-refresh", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
                 st.send_rpc(RpcCmd::GetLiveConfig);
             })],
@@ -227,35 +227,20 @@ pub fn render_live(s: &DesktopState) -> El {
             .collect(),
     );
 
-    let action_btn = if s.live_running {
-        secondary_pill("lv-stop", "Stop", red()).on_press(|st: &mut DesktopState| {
-            st.send_rpc(RpcCmd::LiveStop);
-        })
-    } else {
-        secondary_pill("lv-start", "Start session", accent()).on_press(|st: &mut DesktopState| {
-            st.send_rpc(RpcCmd::LiveStart);
-        })
-    };
-
     col()
         .w_full()
         .gap(18.0)
-        .child(page_header(
-            "Live Providers",
-            Some("Low-latency audio/vision streaming via Gemini Live WebSocket"),
-            vec![
-                status_badge(
-                    if s.live_feature_ws { "live-ws" } else { "no live-ws" },
-                    if s.live_feature_ws { green() } else { red() },
-                    if s.live_feature_ws { tone_ok() } else { tone_warn() },
-                ),
-                secondary_pill("lv-refresh", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(crate::theme::lbl_b("Live", 22.0, crate::theme::white()).grow(1.0).min_w(0.0))
+                .child(secondary_pill("lv-refresh", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
                     st.send_rpc(RpcCmd::GetLiveConfig);
-                }),
-                primary_pill("lv-save-cfg", "Save").on_press(save_live_config),
-                action_btn,
-            ],
-        ))
+                }))
+                .child(primary_pill("lv-save-cfg", "Save").on_press(save_live_config)),
+        )
         .child(
             col().w_full().child(group_heading("Session & Provider")).child(settings_group(vec![
                 settings_switch_row(

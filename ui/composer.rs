@@ -123,6 +123,7 @@ pub fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
     } else {
         raw.clone()
     };
+    s.overlays.record_prompt(&raw);
     let display = if quote.is_some() { payload.clone() } else { raw };
     s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0, attachments: atts.clone() });
     s.composer.clear();
@@ -131,9 +132,20 @@ pub fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
     s.last_mention_query.clear();
     s.thinking_expanded = false;
     s.prompt_busy = true;
+    s.prompt_started_at = s.now;
     let ag = s.active_agent();
     let pid = s.active_project_id.clone();
-    s.send_rpc(RpcCmd::SendPrompt { text: payload, agent: ag, project_id: pid, attachments: atts });
+    let ui_plugin = (s.orch.ui_mode == "openui").then(|| "openui".to_string());
+    s.send_rpc(RpcCmd::SendPrompt {
+        text: payload,
+        agent: ag,
+        project_id: pid,
+        attachments: atts,
+        dot_id: s.active_dot_id.clone(),
+        grace_ms: 0,
+        job_id: String::new(),
+        ui_plugin,
+    });
     tx.scroll_to_bottom("chat-messages");
 }
 
@@ -144,9 +156,9 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 /// Dotted centerline capsule waveform reflecting real mic RMS dBFS levels (silent bars collapse to dots).
 fn render_dotted_waveform(levels: &[f32]) -> El {
-    let bars = 72usize;
+    let bars = 36usize;
     let bar_w = 2.4f32;
-    let gap = 4.2f32;
+    let gap = 3.6f32;
     let slot = bar_w + gap;
     let w = bars as f32 * slot;
     let h = 28.0f32;
@@ -157,15 +169,15 @@ fn render_dotted_waveform(levels: &[f32]) -> El {
     let mut shape = Shape::new().view_box(w, h);
     for i in 0..bars {
         let raw = if i < pad { 0.0 } else { levels[start + (i - pad)].clamp(0.0, 1.0) };
-        let edge = smoothstep(0.0, 5.0, i as f32).min(smoothstep(0.0, 5.0, (bars - 1 - i) as f32));
+        let edge = smoothstep(0.0, 4.0, i as f32).min(smoothstep(0.0, 4.0, (bars - 1 - i) as f32));
         let amp = raw * (0.28 + 0.72 * edge);
         let bh = (amp * (h - 4.0)).max(bar_w);
         let left = i as f32 * slot + gap * 0.5;
         let alpha = (0.32 + 0.64 * amp) * (0.20 + 0.80 * edge);
         shape = shape.rounded_rect([left, cy - bh * 0.5, bar_w, bh], bar_w * 0.5, text_col().alpha(alpha));
     }
-    el().key("comp-inline-wave").grow(1.0).min_w(0.0).h(h).center()
-        .child(el().w(w).h(h).shape(shape))
+    el().key("comp-inline-wave").grow(1.0).min_w(0.0).h(h).clip_x().center()
+        .child(el().w_full().max_w(w).h(h).shape(shape))
 }
 
 /// Three animated vertical accent bars inside the Live `[||| Stop]` pill.
@@ -223,14 +235,37 @@ use crate::composer_popovers::{
 fn render_quote_and_attachments(s: &DesktopState) -> El {
     let mut box_col = col().w_full().gap(6.0);
     if let Some((role, snippet)) = &s.quoted_reply {
-        let preview: String = snippet.chars().take(96).collect();
+        let clean = snippet.replace("**", "").replace("__", "").replace('`', "");
+        let flat = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut preview: String = flat.chars().take(90).collect();
+        if flat.chars().count() > 90 {
+            preview.push('…');
+        }
         box_col = box_col.child(
-            row().key("comp-quote-strip").w_full().px(10.0).py(6.0).radius(9.0)
-                .fill(surface_alt().alpha(0.65)).border(1.0, divider()).center_y().gap(7.0)
+            row().key("comp-quote-strip").w_full().min_w(0.0).px(10.0).py(6.0).radius(9.0)
+                .fill(surface_alt().alpha(0.65)).border(1.0, divider()).center_y().gap(7.0).clip_x()
                 .child(icon(&IC_QUOTE, 13.5).color(accent()))
-                .child(lbl(format!("{role}: {preview}"), 11.6, muted()).grow(1.0))
+                .child(lbl(format!("{role}: {preview}"), 11.6, muted()).grow(1.0).min_w(0.0).wrap())
                 .child(el().key("comp-quote-rm").role("button").child(icon(&IC_CLOSE, 12.5).color(muted()))
                     .on_press(|st: &mut DesktopState| { st.quoted_reply = None; })),
+        );
+    }
+    if let Some((job_id, target, _)) = &s.pending_grace {
+        let jid = job_id.clone();
+        box_col = box_col.child(
+            row().key("comp-grace-strip").w_full().min_w(0.0).px(10.0).py(6.0).radius(9.0)
+                .fill(surface_alt().alpha(0.72)).border(1.0, accent()).center_y().gap(8.0).clip_x()
+                .child(lbl(format!("Sending to {target}…"), 11.8, text_col()).grow(1.0).min_w(0.0).wrap())
+                .child(
+                    row().key("comp-grace-cancel").role("button").px(8.0).py(3.0).radius(7.0)
+                        .fill(surface()).border(1.0, red())
+                        .child(lbl_b("Cancel", 11.4, red()))
+                        .on_press(move |st: &mut DesktopState| {
+                            st.send_rpc(RpcCmd::CancelGrace { job_id: jid.clone() });
+                            st.pending_grace = None;
+                            st.prompt_busy = false;
+                        }),
+                ),
         );
     }
     if !s.pending_attachments.is_empty() || s.staging_count > 0 {
@@ -244,10 +279,23 @@ fn trigger_dictation(st: &mut DesktopState) {
         st.voice_busy = false;
         st.mic_levels.clear();
         if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+        #[cfg(target_os = "android")]
+        let _ = crate::android_jni::dispatch_android_cmd("voice_stop", "{}");
         return;
     }
     st.composer_popover = ComposerPopover::None;
     st.voice_busy = true;
+    #[cfg(target_os = "android")]
+    {
+        let pay = serde_json::json!({
+            "target": "composer",
+            "lang": if st.prefs.voice_lang.is_empty() { "en-US" } else { st.prefs.voice_lang.as_str() },
+        }).to_string();
+        if crate::android_jni::dispatch_android_cmd("voice_listen", &pay) {
+            return;
+        }
+    }
+    #[cfg(not(target_os = "android"))]
     st.send_rpc(RpcCmd::VoiceListen {
         target: "composer".into(),
         stt_provider: st.prefs.stt_provider.clone(),
@@ -256,6 +304,45 @@ fn trigger_dictation(st: &mut DesktopState) {
         sarvam_key: st.prefs.sarvam_key.clone(),
         seconds: 4,
     });
+}
+
+/// Unified Speech / Live button synced with the floating bubble voice flow:
+/// uses live WebSocket when compiled with `live-ws`, otherwise opens the hands-free
+/// Speech overlay backed by the same `speech_send` STT → agent → TTS loop.
+fn trigger_live_speech(st: &mut DesktopState) {
+    st.composer_popover = ComposerPopover::None;
+    crate::call_mode::play_cue(st, "listen");
+    if st.live_feature_ws {
+        if st.live_running {
+            st.send_rpc(RpcCmd::LiveStop);
+        } else {
+            st.overlays.call_mode_open = true;
+            st.send_rpc(RpcCmd::LiveStart);
+        }
+        return;
+    }
+    st.overlays.call_mode_open = true;
+    if !st.voice_busy {
+        st.voice_busy = true;
+        st.voice_status = "Listening…".into();
+        #[cfg(target_os = "android")]
+        {
+            let pay = serde_json::json!({
+                "target": "speech_send",
+                "lang": if st.prefs.voice_lang.is_empty() { "en-US" } else { st.prefs.voice_lang.as_str() },
+            }).to_string();
+            let _ = crate::android_jni::dispatch_android_cmd("voice_listen", &pay);
+        }
+        #[cfg(not(target_os = "android"))]
+        st.send_rpc(RpcCmd::VoiceListen {
+            target: "speech_send".into(),
+            stt_provider: st.prefs.stt_provider.clone(),
+            stt_model: st.prefs.stt_model.clone(),
+            lang: st.prefs.voice_lang.clone(),
+            sarvam_key: st.prefs.sarvam_key.clone(),
+            seconds: 6,
+        });
+    }
 }
 
 /// Complete composer block: optional quote/chips, two-row rounded card, selector strip, and anchored popovers.
@@ -290,6 +377,8 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                         st.voice_busy = false;
                         st.mic_levels.clear();
                         if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("voice_stop", "{}");
                     }),
             )
             .child(render_dotted_waveform(&s.mic_levels))
@@ -301,6 +390,8 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                         st.voice_busy = false;
                         st.mic_levels.clear();
                         if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("voice_stop", "{}");
                     }),
             )
             .child(
@@ -309,6 +400,8 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                         st.voice_busy = false;
                         st.mic_levels.clear();
                         if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("voice_stop", "{}");
                         send_composer(st, tx);
                     }),
             )
@@ -334,10 +427,7 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                 .on_press(send_composer)
         } else {
             flat_icon_btn("comp-primary", &IC_WAVEFORM, text_col())
-                .on_press(|st: &mut DesktopState| {
-                    st.composer_popover = ComposerPopover::None;
-                    st.send_rpc(RpcCmd::LiveStart);
-                })
+                .on_press(trigger_live_speech)
         };
 
         row().w_full().center_y().gap(6.0)
@@ -353,14 +443,6 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                     }),
             )
             .child(el().grow(1.0))
-            .child(if has_content && !s.live_running {
-                flat_icon_btn("comp-live-inline", &IC_WAVEFORM, text_col()).on_press(|st: &mut DesktopState| {
-                    st.composer_popover = ComposerPopover::None;
-                    st.send_rpc(RpcCmd::LiveStart);
-                })
-            } else {
-                el()
-            })
             .child(flat_icon_btn("comp-mic", &IC_MIC, text_col()).on_press(trigger_dictation))
             .child(right_primary)
     };
@@ -445,9 +527,20 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
             };
         });
 
-    let selector_strip = row().w_full().pt(8.0).px(4.0).center_y().gap(6.0)
+    let is_openui = s.orch.ui_mode == "openui"
+        || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
+    let ui_chip = el().key("comp-ui-mode").role("button").px(8.0).py(4.5).radius(8.0)
+        .fill(if is_openui { surface_alt() } else { surface().alpha(0.0) })
+        .child(lbl_b(if is_openui { "OpenUI" } else { "MD" }, 11.6, if is_openui { accent() } else { muted() }))
+        .on_press(|st: &mut DesktopState| {
+            st.orch.ui_mode = if st.orch.ui_mode == "openui" { "markdown".into() } else { "openui".into() };
+            st.show_toast(if st.orch.ui_mode == "openui" { "UI plugin: OpenUI enabled for chat" } else { "UI mode: pure Markdown" });
+        });
+
+    let selector_strip = row().w_full().flex_wrap().pt(8.0).px(2.0).center_y().gap(4.0)
         .child(proj_chip)
-        .child(el().grow(1.0))
+        .child(ui_chip)
+        .child(el().grow(1.0).min_w(0.0))
         .child(model_pill)
         .child(perm_pill);
 
@@ -455,7 +548,7 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
         + (if has_files { 72.0 } else { 0.0 });
     let up_y = POPOVER_OFFSET_Y + extra_offset;
     let floating = match s.composer_popover {
-        ComposerPopover::AddMenu => Some(el().pin(Some(0.0), None, None, Some(up_y)).child(render_add_menu(s.live_running))),
+        ComposerPopover::AddMenu => Some(el().pin(Some(0.0), None, None, Some(up_y)).child(render_add_menu())),
         ComposerPopover::Model => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_model_popover(s))),
         ComposerPopover::Effort => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_effort_popover(s))),
         ComposerPopover::Project => {

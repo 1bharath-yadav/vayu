@@ -56,7 +56,7 @@ impl SettingsSubTab {
             Self::Voice => &["voice", "audio", "mic", "stt", "tts", "vad", "denoise", "sherpa", "ollama", "sarvam", "language"],
             Self::Live => &["live", "gemini", "duplex", "grid", "coordinate", "thinking", "jpeg", "frame", "ttl", "stream"],
             Self::ApiKeys => &["api", "key", "secret", "gemini", "openai", "sarvam", "token", "env"],
-            Self::Agents => &["agent", "codex", "claude", "opencode", "omp", "agy", "model", "cli", "flags"],
+            Self::Agents => &["agent", "agents", "codex", "claude", "opencode", "omp", "agy", "model", "cli", "flags", "dot", "dots", "memory", "route", "grace", "swarm", "firstmate", "worker", "capacity", "dispatch", "crew", "branch", "worktree"],
             Self::Swarm => &["swarm", "firstmate", "worker", "capacity", "dispatch", "crew", "branch"],
             Self::Device => &["device", "daemon", "endpoint", "socket", "token", "output", "folder", "storage", "cleanup"],
             Self::Safety => &["safety", "gate", "confirm", "strict", "smart", "speed", "warm", "observe", "fullscreen"],
@@ -289,6 +289,9 @@ pub struct UiPrefs {
     pub voice_lang: String,
     pub sarvam_key: String,
     pub theme: String,
+    pub palette_id: String,
+    pub onboarded: bool,
+    pub ambient_sounds: bool,
     pub close_to_tray: bool,
     pub quick_entry_shortcut: String,
     pub dictation_shortcut: String,
@@ -319,6 +322,9 @@ impl Default for UiPrefs {
             voice_lang: "auto".into(),
             sarvam_key: String::new(),
             theme: "system".into(),
+            palette_id: "vayu".into(),
+            onboarded: false,
+            ambient_sounds: true,
             close_to_tray: true,
             quick_entry_shortcut: "Super+Alt+V".into(),
             dictation_shortcut: "Super+Alt+Space".into(),
@@ -328,7 +334,25 @@ impl Default for UiPrefs {
     }
 }
 
+pub fn config_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = crate::android_jni::files_dir() {
+        return dir;
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let h = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+            h.join(".config")
+        })
+}
+
 pub fn default_output_dir() -> String {
+    #[cfg(target_os = "android")]
+    if let Some(dir) = crate::android_jni::files_dir() {
+        return dir.join("Vayu").to_string_lossy().into_owned();
+    }
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".into());
@@ -336,14 +360,7 @@ pub fn default_output_dir() -> String {
 }
 
 pub fn prefs_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let h = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-            h.join(".config")
-        });
-    base.join("vayu").join("ui.json")
+    config_dir().join("vayu").join("ui.json")
 }
 
 impl UiPrefs {

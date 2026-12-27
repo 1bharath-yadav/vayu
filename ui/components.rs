@@ -99,7 +99,7 @@ pub fn page_header(title: impl Into<String>, subtitle: Option<&str>, actions: Ve
     if let Some(sub) = subtitle
         && !sub.is_empty()
     {
-        titles = titles.child(lbl(sub.to_string(), 12.2, muted()));
+        titles = titles.child(lbl(sub.to_string(), 12.2, muted()).wrap());
     }
     let mut hdr = row().w_full().flex_wrap().center_y().gap(10.0).child(titles.min_w(180.0));
     if !actions.is_empty() {
@@ -153,7 +153,7 @@ pub fn settings_row(
     let sub_s = sub.into();
     let mut text_col_el = col().grow(1.0).min_w(170.0).gap(2.0).child(lbl_b(title.into(), 13.5, text_col()));
     if !sub_s.is_empty() {
-        text_col_el = text_col_el.child(lbl(sub_s, 11.5, sub_color));
+        text_col_el = text_col_el.child(lbl(sub_s, 11.5, sub_color).wrap());
     }
     let mut left = row().grow(1.0).min_w(180.0).center_y().gap(12.0);
     if let Some(glyph) = ic {
@@ -245,8 +245,8 @@ pub fn empty_state(ic: &'static Icon, title: impl Into<String>, body: impl Into<
             el().w(44.0).h(44.0).radius(12.0).fill(surface_alt()).center()
                 .child(icon(ic, 20.0).color(muted())),
         )
-        .child(lbl_b(title.into(), 15.0, white()))
-        .child(lbl(body.into(), 12.5, muted()));
+        .child(lbl_b(title.into(), 15.0, white()).wrap())
+        .child(lbl(body.into(), 12.5, muted()).wrap());
     if let Some(act) = action {
         c = c.child(el().pt(6.0).child(act));
     }

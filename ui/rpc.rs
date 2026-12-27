@@ -3,7 +3,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
+#[cfg(all(unix, not(target_os = "android")))]
 use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
@@ -20,7 +22,22 @@ use crate::swarm_view::WorkerNode;
 pub enum RpcCmd {
     Ping,
     SyncAll,
-    SendPrompt { text: String, agent: String, project_id: String, attachments: Vec<AttachmentRef> },
+    SendPrompt { text: String, agent: String, project_id: String, attachments: Vec<AttachmentRef>, dot_id: String, grace_ms: u64, job_id: String, ui_plugin: Option<String> },
+    CancelGrace { job_id: String },
+    ListDots,
+    GetDot(String),
+    CreateDot { id: String, name: String, role: String, agent: String },
+    UpdateDot(Value),
+    DeleteDot(String),
+    BindDotProject { dot_id: String, project_id: String },
+    UnbindDotProject { dot_id: String, project_id: String },
+    DotMemLs { id: String, query: String },
+    DotMemAdd { id: String, text: String, kind: String, pinned: bool },
+    DotMemForget { id: String, mem_id: String },
+    DotMemRebuild(String),
+    GetRouteConfig,
+    SaveRouteConfig { mic_target: String, mic_grace_ms: u64, mic_speak_reply: bool, live_strict_fail_loud: bool },
+    GetServerStatus,
     NewSession { project_id: String },
     SwitchSession(String),
     DeleteSession(String),
@@ -55,7 +72,7 @@ pub enum RpcCmd {
     GetArtifactStorage,
     CleanArtifactStorage,
     ListJobs,
-    ConfirmReply { req_id: String, approved: bool },
+    ConfirmReply { req_id: String, confirm_id: Option<String>, approved: bool },
     VoiceListen { target: String, stt_provider: String, stt_model: String, lang: String, sarvam_key: String, seconds: u32 },
     VoiceSpeak { text: String, tts_provider: String, tts_model: String, tts_voice: String, lang: String, sarvam_key: String },
     GetArtifact(String),
@@ -75,6 +92,9 @@ pub enum RpcCmd {
     StageScreenCapture,
     StageLargeText { text: String, name: Option<String> },
     ListFiles { query: String, project_id: String },
+    PairExchange { code: String },
+    VerifyManualServer,
+    RequestPairCode,
 }
 
 #[derive(Debug, Clone)]
@@ -91,7 +111,12 @@ pub enum UiEvent {
     SwarmConfig(Value),
     LiveConfig { live: Value, keys: Value, running: bool, feature_live_ws: bool },
     LiveTranscript { turn_id: u64, role: String, text: String, is_final: bool },
-    ConfirmRequest { req_id: String, summary: String, reason: String },
+    Dots(Vec<Value>),
+    DotDetail(Value),
+    DotMemList(Vec<Value>),
+    RouteConfig(Value),
+    ServerStatus(Value),
+    ConfirmRequest { req_id: String, summary: String, reason: String, confirm_id: Option<String> },
     ConfirmResolved { req_id: String },
     SystemInfo(Value),
     Readiness(Value),
@@ -100,13 +125,20 @@ pub enum UiEvent {
     DiagnosticsExported(String),
     ArtifactStorage(Value),
     JobsList(Vec<JobItem>),
-    PromptReply { ok: bool, agent: String, text: String, err: String },
+    PromptChunk { text: String },
+    PromptThought { text: String },
+    PromptToolCall { id: String, title: String, status: String },
+    PromptUsage { total_tokens: u64 },
+    PromptReply { ok: bool, canceled: bool, agent: String, text: String, err: String },
+    PairResult { ok: bool, token: String, err: String },
+    ManualVerifyResult { ok: bool, err: String },
+    PairCodeIssued { code: String, expires_in_sec: u64 },
     SessionHistory { session_id: String, title: String, pinned: bool, summary: String, notes: Vec<String>, turns: Vec<(String, String)> },
     SessionExported { markdown: String },
     PreviewCmd { ok: bool, cmd: String, err: String },
     JobUpdate(JobItem),
     FormatsLoaded { ok: bool, data: Value, err: String },
-    VoiceTranscript { target: String, ok: bool, text: String, err: String },
+    VoiceTranscript { target: String, ok: bool, text: String, err: String, keep_listening: bool },
     VoiceSpeakDone { ok: bool, text: String, err: String },
     Toast(String),
     PickedPath { target: String, path: String },
@@ -125,7 +157,7 @@ impl RpcClient {
     }
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn unix_socket_path() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -142,7 +174,7 @@ pub(super) fn rpc_call(endpoint: &str, token: &str, method: &str, params: Value)
     });
     let line = format!("{payload}\n");
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "android")))]
     if (endpoint.starts_with("127.0.0.1:") || endpoint == "local") && unix_socket_path().exists()
         && let Ok(mut s) = std::os::unix::net::UnixStream::connect(unix_socket_path())
     {
@@ -168,6 +200,68 @@ pub(super) fn rpc_call(endpoint: &str, token: &str, method: &str, params: Value)
         return Err("empty response".into());
     }
     parse_rpc_envelope(&resp)
+}
+
+pub(super) fn rpc_call_stream(
+    endpoint: &str,
+    token: &str,
+    method: &str,
+    params: Value,
+    mut on_event: impl FnMut(&str, &Value),
+) -> Result<Value, String> {
+    let payload = json!({
+        "id": "ui",
+        "method": method,
+        "params": params,
+        "token": if token.trim().is_empty() { Value::Null } else { Value::String(token.trim().into()) }
+    });
+    let line = format!("{payload}\n");
+
+    let mut read_stream = |reader: &mut dyn BufRead| -> Result<Value, String> {
+        loop {
+            let mut resp = String::new();
+            let n = reader.read_line(&mut resp).map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("empty response".into());
+            }
+            let trimmed = resp.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let v: Value = serde_json::from_str(trimmed).map_err(|e| e.to_string())?;
+            if let Some(kind) = v.get("event").and_then(Value::as_str) {
+                on_event(kind, &v);
+                continue;
+            }
+            return if v.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                Ok(v.get("result").cloned().unwrap_or(Value::Null))
+            } else {
+                let msg = v.pointer("/error/message").and_then(Value::as_str).unwrap_or("RPC error");
+                Err(msg.to_string())
+            };
+        }
+    };
+
+    #[cfg(all(unix, not(target_os = "android")))]
+    if (endpoint.starts_with("127.0.0.1:") || endpoint == "local") && unix_socket_path().exists()
+        && let Ok(mut s) = std::os::unix::net::UnixStream::connect(unix_socket_path())
+    {
+        let _ = s.set_read_timeout(Some(Duration::from_secs(180)));
+        if s.write_all(line.as_bytes()).is_ok() {
+            let _ = s.flush();
+            let mut br = BufReader::new(s);
+            return read_stream(&mut br);
+        }
+    }
+
+    let addr: SocketAddr = endpoint.trim().parse().map_err(|e| format!("bad endpoint: {e}"))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|e| format!("offline: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(180)));
+    stream.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+    let _ = stream.flush();
+    let mut br = BufReader::new(stream);
+    read_stream(&mut br)
 }
 
 fn parse_rpc_envelope(raw: &str) -> Result<Value, String> {
@@ -206,6 +300,11 @@ pub fn open_external(target: &str) {
     {
         let _ = Command::new("cmd").args(["/C", "start", "", target]).spawn();
     }
+    #[cfg(target_os = "android")]
+    {
+        let payload = json!({ "url": target }).to_string();
+        let _ = crate::android_jni::dispatch_android_cmd("open_external", &payload);
+    }
 }
 
 pub(super) fn pick_native_path(folder: bool) -> Option<String> {
@@ -241,6 +340,12 @@ pub(super) fn pick_native_path(folder: bool) -> Option<String> {
         let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
         (!s.is_empty()).then_some(s)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(target_os = "android")]
+    {
+        let cmd = if folder { "pick_folder" } else { "pick_file" };
+        let _ = crate::android_jni::dispatch_android_cmd(cmd, "{}");
+        None
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
     { let _ = folder; None }
 }

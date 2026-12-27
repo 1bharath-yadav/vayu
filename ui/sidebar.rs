@@ -8,7 +8,8 @@ use crate::icons::{
     IC_ARTIFACTS, IC_CHAT, IC_COMMAND, IC_FOLDER, IC_NEW, IC_PIN, IC_PLUGINS, IC_SEARCH,
     IC_SETTINGS,
 };
-use crate::models::{ActiveTab, SessionItem};
+use crate::models::{ActiveTab, SessionItem, SettingsSubTab};
+use crate::platform_ui::UiContext;
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
@@ -16,24 +17,29 @@ use crate::theme::{
     search_bg, status_dot, surface_alt, text_col, white,
 };
 
-fn nav_row(key: &str, ic: &'static Icon, label: &str, active: bool, target: ActiveTab) -> El {
+fn nav_row(key: &str, ic: &'static Icon, label: &str, active: bool, target: ActiveTab, ui_ctx: UiContext) -> El {
     let fg = if active { white() } else { nav_inactive() };
+    let close_on_tap = ui_ctx.metrics.use_single_pane_settings;
+    let h = if ui_ctx.metrics.use_single_pane_settings { ui_ctx.metrics.min_tap_height } else { 36.0 };
     row()
         .key(key.to_string())
         .role("button")
         .w_full()
-        .h(36.0)
+        .h(h)
         .px(10.0)
         .gap(10.0)
         .radius(8.0)
         .fill(if active { surface_alt() } else { drawer_bg() })
         .center_y()
         .child(icon(ic, 16.5).color(fg))
-        .child(lbl_b(label, 13.2, if active { white() } else { text_col() }))
+        .child(lbl_b(label, if close_on_tap { 14.5 } else { 13.2 }, if active { white() } else { text_col() }))
         .on_press(move |s: &mut DesktopState| {
             s.active_tab = target.clone();
+            if close_on_tap {
+                s.sidebar_open = false;
+            }
             if matches!(target, ActiveTab::Settings) {
-                s.settings_tab = crate::models::SettingsSubTab::Appearance;
+                s.settings_tab = if close_on_tap { SettingsSubTab::Home } else { SettingsSubTab::Appearance };
             }
             if matches!(target, ActiveTab::Artifacts) {
                 if s.artifacts.is_empty() {
@@ -104,7 +110,8 @@ fn session_row(s: &DesktopState, sess: &SessionItem) -> El {
         })
 }
 
-pub fn render_sidebar(s: &DesktopState) -> El {
+pub fn render_sidebar(s: &DesktopState, ui_ctx: UiContext) -> El {
+    let single = ui_ctx.metrics.use_single_pane_settings;
     let q = s.search_input.text.trim().to_lowercase();
     let matches: Vec<&SessionItem> = s
         .sessions
@@ -164,23 +171,28 @@ pub fn render_sidebar(s: &DesktopState) -> El {
                 }),
         );
 
-    let quick_jump = row()
+    let mut quick_jump = row()
         .key("sb-palette")
         .role("button")
         .w_full()
-        .h(32.0)
+        .h(if single { 44.0 } else { 32.0 })
         .px(10.0)
         .gap(7.0)
         .radius(8.0)
         .fill(surface_alt())
         .center_y()
         .child(icon(&IC_COMMAND, 13.5).color(muted()))
-        .child(lbl("Quick jump…", 12.0, muted()).grow(1.0))
-        .child(lbl_b("Ctrl+K", 10.2, muted()))
-        .on_press(|st: &mut DesktopState| {
-            st.palette_open = true;
-            st.palette_query.clear();
-        });
+        .child(lbl("Quick jump…", if single { 13.5 } else { 12.0 }, muted()).grow(1.0));
+    if ui_ctx.metrics.show_shortcut_hints {
+        quick_jump = quick_jump.child(lbl_b("Ctrl+K", 10.2, muted()));
+    }
+    let quick_jump = quick_jump.on_press(move |st: &mut DesktopState| {
+        st.palette_open = true;
+        st.palette_query.clear();
+        if single {
+            st.sidebar_open = false;
+        }
+    });
 
     // Flush right hairline only — no 4-sided box border double-seam.
     row()
@@ -201,10 +213,13 @@ pub fn render_sidebar(s: &DesktopState) -> El {
                         .gap(8.0)
                         .child(lbl_b("Vayu", 18.0, white()).grow(1.0))
                         .child(
-                            icon_btn("sb-new-chat", &IC_NEW, 32.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                            icon_btn("sb-new-chat", &IC_NEW, if single { 40.0 } else { 32.0 }, surface_alt(), text_col()).on_press(move |st: &mut DesktopState| {
                                 st.clear_active_session();
                                 st.active_tab = ActiveTab::Chat;
                                 st.chat_mode = "chat".into();
+                                if single {
+                                    st.sidebar_open = false;
+                                }
                                 st.send_rpc(RpcCmd::NewSession { project_id: st.active_project_id.clone() });
                             }),
                         ),
@@ -215,10 +230,10 @@ pub fn render_sidebar(s: &DesktopState) -> El {
                     col()
                         .w_full()
                         .gap(2.0)
-                        .child(nav_row("nav-chat", &IC_CHAT, "Chat", s.active_tab == ActiveTab::Chat, ActiveTab::Chat))
-                        .child(nav_row("nav-proj", &IC_FOLDER, "Projects", s.active_tab == ActiveTab::Projects, ActiveTab::Projects))
-                        .child(nav_row("nav-plug", &IC_PLUGINS, "Plugins", s.active_tab == ActiveTab::Plugins, ActiveTab::Plugins))
-                        .child(nav_row("nav-art", &IC_ARTIFACTS, "Artifacts", s.active_tab == ActiveTab::Artifacts, ActiveTab::Artifacts)),
+                        .child(nav_row("nav-chat", &IC_CHAT, "Chat", s.active_tab == ActiveTab::Chat, ActiveTab::Chat, ui_ctx))
+                        .child(nav_row("nav-proj", &IC_FOLDER, "Projects", s.active_tab == ActiveTab::Projects, ActiveTab::Projects, ui_ctx))
+                        .child(nav_row("nav-plug", &IC_PLUGINS, "Plugins", s.active_tab == ActiveTab::Plugins, ActiveTab::Plugins, ui_ctx))
+                        .child(nav_row("nav-art", &IC_ARTIFACTS, "Artifacts", s.active_tab == ActiveTab::Artifacts, ActiveTab::Artifacts, ui_ctx)),
                 )
                 .child(el().w_full().h(1.0).fill(divider()))
                 .child(
@@ -236,18 +251,23 @@ pub fn render_sidebar(s: &DesktopState) -> El {
                         .key("nav-settings")
                         .role("button")
                         .w_full()
-                        .h(38.0)
+                        .h(if single { ui_ctx.metrics.min_tap_height } else { 38.0 })
                         .px(10.0)
                         .gap(10.0)
                         .radius(8.0)
                         .fill(if s.active_tab == ActiveTab::Settings { surface_alt() } else { drawer_bg() })
                         .center_y()
                         .child(icon(&IC_SETTINGS, 16.5).color(if s.active_tab == ActiveTab::Settings { white() } else { nav_inactive() }))
-                        .child(lbl_b("Settings", 13.2, text_col()).grow(1.0))
+                        .child(lbl_b("Settings", if single { 14.5 } else { 13.2 }, text_col()).grow(1.0))
                         .child(status_dot(if s.online { green() } else { red() }, 8.0))
-                        .on_press(|st: &mut DesktopState| {
+                        .on_press(move |st: &mut DesktopState| {
                             st.active_tab = ActiveTab::Settings;
-                            st.settings_tab = crate::models::SettingsSubTab::Appearance;
+                            if single {
+                                st.sidebar_open = false;
+                                st.settings_tab = SettingsSubTab::Home;
+                            } else {
+                                st.settings_tab = SettingsSubTab::Appearance;
+                            }
                         }),
                 ),
         )

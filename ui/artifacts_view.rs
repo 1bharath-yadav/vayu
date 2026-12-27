@@ -9,12 +9,12 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row, text_input};
 use serde_json::Value;
 
 use crate::components::{
-    PAGE_PAD, confirm_pill, content_rail, empty_state, group_heading, page_header,
-    segmented_groove, segmented_item, settings_group, settings_row, status_badge, tone_ok,
-    tone_warn,
+    PAGE_PAD, confirm_pill, content_rail, empty_state, group_heading,
+    settings_group, settings_row, status_badge, tone_ok, tone_warn,
 };
 use crate::icons::{IC_ARTIFACTS, IC_GRID, IC_LIST, IC_SEARCH};
 use crate::models::{ActiveTab, ArtifactItem, JobItem};
+use crate::platform_ui::{UiContext, WindowSizeClass};
 use crate::rpc::{RpcCmd, open_external};
 use crate::state::DesktopState;
 use crate::theme::{
@@ -24,16 +24,32 @@ use crate::theme::{
     tab_chip,
 };
 
-fn render_gallery(s: &DesktopState) -> El {
+fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
+    let compact = ui_ctx.size_class == WindowSizeClass::Compact;
     let q = s.artifact_search.text.trim().to_lowercase();
     let cats = ["all", "Inference", "DevStack", "Media", "Audio", "Utility"];
-    let cat_seg = segmented_groove(
-        cats.into_iter().map(|c| {
-            let cs = c.to_string();
-            segmented_item(format!("art-cat-{c}"), if c == "all" { "All" } else { c }, s.artifact_cat == c)
-                .on_press(move |st: &mut DesktopState| { st.artifact_cat = cs.clone(); })
-        }).collect(),
-    );
+    let mut cat_seg = row().w_full().flex_wrap().center_y().gap(6.0);
+    for c in cats {
+        let cs = c.to_string();
+        let active = s.artifact_cat == c;
+        let label = if c == "all" { "All" } else { c };
+        cat_seg = cat_seg.child(
+            el().key(format!("art-cat-{c}"))
+                .role("button")
+                .px(13.0)
+                .py(6.5)
+                .radius(999.0)
+                .fill(if active { white() } else { surface() })
+                .border(1.0, if active { white() } else { divider() })
+                .center()
+                .child(if active {
+                    crate::theme::lbl_b(label, 12.0, ink())
+                } else {
+                    crate::theme::lbl(label, 12.0, muted())
+                })
+                .on_press(move |st: &mut DesktopState| { st.artifact_cat = cs.clone(); }),
+        );
+    }
 
     let items: Vec<&ArtifactItem> = s
         .artifacts
@@ -43,22 +59,34 @@ fn render_gallery(s: &DesktopState) -> El {
         .collect();
 
     let mut body = col().w_full().gap(16.0);
-    body = body.child(page_header(
-        "Artifacts",
-        Some("Interactive local tool studios and Inference engines"),
-        vec![
+    let actions = row().flex_wrap().center_y().gap(8.0)
+        .child(
             icon_btn("art-view-mode", if s.artifact_grid { &IC_LIST } else { &IC_GRID }, 34.0, surface_alt(), text_col())
                 .on_press(|st: &mut DesktopState| { st.artifact_grid = !st.artifact_grid; }),
+        )
+        .child(
             secondary_pill("art-import-btn", "Import", text_col())
                 .on_press(|st: &mut DesktopState| { st.import_open = !st.import_open; }),
-            primary_pill("art-make-btn", "Make your own")
+        )
+        .child(
+            primary_pill("art-make-btn", if compact { "Create" } else { "Make your own" })
                 .on_press(|st: &mut DesktopState| {
                     st.composer = rune::TextEdit::new("Create a Vayu artifact JSON manifest (concepts, presets, parameterized argv[] actions) for: ");
                     st.active_tab = ActiveTab::Chat;
                     st.chat_mode = "chat".into();
                 }),
-        ],
-    ));
+        );
+    body = body.child(
+        row().w_full().flex_wrap().center_y().gap(10.0)
+            .child(
+                row().center_y().gap(10.0).grow(1.0).min_w(140.0)
+                    .child(icon_btn("art-gal-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                        st.active_tab = ActiveTab::Chat;
+                    }))
+                    .child(crate::theme::lbl_b("Artifacts", 22.0, white())),
+            )
+            .child(actions),
+    );
 
     if s.import_open {
         body = body.child(
@@ -68,7 +96,7 @@ fn render_gallery(s: &DesktopState) -> El {
                     .on_edit(|st: &mut DesktopState| &mut st.import_manifest))
                 .child(multiline_input(&s.import_html, "art-imp-h", "ui.html", "Optional ui.html calling window.vayu.invoke(action, params)")
                     .on_edit(|st: &mut DesktopState| &mut st.import_html))
-                .child(crate::theme::lbl("Only import bundles you trust. Review required binaries in Deps before installing.", 11.0, amber()))
+                .child(crate::theme::lbl("Only import bundles you trust. Review required binaries in Deps before installing.", 11.0, amber()).wrap())
                 .child(row().gap(8.0)
                     .child(secondary_pill("art-imp-cancel", "Cancel", muted()).on_press(|st: &mut DesktopState| { st.import_open = false; }))
                     .child(primary_pill("art-imp-go", "Import").on_press(|st: &mut DesktopState| {
@@ -103,21 +131,33 @@ fn render_gallery(s: &DesktopState) -> El {
             "Connect daemon or import an artifact manifest JSON bundle.",
             None,
         ));
-    } else if s.artifact_grid {
+    } else if s.artifact_grid && !compact {
         let mut r = row().w_full().gap(10.0);
         for (idx, a) in items.iter().enumerate() {
             let aid = a.id.clone();
             r = r.child(
-                col().key(format!("ag-{aid}")).role("button").grow(1.0).min_w(220.0).padding(14.0).radius(14.0)
+                col().key(format!("ag-{aid}")).role("button").grow(1.0).min_w(0.0).padding(14.0).radius(14.0)
                     .fill(surface()).border(1.0, divider()).gap(6.0)
                     .child(status_badge(if a.has_html { "HTML" } else { &a.category }, accent(), tone_warn()))
-                    .child(crate::theme::lbl_b(a.name.clone(), 14.0, white()))
-                    .child(crate::theme::lbl(a.description.clone(), 11.8, muted()))
+                    .child(crate::theme::lbl_b(a.name.clone(), 14.0, white()).wrap())
+                    .child(crate::theme::lbl(a.description.clone(), 11.8, muted()).wrap())
                     .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
             );
             if idx % 2 == 1 { body = body.child(r); r = row().w_full().gap(10.0); }
         }
         if items.len() % 2 == 1 { body = body.child(r.child(el().grow(1.0))); }
+    } else if s.artifact_grid {
+        for a in items {
+            let aid = a.id.clone();
+            body = body.child(
+                col().key(format!("ag-{aid}")).role("button").w_full().min_w(0.0).padding(14.0).radius(14.0)
+                    .fill(surface()).border(1.0, divider()).gap(6.0)
+                    .child(status_badge(if a.has_html { "HTML" } else { &a.category }, accent(), tone_warn()))
+                    .child(crate::theme::lbl_b(a.name.clone(), 14.5, white()).wrap())
+                    .child(crate::theme::lbl(a.description.clone(), 12.0, muted()).wrap())
+                    .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
+            );
+        }
     } else {
         let rows: Vec<El> = items.into_iter().map(|a| {
             let aid = a.id.clone();
@@ -230,7 +270,7 @@ pub(super) fn render_showcase(s: &DesktopState, art: &ArtifactItem) -> El {
             })
             .child(secondary_pill("art-deps-btn", "Deps", text_col()).on_press(|st: &mut DesktopState| { st.deps_open = !st.deps_open; })),
     );
-    body = body.child(crate::theme::lbl(art.description.clone(), 13.0, muted()));
+    body = body.child(crate::theme::lbl(art.description.clone(), 13.0, muted()).wrap());
     if s.deps_open { body = body.child(render_deps_card(s, art)); }
 
     for c in art.concepts() {
@@ -239,15 +279,15 @@ pub(super) fn render_showcase(s: &DesktopState, art: &ArtifactItem) -> El {
         let desc = c.get("description").and_then(Value::as_str).unwrap_or("").to_string();
         let pcount = c.get("presets").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
         body = body.child(
-            row().key(format!("concept-{cid}")).role("button").w_full().padding(16.0).radius(16.0)
-                .fill(surface()).border(1.0, border()).center_y().gap(12.0)
+            col().key(format!("concept-{cid}")).role("button").w_full().min_w(0.0).padding(15.0).radius(16.0)
+                .fill(surface()).border(1.0, border()).gap(6.0)
                 .child(
-                    col().grow(1.0).gap(3.0)
-                        .child(crate::theme::lbl_b(lbl, 16.0, white()))
-                        .child(crate::theme::lbl(desc, 12.5, muted())),
+                    row().w_full().center_y().gap(8.0)
+                        .child(crate::theme::lbl_b(lbl, 15.5, white()).grow(1.0).min_w(0.0).wrap())
+                        .child(pill_badge(format!("{pcount} presets"), accent(), surface_alt()))
+                        .child(icon(&IC_CHEVRON, 15.0).color(muted())),
                 )
-                .child(pill_badge(format!("{pcount} presets"), accent(), surface_alt()))
-                .child(icon(&IC_CHEVRON, 16.0).color(muted()))
+                .child(crate::theme::lbl(desc, 12.2, muted()).wrap())
                 .on_press(move |st: &mut DesktopState| st.open_concept(&cid)),
         );
     }
@@ -364,8 +404,8 @@ pub(super) fn render_formats_card(s: &DesktopState, art_id: &str) -> El {
 
 use crate::artifact_runner::render_runner;
 
-pub fn render_artifacts_view(s: &DesktopState) -> El {
-    let Some(art) = s.selected_artifact() else { return render_gallery(s); };
+pub fn render_artifacts_view(s: &DesktopState, ui_ctx: UiContext) -> El {
+    let Some(art) = s.selected_artifact() else { return render_gallery(s, ui_ctx); };
     if !art.concepts().is_empty() && s.selected_concept_id.is_empty() {
         render_showcase(s, art)
     } else {

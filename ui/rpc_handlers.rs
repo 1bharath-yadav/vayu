@@ -9,9 +9,12 @@ use crate::models::{
     AttachmentRef, parse_artifacts, parse_catalog, parse_job, parse_projects, parse_sessions,
     parse_skills, parse_workers,
 };
-use crate::rpc::{RpcCmd, UiEvent, pick_native_path, rpc_call};
+use crate::rpc::{RpcCmd, UiEvent, pick_native_path, rpc_call, rpc_call_stream};
 
 pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
+    let Some(cmd) = crate::rpc_dots::handle_dot_cmd(ep, tok, cmd, ev_tx) else {
+        return;
+    };
     match cmd {
         RpcCmd::Ping => match rpc_call(ep, tok, "state", json!({})) {
             Ok(res) => {
@@ -58,25 +61,61 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             if let Ok(r) = rpc_call(ep, tok, "artifact_storage", json!({})) {
                 let _ = ev_tx.send(UiEvent::ArtifactStorage(r));
             }
+            if let Ok(r) = rpc_call(ep, tok, "list_dots", json!({})) {
+                let dots = r.get("dots").and_then(Value::as_array).cloned().unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::Dots(dots));
+            }
+            if let Ok(r) = rpc_call(ep, tok, "server_status", json!({})) {
+                let _ = ev_tx.send(UiEvent::ServerStatus(r));
+            }
             if let Ok(r) = rpc_call(ep, tok, "list_jobs", json!({})) {
                 let jobs = r.get("jobs").and_then(Value::as_array)
                     .map(|a| a.iter().map(parse_job).collect()).unwrap_or_default();
                 let _ = ev_tx.send(UiEvent::JobsList(jobs));
             }
         }
-        RpcCmd::SendPrompt { text, agent, project_id, attachments } => {
-            let mut p = json!({ "prompt": text });
+        RpcCmd::SendPrompt { text, agent, project_id, attachments, dot_id, grace_ms, job_id, ui_plugin } => {
+            let mut p = json!({ "prompt": text, "stream": true });
             if !agent.is_empty() { p["agent"] = json!(agent); }
             if !project_id.is_empty() { p["project_id"] = json!(project_id); }
             if !attachments.is_empty() { p["attachments"] = json!(attachments); }
-            match rpc_call(ep, tok, "prompt", p) {
+            if !dot_id.is_empty() { p["dot_id"] = json!(dot_id); }
+            if grace_ms > 0 { p["grace_ms"] = json!(grace_ms); }
+            if !job_id.is_empty() { p["job_id"] = json!(job_id); }
+            if let Some(up) = ui_plugin.filter(|s| !s.is_empty()) { p["ui_plugin"] = json!(up); }
+            let tx_ev = ev_tx.clone();
+            match rpc_call_stream(ep, tok, "prompt", p, move |kind, v| match kind {
+                "chunk" => {
+                    if let Some(txt) = v.get("text").and_then(Value::as_str) {
+                        let _ = tx_ev.send(UiEvent::PromptChunk { text: txt.to_string() });
+                    }
+                }
+                "thought" => {
+                    if let Some(txt) = v.get("text").and_then(Value::as_str) {
+                        let _ = tx_ev.send(UiEvent::PromptThought { text: txt.to_string() });
+                    }
+                }
+                "tool_call" => {
+                    let id = v.get("tool_id").and_then(Value::as_str).unwrap_or("tool").to_string();
+                    let title = v.get("title").and_then(Value::as_str).unwrap_or("tool").to_string();
+                    let status = v.get("status").and_then(Value::as_str).unwrap_or("running").to_string();
+                    let _ = tx_ev.send(UiEvent::PromptToolCall { id, title, status });
+                }
+                "usage" => {
+                    if let Some(total) = v.get("total_tokens").and_then(Value::as_u64) {
+                        let _ = tx_ev.send(UiEvent::PromptUsage { total_tokens: total });
+                    }
+                }
+                _ => {}
+            }) {
                 Ok(r) => {
+                    let canceled = r.get("canceled").and_then(Value::as_bool).unwrap_or(false);
                     let reply = r.get("reply").and_then(Value::as_str).unwrap_or("").to_string();
                     let ag = r.get("agent").and_then(Value::as_str).unwrap_or(&agent).to_string();
-                    let _ = ev_tx.send(UiEvent::PromptReply { ok: true, agent: ag, text: reply, err: String::new() });
+                    let _ = ev_tx.send(UiEvent::PromptReply { ok: true, canceled, agent: ag, text: reply, err: String::new() });
                 }
                 Err(e) => {
-                    let _ = ev_tx.send(UiEvent::PromptReply { ok: false, agent, text: String::new(), err: e });
+                    let _ = ev_tx.send(UiEvent::PromptReply { ok: false, canceled: false, agent, text: String::new(), err: e });
                 }
             }
             if let Ok(r) = rpc_call(ep, tok, "list_sessions", json!({})) { let _ = ev_tx.send(UiEvent::Sessions(parse_sessions(&r))); }
@@ -251,20 +290,37 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             }
         }
         RpcCmd::VoiceListen { target, stt_provider, stt_model, lang, sarvam_key, seconds } => {
+            #[cfg(target_os = "android")]
+            if stt_provider.is_empty() || matches!(stt_provider.to_ascii_lowercase().as_str(), "android" | "termux") {
+                let pay = json!({ "target": target, "lang": lang }).to_string();
+                if !crate::android_jni::dispatch_android_cmd("voice_listen", &pay) {
+                    let _ = ev_tx.send(UiEvent::VoiceTranscript { target, ok: false, text: String::new(), err: "Android voice bridge unavailable".into(), keep_listening: false });
+                }
+                return;
+            }
             let mut p = json!({ "record": true, "seconds": seconds, "stt_provider": stt_provider, "lang": lang });
             if !stt_model.trim().is_empty() { p["stt_model"] = json!(stt_model.trim()); }
             if !sarvam_key.trim().is_empty() { p["sarvam_key"] = json!(sarvam_key.trim()); }
             match rpc_call(ep, tok, "listen", p) {
                 Ok(r) => {
                     let txt = r.get("transcript").or_else(|| r.get("text")).and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let _ = ev_tx.send(UiEvent::VoiceTranscript { target, ok: true, text: txt, err: String::new() });
+                    let keep = matches!(target.as_str(), "composer" | "speech_send");
+                    let _ = ev_tx.send(UiEvent::VoiceTranscript { target, ok: true, text: txt, err: String::new(), keep_listening: keep });
                 }
                 Err(e) => {
-                    let _ = ev_tx.send(UiEvent::VoiceTranscript { target, ok: false, text: String::new(), err: e });
+                    let _ = ev_tx.send(UiEvent::VoiceTranscript { target, ok: false, text: String::new(), err: e, keep_listening: false });
                 }
             }
         }
         RpcCmd::VoiceSpeak { text, tts_provider, tts_model, tts_voice, lang, sarvam_key } => {
+            #[cfg(target_os = "android")]
+            if tts_provider.is_empty() || matches!(tts_provider.to_ascii_lowercase().as_str(), "android" | "termux") {
+                let pay = json!({ "text": text, "tts_provider": tts_provider, "lang": lang }).to_string();
+                let ok = crate::android_jni::dispatch_android_cmd("voice_speak", &pay);
+                let err = if ok { String::new() } else { "Android TTS bridge unavailable".into() };
+                let _ = ev_tx.send(UiEvent::VoiceSpeakDone { ok, text: if ok { text } else { String::new() }, err });
+                return;
+            }
             let mut p = json!({ "text": text, "tts_provider": tts_provider, "lang": lang });
             if !tts_model.trim().is_empty() { p["tts_model"] = json!(tts_model.trim()); }
             if !tts_voice.trim().is_empty() { p["tts_voice"] = json!(tts_voice.trim()); }
@@ -504,8 +560,10 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::JobsList(jobs));
             }
         }
-        RpcCmd::ConfirmReply { req_id, approved } => {
-            let _ = rpc_call(ep, tok, "confirm_reply", json!({ "req_id": req_id, "approved": approved }));
+        RpcCmd::ConfirmReply { req_id, confirm_id, approved } => {
+            let mut p = json!({ "req_id": req_id, "approved": approved, "device_id": "desktop" });
+            if let Some(cid) = confirm_id { p["confirm_id"] = json!(cid); }
+            let _ = rpc_call(ep, tok, "confirm_reply", p);
             let _ = ev_tx.send(UiEvent::ConfirmResolved { req_id });
         }
         RpcCmd::PickFile { target } => {
@@ -561,6 +619,34 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::MentionFiles(files));
             }
         }
+        RpcCmd::PairExchange { code } => match rpc_call(ep, tok, "pair_exchange", json!({ "code": code })) {
+            Ok(r) => {
+                let token = r.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+                let _ = ev_tx.send(UiEvent::PairResult { ok: !token.is_empty(), token, err: String::new() });
+            }
+            Err(e) => {
+                let _ = ev_tx.send(UiEvent::PairResult { ok: false, token: String::new(), err: e });
+            }
+        },
+        RpcCmd::VerifyManualServer => match rpc_call(ep, tok, "ping", json!({})) {
+            Ok(_) => {
+                let _ = ev_tx.send(UiEvent::ManualVerifyResult { ok: true, err: String::new() });
+            }
+            Err(e) => {
+                let _ = ev_tx.send(UiEvent::ManualVerifyResult { ok: false, err: e });
+            }
+        },
+        RpcCmd::RequestPairCode => match rpc_call(ep, tok, "pair_code", json!({})) {
+            Ok(r) => {
+                let code = r.get("code").and_then(Value::as_str).unwrap_or("").to_string();
+                let exp = r.get("expires_in_sec").and_then(Value::as_u64).unwrap_or(300);
+                let _ = ev_tx.send(UiEvent::PairCodeIssued { code, expires_in_sec: exp });
+            }
+            Err(e) => {
+                let _ = ev_tx.send(UiEvent::Toast(format!("Pairing code error: {e}")));
+            }
+        },
+        _ => {}
     }
 }
 

@@ -26,12 +26,14 @@ pub struct DesktopState {
     pub status_note: String,
     pub voice_state: String,
     pub hud_hidden: bool,
+    pub bubble_active: bool,
     pub active_tab: ActiveTab,
     pub settings_tab: SettingsSubTab,
     pub sidebar_open: bool,
     pub search_input: TextEdit,
     pub toast: String,
     pub toast_until: f64,
+    pub overlays: crate::ui_overlays::UiOverlays,
 
     // Chat & Swarm
     pub chat_mode: String, // "chat" | "swarm"
@@ -46,6 +48,11 @@ pub struct DesktopState {
     pub staging_count: usize,
     pub pending_attachments: Vec<AttachmentRef>,
     pub prompt_busy: bool,
+    pub prompt_started_at: f64,
+    pub live_tools: Vec<(String, String, String)>,
+    pub live_thought: String,
+    pub live_usage_tok: u64,
+    pub last_msg_usage_tok: u64,
     pub voice_busy: bool,
     pub speak_next_reply: bool,
     pub mic_levels: Vec<f32>,
@@ -144,7 +151,12 @@ pub struct DesktopState {
     pub artifact_storage: Value,
     pub jobs_list: Vec<JobItem>,
     pub proj_edit_id: Option<String>,
-    pub pending_confirm: Option<(String, String, String)>, // (req_id, summary, reason)
+    pub dots: Vec<Value>,
+    pub active_dot_id: String,
+    pub pending_grace: Option<(String, String, String)>, // (job_id, target, text)
+    pub server_status: Value,
+    pub orch: crate::settings_orchestration::OrchestrationState,
+    pub pending_confirm: Option<(String, String, String, Option<String>)>, // (req_id, summary, reason, confirm_id)
     pub confirm_state: crate::components::ConfirmState,
     pub palette_open: bool,
     pub palette_query: TextEdit,
@@ -170,12 +182,14 @@ impl DesktopState {
             status_note: "Connecting…".into(),
             voice_state: "IDLE".into(),
             hud_hidden: false,
+            bubble_active: false,
             active_tab: ActiveTab::Chat,
             settings_tab: SettingsSubTab::Home,
             sidebar_open: true,
             search_input: TextEdit::new(""),
             toast: String::new(),
             toast_until: 0.0,
+            overlays: crate::ui_overlays::UiOverlays::default(),
             chat_mode: "chat".into(),
             messages: Vec::new(),
             composer: TextEdit::new(""),
@@ -188,6 +202,11 @@ impl DesktopState {
             staging_count: 0,
             pending_attachments: Vec::new(),
             prompt_busy: false,
+            prompt_started_at: 0.0,
+            live_tools: Vec::new(),
+            live_thought: String::new(),
+            live_usage_tok: 0,
+            last_msg_usage_tok: 0,
             voice_busy: false,
             speak_next_reply: false,
             mic_levels: Vec::new(),
@@ -295,6 +314,11 @@ impl DesktopState {
             artifact_storage: json!({}),
             jobs_list: Vec::new(),
             proj_edit_id: None,
+            dots: Vec::new(),
+            active_dot_id: "firstmate".into(),
+            pending_grace: None,
+            server_status: json!({}),
+            orch: crate::settings_orchestration::OrchestrationState::default(),
             pending_confirm: None,
             confirm_state: crate::components::ConfirmState::default(),
             palette_open: false,
@@ -306,9 +330,10 @@ impl DesktopState {
     pub fn sync_agent_edits(&mut self) {
         let obj = self.agent_configs.get(&self.selected_agent_cfg).and_then(Value::as_object);
         let keys = [
-            "model", "fallback_model", "profile", "service_tier", "tools", "max_time",
-            "max_cost", "max_budget_usd", "session_dir", "print_timeout", "project",
-            "agent", "cwd", "append_system_prompt", "extra_args", "add_dirs",
+            "model", "fallback_model", "profile", "service_tier", "tools", "allowed_tools",
+            "disallowed_tools", "local_provider", "max_time", "max_cost", "max_budget_usd",
+            "session_dir", "print_timeout", "project", "agent", "cwd", "append_system_prompt",
+            "extra_args", "add_dirs",
         ];
         self.agent_edits.clear();
         for k in keys {
@@ -400,7 +425,7 @@ impl DesktopState {
         let Some(m) = entry.as_object_mut() else { return; };
         for (k, ed) in &self.agent_edits {
             let txt = ed.text.trim();
-            if matches!(k.as_str(), "extra_args" | "add_dirs") {
+            if matches!(k.as_str(), "extra_args" | "add_dirs" | "allowed_tools" | "disallowed_tools") {
                 let list: Vec<Value> = txt.split(|c: char| c.is_whitespace() || c == ',')
                     .filter(|s| !s.is_empty()).map(|s| Value::String(s.to_string())).collect();
                 m.insert(k.clone(), Value::Array(list));
@@ -445,8 +470,10 @@ impl DesktopState {
     }
 
     pub fn show_toast(&mut self, msg: impl Into<String>) {
-        self.toast = msg.into();
-        self.toast_until = self.now + 2.8;
+        let s = msg.into();
+        self.toast = s.clone();
+        self.toast_until = self.now + 3.2;
+        self.overlays.push_toast(s, self.now);
     }
 
     pub fn selected_artifact(&self) -> Option<&ArtifactItem> {
