@@ -44,7 +44,7 @@ Every daemon shares the same core RPC surface (see `BUBBLE_ALLOWLIST_METHODS` in
 | **Swarm Visualization & Config** (Firstmate-style crew) | **Full UI** (`vayu-ui` Chat/Swarm toggle + HUD overlay pulses) | **UI** (`vayu-ui` constellation; backend swarm TBD) | **Full UI** (Chat/Swarm toggle, interactive orbit, click-to-open session, config tab) |
 | **Artifacts Backend** (Concept Schema v2, custom presets, `jobs.json` persistence, storage cleanup) | **Yes** (CLI / RPC) | **Yes** (CLI / RPC) | **Yes** (CLI / RPC + Full UI) |
 | **Loopback HTTP + SSE Server** (`127.0.0.1:7881`, 128-bit boot token, multi-asset, CSP) | **Yes** (Chrome `--app=` launcher) | **Yes** (system browser launcher) | **Yes** (System WebView **and** Chrome fallback) |
-| **Artifacts Runner UI** (Showcase → Runner, concept drawer `◫`, Preview/Run/Automate, saved presets, animations) | **Full UI** (`vayu-ui` Rune + browser for HTML artifacts) | **Full UI** (`vayu-ui` Rune + browser for HTML artifacts) | **Full UI** (`ArtifactsView` / `ArtifactRunnerView` / `ArtifactJobCard` / `ArtifactWebView`) |
+| **Artifacts Runner UI** (Showcase → Runner, concept drawer `◫`, Preview/Run/Automate, saved presets, animations) | **Full UI** (`vayu-ui` Rune + browser for HTML artifacts) | **Full UI** (`vayu-ui` Rune + browser for HTML artifacts) | **Full UI** (shared Rune `ui/artifacts_view.rs` + `WebViewActivity.kt`) |
 | **Direct Output Folder & Rename Templates** (`output_dir` on single & batch jobs, no hidden `/tmp` when chosen) | **Full UI** (`~/Downloads/Vayu` default + `zenity`/`kdialog` picker) | **Full UI** (`%USERPROFILE%\Downloads\Vayu` + PowerShell picker) | **Full UI** (persisted default `/storage/emulated/0/Download/Vayu`, `Folder` picker, `{stem}_{preset}.{ext}`) |
 | **Built-in Artifact `ffmpeg-studio`** (6 concepts, `share_accept: video/*, audio/*`) | Yes (`ffmpeg`) | Yes (`ffmpeg`) | **Yes** (`pkg install ffmpeg`) |
 | **Built-in Artifact `audio-cleaner`** (GTCRN `sherpa-onnx-offline-denoiser` v1.13.8 + `ffmpeg`, `share_accept: audio/*`) | Yes (if bins present) | Partial (see dep install note) | **Yes** (prebuilt Termux binary + 536 KB `gtcrn_simple.onnx`) |
@@ -68,7 +68,7 @@ Every daemon shares the same core RPC surface (see `BUBBLE_ALLOWLIST_METHODS` in
 | **SHA256 verification** | Yes | Yes | Yes |
 | **Optional helpers** | Standard system pkg | Manual (`winget`/`choco`/etc.) | `--with-api`, `--with-tesseract`, `--with-uv` |
 | **Daemon supervision** | **`vayu.service`** (`/usr/lib/systemd/user/`, packaged in AUR & `.deb`) | Manual / Task Scheduler | **`termux-services` (`runit` / `sv`)** auto-configured (`--no-service` skips) |
-| **GUI app distribution** | `vayu-ui` binary | Planned | Signed APK (`dev.vayu.bubble`, `1.2M`, `VayuFileProvider`) |
+| **GUI app distribution** | `vayu-ui` binary | Planned | Signed Rune APK (`dev.vayu.bubble`, `25M` `arm64-v8a`, `libvayu_ui.so`) |
 
 ---
 

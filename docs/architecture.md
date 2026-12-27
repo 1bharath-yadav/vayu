@@ -12,7 +12,7 @@
 1. **Single unified Rust backend** with thin, compile-time-gated platform adapters (`PlatformBackend` trait) — no Python runtime, no duplicate `windows` or `ashpd` dependency trees, pure MIT/Apache-2.0 crates.
 2. **Different UI per surface:**
    - **Desktop (Linux / Windows):** GPU-rendered overlay via `anomalyco/rune` (pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), transparent click-through always-on-top surface (`wlr-layer-shell` on Wayland, override-redirect on X11, `WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT` on Windows), headless `--snap` PNG verification.
-   - **Android:** Lightweight native Kotlin floating bubble APK (`dev.vayu.bubble`, `SYSTEM_ALERT_WINDOW`, zero NDK bloat) connecting to the `vayu` daemon over TCP/JSON-lines, paired with Termux Self-ADB (`127.0.0.1:5555`) for native capture and input.
+   - **Android:** Shared Rune UI (`libvayu_ui.so` via `rune::android_main!` in `dev.rune.RuneActivity`) paired with thin Kotlin OS services (`VayuAndroidBridge.kt`, `BubbleService.kt`, `VoiceEngine.kt`, `QrScannerActivity.kt`, `WebViewActivity.kt`) connecting to the `vayu` daemon over fail-closed bearer-auth TCP/JSON-lines and optional Termux Self-ADB (`127.0.0.1:5555`).
 3. **Strict `depth <= 3` from project root** for every tracked file. Standard `crates/<name>/src/lib.rs` is depth 4 and is forbidden. Instead, workspace members sit directly under repo root with flat `lib.rs` / `main.rs` entry points (`path = "lib.rs"`):
    ```text
    vayu/
@@ -26,7 +26,7 @@
    ├── swarm/                # Cargo.toml, lib.rs, registry.rs, herdr.rs, tmux.rs, worktree.rs
    ├── cli/                  # Cargo.toml, main.rs, daemon.rs, commands.rs
    ├── ui/                   # Cargo.toml, main.rs, hud.rs, swarm_view.rs (anomalyco/rune)
-   └── mobile/               # Android Kotlin bubble APK (build.sh, AndroidManifest.xml, MainActivity.kt, BubbleService.kt)
+   └── mobile/               # Android Rune-primary APK (build.sh, AndroidManifest.rune.xml, res/, src/dev/vayu/bubble/*.kt)
    ```
    Max depth is `3` (e.g., `core/config.rs` is depth 2, `mobile/BubbleService.kt` is depth 2). Zero `src/` or `mobile/res/` subdirectories; Android views/strings/colors are constructed programmatically in Kotlin so `aapt2` compiles cleanly without depth-4 XML. Every member crate specifies explicit `[lib] path = "lib.rs"` or `[[bin]] path = "main.rs"`.
 4. **Disk discipline (~18 GB free on host):**
@@ -89,16 +89,22 @@ pub trait PlatformBackend: Send + Sync {
 - Tracks `last_status`, `status_since`, `last_transition`, and `stalled` (`>= 300s`).
 
 ### 3.6 Rune Desktop App & Overlay HUD (`ui/`)
-- Single-process `anomalyco/rune` app (`vayu-ui`, pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`, with `dbus` for native `StatusNotifierItem` close-to-tray using a transparent 64×64 Chakra `IconPixmap`).
+- Shared `anomalyco/rune` UI library (`ui/lib.rs`, pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`) compiled as both desktop `vayu-ui` (with `dbus` for native `StatusNotifierItem` close-to-tray using a transparent 64×64 Chakra `IconPixmap`) and Android `cdylib` `libvayu_ui.so`.
+- Includes OpenCode-inspired streaming activity animations (`ui/opencode_anim.rs`: 5×5 Soft Radar spinner, indeterminate sweep bar, shimmer status label, blinking streaming cursor) driven by typed daemon events (`chunk`, `thought`, `tool_call`, `usage`).
 - Live **System / Black / White** theming (`ui/theme.rs`, persisted in `UiPrefs.theme`, following `cx.system_dark()` when set to `system`).
 - Edge-hugging draggable floating HUD (`OverlayInput::Regions`, tight `76×76` idle orb box that snaps/moves to any edge or corner and persists `(hud_x, hud_y)`), with quadrant-aware text pill placement (top-center → below, top-right → down-left, bottom-left → up-right), symmetrical swarm wings with lightning link pulses, and live mic RMS dBFS capsule waveforms (`HudEvent::Level`).
 - Headless self-verification via Rune's built-in `--snap <out.png>` (supports `--tab` and `--theme white|black|system`).
 
-### 3.7 Android Floating Bubble (`mobile/`)
-- Zero-Gradle, minimal Kotlin APK (`dev.vayu.bubble`) built directly with `kotlinc` + `aapt2` + `d8` + `apksigner` against `android-33` (~250 KB APK).
-- `BubbleService` renders a draggable circular floating overlay (`WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY`) showing live `vayu` state color & worker count badge.
-- Tap expands a compact card showing state, last text, active swarm workers, and quick actions (`Listen`, `Stop`, `Hide`).
-- Connects to the `vayu` daemon over loopback `127.0.0.1:7878` via `adb reverse tcp:7878 tcp:7878` (configurable host + optional bearer token in app) using only the allowlisted bubble commands (`state`, `swarm`, `listen`, `stop`, `hide`). Build script resolves `build-tools/34.0.0` and `platforms/android-33/android.jar` from `$ANDROID_HOME` or `~/.local/share/android-sdk`.
+### 3.7 Android Rune App & Floating Bubble (`mobile/`)
+- Zero-Gradle APK (`dev.vayu.bubble`, `25M` `arm64-v8a` with `libvayu_ui.so`) built directly with `cargo-ndk` + `kotlinc` + `aapt2` + `d8` + `apksigner` (`./mobile/build.sh --mode rune`).
+- Primary UI runs in `dev.rune.RuneActivity` using the exact same Rust `ui/` crate as desktop (Chat, Projects, Artifacts, Plugins, Settings, bottom mobile navigation, predictive Back handling, OpenUI rendering, and OpenCode-style streaming animations).
+- Thin Kotlin OS bridge (`VayuAndroidBridge.kt`) drives continuous `SpeechRecognizer` STT / `TextToSpeech` (staying open across silence until explicitly stopped, pausing during `speech_send` TTS playback), QR scanning (`QrScannerActivity.kt`), HTML artifact WebView (`WebViewActivity.kt`), and persistent floating bubble (`BubbleService.kt` + `BubbleVoice.kt`).
+- Connects to the `vayu` daemon over fail-closed bearer-auth TCP (`0.0.0.0:7878` / LAN / `adb reverse tcp:7878 tcp:7878`) with allowlisted methods and 6-digit pairing exchange.
+
+### 3.8 Warm Agent Pool & Typed Streaming (`cli/agent_*.rs`)
+- Persistent stdio session pool (`cli/agent_pool.rs`) keyed by `(agent, cwd)` honoring `[warm]` (`warm`, `lazy`, `off`) with transparent fallback to cold one-shot execution in `cli/agent.rs`.
+- Native ACP v1 client (`cli/agent_acp.rs`: `omp acp`, `agy acp`, `opencode acp`) and `codex app-server` client (`cli/agent_codex.rs`) emit typed NDJSON events (`chunk`, `thought`, `tool_call`, `usage`) defined in `cli/agent_stream.rs` and flushed line-by-line by `cli/daemon_server.rs`.
+- Dots & append-only redacted memory live in `cli/dots.rs`, `cli/dot_memory.rs`, `cli/dot_cmd.rs`, and `core/scrub.rs`.
 
 ---
 
@@ -107,5 +113,5 @@ pub trait PlatformBackend: Send + Sync {
 2. **Rust unit & integration tests:** `cargo test --workspace` covering `core` (TOON, config, safety, FSM illegal-transition rejection), `platform` (Hyprland JSON parsing + mock backend), `perception` (tile hashing, diff, ASCII map), `voice` (Unicode TTS filter, FSM), and `swarm` (atomic registry, Herdr socket events, tmux/worktree args).
 3. **Windows cross-typecheck:** `cargo check -p vayu-platform -p vayu-core --target x86_64-pc-windows-gnu`.
 4. **Rune headless render:** `cargo run -p vayu-ui -- --snap /tmp/vayu-hud.png` (confirm non-empty PNG).
-5. **Android Waydroid live test:** Build `vayu-bubble.apk`, `adb install -r`, grant `SYSTEM_ALERT_WINDOW` via `appops`, launch `MainActivity`, verify running bubble via `adb shell dumpsys window` + `adb exec-out screencap -p`.
+5. **Android live test:** Build `vayu-bubble.apk` (`./mobile/build.sh --mode rune --abi arm64-v8a --install`), grant `SYSTEM_ALERT_WINDOW` via `appops`, launch `dev.vayu.bubble/dev.rune.RuneActivity`, verify running UI/bubble via `adb exec-out screencap -p`.
 6. **Live Linux CLI smoke:** `vayu --help`, `vayu swarm ls`, `vayu observe` / `vayu daemon status`.
