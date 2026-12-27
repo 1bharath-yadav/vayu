@@ -1,6 +1,7 @@
 //! Core contracts for Vayu: config, TOON/JSON output, safety gates, voice FSM, and RPC protocol.
 
 pub mod config;
+pub mod config_env;
 pub mod env;
 pub mod fsm;
 pub mod protocol;
