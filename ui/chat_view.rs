@@ -1,43 +1,19 @@
 //! Chat & Swarm views matching Android (`Chat | Swarm` segmented toggle, Chakra orb empty state,
 //! interactive constellation orbit, and warm-charcoal composer).
 
-use rune::{El, ScrollSpec, Shape, Tx, col, el, icon, row, text_input};
+use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 
+use crate::composer::{COMPOSER_MAX_W, render_composer};
 use crate::hud::render_chakra_orb;
-use crate::models::ChatMessage;
+use crate::icons::{IC_CHEVRON, IC_CHEVRON_DOWN, IC_COPY, IC_QUOTE, IC_SHIELD};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::swarm_view::worker_color;
-use crate::components::status_badge;
-use crate::icons::{IC_FOLDER, IC_SHIELD};
-use crate::models::ActiveTab;
 use crate::theme::{
-    accent, bg, border, divider, green, IC_CLOSE, IC_MENU, IC_MIC, IC_NEW, IC_PANEL, IC_PIN,
-    IC_PLUS, IC_SEND, IC_STOP, IC_WAVEFORM, ink, muted, red, surface, surface_alt, text_col,
-    white, card, chip_row, icon_btn, input_box, lbl, lbl_b, pill_badge, primary_pill,
-    secondary_pill, section_label, status_dot,
+    accent, bg, border, green, IC_CLOSE, IC_MENU, IC_NEW, IC_PANEL, IC_PIN, ink, muted, red,
+    surface, surface_alt, text_col, white, card, icon_btn, input_box, lbl, lbl_b, pill_badge,
+    primary_pill, secondary_pill, section_label, status_dot,
 };
-
-fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
-    let prompt = s.composer.text.trim().to_string();
-    if prompt.is_empty() || s.prompt_busy {
-        return;
-    }
-    let atts = std::mem::take(&mut s.pending_attachments);
-    let display = if atts.is_empty() {
-        prompt.clone()
-    } else {
-        let names = atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
-        format!("{prompt}\n[Attached: {names}]")
-    };
-    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0 });
-    s.composer.clear();
-    s.prompt_busy = true;
-    let ag = s.active_agent();
-    let pid = s.active_project_id.clone();
-    s.send_rpc(RpcCmd::SendPrompt { text: prompt, agent: ag, project_id: pid, attachments: atts });
-    tx.scroll_to_bottom("chat-messages");
-}
 
 fn render_header(s: &DesktopState) -> El {
     let is_swarm = s.chat_mode == "swarm";
@@ -268,25 +244,35 @@ fn render_messages(s: &DesktopState) -> El {
             );
         } else {
             let txt = m.text.clone();
+            let q_txt = m.text.clone();
+            let q_role = if m.meta.is_empty() { "assistant".to_string() } else { m.meta.clone() };
             list = list.child(
                 col()
                     .key(format!("msg-{i}"))
                     .w_full()
                     .gap(6.0)
-                    .child(crate::theme::lbl(m.text.clone(), 14.0, text_col()).wrap().w_full())
+                    .child(lbl(m.text.clone(), 14.0, text_col()).wrap().w_full())
                     .child(
                         row()
-                            .gap(8.0)
+                            .gap(6.0)
                             .center_y()
                             .child(if !m.meta.is_empty() { pill_badge(m.meta.clone(), muted(), surface()) } else { el() })
                             .child(
-                                el().key(format!("copy-{i}"))
-                                    .role("button")
-                                    .px(8.0)
-                                    .py(3.0)
-                                    .child(crate::theme::lbl("Copy", 11.0, muted()))
-                                    .on_press(move |_: &mut DesktopState, tx: &mut Tx| {
+                                row().key(format!("copy-{i}")).role("button").px(7.0).py(3.0).radius(6.0).gap(4.0).center_y()
+                                    .child(icon(&IC_COPY, 12.0).color(muted()))
+                                    .child(lbl("Copy", 11.0, muted()))
+                                    .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
                                         tx.copy(txt.clone());
+                                        st.show_toast("Copied reply");
+                                    }),
+                            )
+                            .child(
+                                row().key(format!("quote-{i}")).role("button").px(7.0).py(3.0).radius(6.0).gap(4.0).center_y()
+                                    .child(icon(&IC_QUOTE, 12.0).color(muted()))
+                                    .child(lbl("Quote", 11.0, muted()))
+                                    .on_press(move |st: &mut DesktopState| {
+                                        let snip: String = q_txt.chars().take(180).collect();
+                                        st.quoted_reply = Some((q_role.clone(), snip));
                                     }),
                             ),
                     ),
@@ -294,7 +280,23 @@ fn render_messages(s: &DesktopState) -> El {
         }
     }
     if s.prompt_busy {
-        list = list.child(crate::theme::lbl("Thinking…", 12.5, muted()));
+        let pulse = 0.45 + 0.55 * ((s.now * 4.5).sin().abs() as f32);
+        let ag = s.active_agent();
+        let proj = s.projects.iter().find(|p| p.id == s.active_project_id).map(|p| p.name.as_str()).unwrap_or("no project");
+        let mut thinking = col().w_full().gap(6.0).child(
+            row().key("thinking-row").role("button").center_y().gap(7.0).py(2.0)
+                .child(el().w(7.0).h(7.0).radius(3.5).fill(accent().alpha(pulse)))
+                .child(lbl(format!("Thinking via {ag}…"), 12.4, muted()))
+                .child(icon(if s.thinking_expanded { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 12.5).color(muted()))
+                .on_press(|st: &mut DesktopState| { st.thinking_expanded = !st.thinking_expanded; }),
+        );
+        if s.thinking_expanded {
+            thinking = thinking.child(
+                el().px(12.0).py(6.0).radius(8.0).fill(surface()).border(1.0, border())
+                    .child(lbl(format!("Agent: {ag}  ·  Effort: {}  ·  Project: {proj}  ·  Permission: {}", s.current_agent_effort(), s.permission_mode()), 11.4, muted())),
+            );
+        }
+        list = list.child(thinking);
     }
 
     col()
@@ -306,204 +308,11 @@ fn render_messages(s: &DesktopState) -> El {
         .child(list)
 }
 
-fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Fixed-width capsule ring-buffer waveform reflecting real mic RMS dBFS levels.
-/// Silent bars collapse to `bar_w × bar_w` dots along the centerline (matching the target UI).
-fn render_inline_waveform(levels: &[f32]) -> El {
-    let bars = 92usize;
-    let bar_w = 2.6f32;
-    let gap = 3.8f32;
-    let slot = bar_w + gap;
-    let w = bars as f32 * slot;
-    let h = 32.0f32;
-    let cy = h * 0.5;
-    let start = levels.len().saturating_sub(bars);
-    let pad = bars.saturating_sub(levels.len());
-
-    let mut shape = Shape::new().view_box(w, h);
-    for i in 0..bars {
-        let raw = if i < pad { 0.0 } else { levels[start + (i - pad)].clamp(0.0, 1.0) };
-        let edge = smoothstep(0.0, 6.0, i as f32).min(smoothstep(0.0, 6.0, (bars - 1 - i) as f32));
-        let amp = raw * (0.30 + 0.70 * edge);
-        let bh = (amp * (h - 4.0)).max(bar_w);
-        let left = i as f32 * slot + gap * 0.5;
-        let alpha = (0.28 + 0.68 * amp) * (0.16 + 0.84 * edge);
-        shape = shape.rounded_rect([left, cy - bh * 0.5, bar_w, bh], bar_w * 0.5, text_col().alpha(alpha));
-    }
-    el().key("comp-inline-wave").grow(1.0).min_w(0.0).h(h).center()
-        .child(el().w(w).h(h).shape(shape))
-}
-
 pub fn render_chat_view(s: &DesktopState) -> El {
-    let has_content = !s.composer.text.trim().is_empty() || !s.pending_attachments.is_empty();
-    let composer = if s.voice_busy {
-        row()
-            .key("chat-composer-pill")
-            .w_full()
-            .max_w(820.0)
-            .h(58.0)
-            .padding(10.0)
-            .gap(10.0)
-            .radius(29.0)
-            .fill(surface())
-            .border(1.0, border())
-            .center_y()
-            .child(
-                icon_btn("comp-voice-cancel", &IC_CLOSE, 36.0, surface_alt(), text_col())
-                    .on_press(|st: &mut DesktopState| {
-                        st.voice_busy = false;
-                        st.mic_levels.clear();
-                        if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
-                    }),
-            )
-            .child(render_inline_waveform(&s.mic_levels))
-            .child(
-                icon_btn("comp-voice-stop", &IC_STOP, 36.0, surface_alt(), white())
-                    .on_press(|st: &mut DesktopState| {
-                        st.voice_busy = false;
-                        st.mic_levels.clear();
-                        if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
-                    }),
-            )
-            .child(
-                el().key("comp-voice-send")
-                    .role("button")
-                    .w(36.0)
-                    .h(36.0)
-                    .radius(18.0)
-                    .fill(accent())
-                    .center()
-                    .child(icon(&IC_SEND, 17.0).color(rune::Color::WHITE))
-                    .on_press(|st: &mut DesktopState| {
-                        st.voice_busy = false;
-                        st.mic_levels.clear();
-                        if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
-                    }),
-            )
-    } else {
-        let (primary_ic, primary_bg, primary_fg) = if s.prompt_busy {
-            (&IC_STOP, red(), rune::Color::WHITE)
-        } else if has_content {
-            (&IC_SEND, white(), ink())
-        } else if s.live_running {
-            (&IC_STOP, accent(), rune::Color::WHITE)
-        } else {
-            (&IC_WAVEFORM, white(), ink())
-        };
-        row()
-            .key("chat-composer-pill")
-            .w_full()
-            .max_w(820.0)
-            .h(58.0)
-            .padding(10.0)
-            .gap(8.0)
-            .radius(29.0)
-            .fill(surface())
-            .border(1.0, border())
-            .center_y()
-            .child(
-                icon_btn("comp-attach", &IC_PLUS, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::PickFile { target: "chat_attach".into() });
-                }),
-            )
-            .child(
-                text_input(&s.composer, rune::tok::type_::BODY)
-                    .key("chat-composer").py(9.0)
-                    .label("Message Vayu")
-                    .placeholder(format!("Message {}…", s.active_agent()), muted())
-                    .color(text_col())
-                    .grow(1.0)
-                    .on_edit(|st: &mut DesktopState| &mut st.composer)
-                    .on_submit(send_composer),
-            )
-            .child(
-                icon_btn("comp-mic", &IC_MIC, 34.0, surface_alt(), text_col())
-                    .on_press(|st: &mut DesktopState| {
-                        if st.voice_busy { return; }
-                        st.voice_busy = true;
-                        st.send_rpc(RpcCmd::VoiceListen {
-                            target: "composer".into(),
-                            stt_provider: st.prefs.stt_provider.clone(),
-                            stt_model: st.prefs.stt_model.clone(),
-                            lang: st.prefs.voice_lang.clone(),
-                            sarvam_key: st.prefs.sarvam_key.clone(),
-                            seconds: 4,
-                        });
-                    }),
-            )
-            .child(
-                el().key("comp-primary")
-                    .role("button")
-                    .w(36.0)
-                    .h(36.0)
-                    .radius(18.0)
-                    .fill(primary_bg)
-                    .center()
-                    .child(icon(primary_ic, 17.0).color(primary_fg))
-                    .on_press(|st: &mut DesktopState, tx: &mut Tx| {
-                        let has_text = !st.composer.text.trim().is_empty() || !st.pending_attachments.is_empty();
-                        if st.prompt_busy {
-                            st.send_rpc(RpcCmd::AbortRun);
-                            st.prompt_busy = false;
-                        } else if has_text {
-                            send_composer(st, tx);
-                        } else if st.live_running {
-                            st.send_rpc(RpcCmd::LiveStop);
-                        } else {
-                            st.send_rpc(RpcCmd::LiveStart);
-                        }
-                    }),
-            )
-    };
-
-    let proj_label = if s.active_project_id.is_empty() {
-        "No project".to_string()
-    } else {
-        s.projects.iter().find(|p| p.id == s.active_project_id).map(|p| p.name.clone()).unwrap_or_else(|| "Project".into())
-    };
-    let gate_mode = s.app_config.pointer("/gate/mode").and_then(serde_json::Value::as_str).unwrap_or("smart");
-    let selector_strip = row()
-        .w_full()
-        .max_w(820.0)
-        .pt(8.0)
-        .px(8.0)
-        .center_y()
-        .gap(8.0)
-        .child(
-            row().key("comp-proj-chip").role("button").px(9.0).py(4.0).radius(8.0).gap(5.0).center_y()
-                .fill(surface_alt())
-                .child(icon(&IC_FOLDER, 12.5).color(muted()))
-                .child(lbl(proj_label, 11.4, text_col()))
-                .on_press(|st: &mut DesktopState| { st.active_tab = ActiveTab::Projects; }),
-        )
-        .child(el().grow(1.0))
-        .child(
-            el().key("comp-agent-chip").role("button")
-                .child(status_badge(s.active_agent(), text_col(), surface_alt()))
-                .on_press(|st: &mut DesktopState| {
-                    st.active_tab = ActiveTab::Settings;
-                    st.settings_tab = crate::models::SettingsSubTab::Agents;
-                }),
-        )
-        .child(
-            row().key("comp-gate-chip").role("button").px(9.0).py(4.0).radius(8.0).gap(5.0).center_y()
-                .fill(surface_alt())
-                .child(icon(&IC_SHIELD, 12.5).color(if gate_mode == "strict" { accent() } else { muted() }))
-                .child(lbl(format!("Gate: {gate_mode}"), 11.2, muted()))
-                .on_press(|st: &mut DesktopState| {
-                    st.active_tab = ActiveTab::Settings;
-                    st.settings_tab = crate::models::SettingsSubTab::Safety;
-                }),
-        );
-
     let confirm_banner = if let Some((req_id, summary, reason)) = &s.pending_confirm {
         let id_yes = req_id.clone();
         let id_no = req_id.clone();
-        el().w_full().max_w(820.0).pb(8.0).child(
+        el().w_full().max_w(COMPOSER_MAX_W).pb(8.0).child(
             row().w_full().padding(12.0).radius(12.0).fill(surface()).border(1.0, accent()).center_y().gap(10.0)
                 .child(icon(&IC_SHIELD, 18.0).color(accent()))
                 .child(
@@ -524,30 +333,9 @@ pub fn render_chat_view(s: &DesktopState) -> El {
         el()
     };
 
-    let att_strip = if s.pending_attachments.is_empty() {
-        el()
-    } else {
-        let mut r = chip_row().max_w(820.0).pb(6.0);
-        for (i, a) in s.pending_attachments.iter().enumerate() {
-            let kb = (a.bytes / 1024).max(1);
-            r = r.child(
-                row().key(format!("att-{i}")).px(10.0).py(4.0).radius(999.0)
-                    .fill(surface_alt()).border(1.0, border()).center_y().gap(6.0)
-                    .child(lbl_b(format!("{} ({kb}KB)", a.name), 11.0, text_col()))
-                    .child(el().key(format!("att-rm-{i}")).role("button").child(lbl("×", 12.0, red()))
-                        .on_press(move |st: &mut DesktopState| {
-                            if i < st.pending_attachments.len() { st.pending_attachments.remove(i); }
-                        })),
-            );
-        }
-        el().w_full().center().child(r)
-    };
-
-    let _ = divider();
-    let is_empty_chat = s.chat_mode != "swarm" && s.messages.is_empty() && !s.voice_busy;
-    if is_empty_chat {
-        // Reference Image 10: center greeting + composer + subtle selector strip together.
-        return col()
+    let is_empty_chat = s.chat_mode != "swarm" && s.messages.is_empty();
+    let base = if is_empty_chat {
+        col()
             .w_full()
             .h_full()
             .fill(bg())
@@ -558,24 +346,22 @@ pub fn render_chat_view(s: &DesktopState) -> El {
                     .child(render_chakra_orb(&s.voice_state, s.now, 60.0))
                     .child(lbl_b("How can I help?", 24.0, white()))
                     .child(confirm_banner)
-                    .child(att_strip)
-                    .child(composer)
-                    .child(selector_strip),
-            );
-    }
+                    .child(render_composer(s, true)),
+            )
+    } else {
+        col()
+            .w_full()
+            .h_full()
+            .fill(bg())
+            .child(render_header(s))
+            .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
+            .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s) })
+            .child(
+                col().w_full().px(24.0).pb(16.0).pt(6.0).center()
+                    .child(confirm_banner)
+                    .child(render_composer(s, false)),
+            )
+    };
 
-    col()
-        .w_full()
-        .h_full()
-        .fill(bg())
-        .child(render_header(s))
-        .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
-        .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s) })
-        .child(
-            col().w_full().px(24.0).pb(16.0).pt(6.0).center()
-                .child(confirm_banner)
-                .child(att_strip)
-                .child(composer)
-                .child(selector_strip),
-        )
+    base
 }

@@ -17,6 +17,17 @@ pub enum ActiveTab {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComposerPopover {
+    #[default]
+    None,
+    AddMenu,
+    Project,
+    Model,
+    Effort,
+    Permission,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSubTab {
     Home,

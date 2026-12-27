@@ -13,6 +13,7 @@ mod artifact_panel;
 mod artifacts_view;
 mod chat_view;
 mod components;
+mod composer;
 mod hud;
 mod icons;
 mod models;
@@ -788,6 +789,10 @@ fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
                 st.palette_open = false;
                 return true;
             }
+            if st.composer_popover != crate::models::ComposerPopover::None {
+                st.composer_popover = crate::models::ComposerPopover::None;
+                return true;
+            }
             if st.confirm_state.disarm() {
                 return true;
             }
@@ -808,6 +813,7 @@ fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
 fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
     s.now = t;
     let mut dirty = s.drain_events(tx);
+    s.check_composer_triggers();
     if s.voice_busy && let Ok(lv) = s.shared_levels.lock() && !lv.is_empty() && *lv != s.mic_levels {
         s.mic_levels.clone_from(&lv);
         dirty = true;
@@ -831,8 +837,8 @@ fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
         s.last_job_poll = t;
         s.send_rpc(RpcCmd::PollJob(j.id.clone()));
     }
-    let busy = s.prompt_busy || s.voice_busy || s.formats_loading || job_running;
-    let delay = if s.voice_busy { 30 } else if busy { 120 } else { 300 };
+    let busy = s.prompt_busy || s.voice_busy || s.live_running || s.formats_loading || job_running;
+    let delay = if s.voice_busy { 30 } else if s.live_running { 60 } else if busy { 120 } else { 300 };
     tx.wake_after(Duration::from_millis(delay));
     dirty || busy
 }

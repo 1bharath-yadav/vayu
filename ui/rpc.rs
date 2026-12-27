@@ -72,6 +72,9 @@ pub enum RpcCmd {
     CancelJob(String),
     PickFolder { target: String },
     PickFile { target: String },
+    StageClipboardImage,
+    StageLargeText { text: String, name: Option<String> },
+    ListFiles { query: String, project_id: String },
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +110,8 @@ pub enum UiEvent {
     VoiceSpeakDone { ok: bool, text: String, err: String },
     Toast(String),
     PickedPath { target: String, path: String },
+    AttachmentStaged(AttachmentRef),
+    MentionFiles(Vec<String>),
 }
 
 #[derive(Clone)]
@@ -687,6 +692,42 @@ fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
         RpcCmd::PickFile { target } => {
             if let Some(p) = pick_native_path(false) {
                 let _ = ev_tx.send(UiEvent::PickedPath { target, path: p });
+            }
+        }
+        RpcCmd::StageClipboardImage => {
+            match rpc_call(ep, tok, "stage_attachment", json!({ "kind": "clipboard_image" })) {
+                Ok(r) => {
+                    if let Some(a) = r.get("attachment").and_then(|v| serde_json::from_value::<AttachmentRef>(v.clone()).ok()) {
+                        let _ = ev_tx.send(UiEvent::AttachmentStaged(a));
+                    } else {
+                        let _ = ev_tx.send(UiEvent::Toast("Clipboard image unavailable".into()));
+                    }
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Image paste: {e}"))); }
+            }
+        }
+        RpcCmd::StageLargeText { text, name } => {
+            let mut params = json!({ "kind": "large_text", "text": text });
+            if let Some(n) = name {
+                params["name"] = Value::String(n);
+            }
+            match rpc_call(ep, tok, "stage_attachment", params) {
+                Ok(r) => {
+                    if let Some(a) = r.get("attachment").and_then(|v| serde_json::from_value::<AttachmentRef>(v.clone()).ok()) {
+                        let _ = ev_tx.send(UiEvent::AttachmentStaged(a));
+                    }
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Stage text failed: {e}"))); }
+            }
+        }
+        RpcCmd::ListFiles { query, project_id } => {
+            if let Ok(r) = rpc_call(ep, tok, "list_files", json!({ "query": query, "project_id": project_id })) {
+                let files = r
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::MentionFiles(files));
             }
         }
     }

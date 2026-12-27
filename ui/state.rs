@@ -8,8 +8,8 @@ use rune::{TextEdit, Tx};
 use serde_json::{Value, json};
 
 use crate::models::{
-    ActiveTab, ArtifactItem, AttachmentRef, CatalogData, ChatMessage, JobItem, ProjectItem,
-    SessionItem, SettingsSubTab, SkillItem, UiPrefs,
+    ActiveTab, ArtifactItem, AttachmentRef, CatalogData, ChatMessage, ComposerPopover, JobItem,
+    ProjectItem, SessionItem, SettingsSubTab, SkillItem, UiPrefs,
 };
 use crate::rpc::{RpcClient, RpcCmd, UiEvent};
 use crate::swarm_view::{LinkPulse, WorkerNode};
@@ -37,6 +37,13 @@ pub struct DesktopState {
     pub chat_mode: String, // "chat" | "swarm"
     pub messages: Vec<ChatMessage>,
     pub composer: TextEdit,
+    pub composer_popover: ComposerPopover,
+    pub proj_search: TextEdit,
+    pub quoted_reply: Option<(String, String)>,
+    pub mention_files: Vec<String>,
+    pub last_mention_query: String,
+    pub thinking_expanded: bool,
+    pub staging_large_text: bool,
     pub pending_attachments: Vec<AttachmentRef>,
     pub prompt_busy: bool,
     pub voice_busy: bool,
@@ -172,6 +179,13 @@ impl DesktopState {
             chat_mode: "chat".into(),
             messages: Vec::new(),
             composer: TextEdit::new(""),
+            composer_popover: ComposerPopover::None,
+            proj_search: TextEdit::new(""),
+            quoted_reply: None,
+            mention_files: Vec::new(),
+            last_mention_query: String::new(),
+            thinking_expanded: false,
+            staging_large_text: false,
             pending_attachments: Vec::new(),
             prompt_busy: false,
             voice_busy: false,
@@ -411,6 +425,9 @@ impl DesktopState {
     pub fn clear_active_session(&mut self) {
         self.messages.clear();
         self.pending_attachments.clear();
+        self.quoted_reply = None;
+        self.composer_popover = ComposerPopover::None;
+        self.thinking_expanded = false;
         self.active_session_id.clear();
         self.active_session_title.clear();
         self.active_session_pinned = false;
@@ -440,6 +457,103 @@ impl DesktopState {
             self.active_agent_override.clone()
         } else {
             self.prefs.default_agent.clone()
+        }
+    }
+
+    pub fn current_agent_effort(&self) -> String {
+        let ag = self.active_agent();
+        self.agent_configs
+            .get(&ag)
+            .and_then(|o| o.get("effort"))
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .unwrap_or("high")
+            .to_string()
+    }
+
+    pub fn set_active_agent_effort(&mut self, effort: &str) {
+        let ag = self.active_agent();
+        if !self.agent_configs.is_object() {
+            self.agent_configs = json!({});
+        }
+        if let Some(root) = self.agent_configs.as_object_mut() {
+            let entry = root.entry(ag).or_insert_with(|| json!({}));
+            if let Some(m) = entry.as_object_mut() {
+                m.insert("effort".into(), Value::String(effort.to_string()));
+            }
+        }
+        self.send_rpc(RpcCmd::SaveAgentConfig {
+            default_backend: self.prefs.default_agent.clone(),
+            agents: self.agent_configs.clone(),
+        });
+    }
+
+    pub fn permission_mode(&self) -> &'static str {
+        match self.app_config.pointer("/gate/mode").and_then(Value::as_str).unwrap_or("manual") {
+            "auto" | "smart" => "auto",
+            "strict" => "strict",
+            _ => "manual",
+        }
+    }
+
+    pub fn set_permission_mode(&mut self, mode: &str) {
+        let backend_mode = match mode {
+            "auto" => "smart",
+            "strict" => "strict",
+            _ => "manual",
+        };
+        if !self.app_config.is_object() {
+            self.app_config = json!({});
+        }
+        if let Some(root) = self.app_config.as_object_mut() {
+            let gate = root.entry("gate").or_insert_with(|| json!({}));
+            if let Some(gm) = gate.as_object_mut() {
+                gm.insert("mode".into(), Value::String(backend_mode.to_string()));
+            }
+        }
+        self.send_rpc(RpcCmd::SaveAppConfig(json!({ "gate": { "mode": backend_mode } })));
+    }
+
+    pub fn active_mention_query(&self) -> Option<String> {
+        let t = self.composer.text.as_str();
+        let last = t.split_whitespace().last()?;
+        if !last.starts_with('@') || t.ends_with(char::is_whitespace) {
+            return None;
+        }
+        Some(last.trim_start_matches('@').to_string())
+    }
+
+    pub fn active_slash_query(&self) -> Option<String> {
+        let t = self.composer.text.trim_start();
+        if !t.starts_with('/') || t.contains(char::is_whitespace) {
+            return None;
+        }
+        Some(t.trim_start_matches('/').to_ascii_lowercase())
+    }
+
+    /// Runs lightweight composer triggers: `@` file search & Orca-style large-paste auto-staging.
+    pub fn check_composer_triggers(&mut self) {
+        if !self.staging_large_text
+            && (self.composer.text.chars().count() > crate::composer::LARGE_PASTE_CHARS
+                || self.composer.text.lines().count() > crate::composer::LARGE_PASTE_LINES)
+        {
+            let big = self.composer.text.clone();
+            self.composer.clear();
+            self.staging_large_text = true;
+            self.send_rpc(RpcCmd::StageLargeText { text: big, name: None });
+            self.show_toast("Staging large paste as file…");
+            return;
+        }
+        if let Some(q) = self.active_mention_query() {
+            if q != self.last_mention_query {
+                self.last_mention_query = q.clone();
+                if self.online {
+                    self.send_rpc(RpcCmd::ListFiles { query: q, project_id: self.active_project_id.clone() });
+                }
+            }
+        } else if !self.last_mention_query.is_empty() || !self.mention_files.is_empty() {
+            self.last_mention_query.clear();
+            self.mention_files.clear();
         }
     }
 
@@ -731,6 +845,17 @@ impl DesktopState {
                     }
                 }
                 UiEvent::Toast(m) => self.show_toast(m),
+                UiEvent::AttachmentStaged(att) => {
+                    self.staging_large_text = false;
+                    let name = att.name.clone();
+                    if !self.pending_attachments.iter().any(|a| a.path == att.path) {
+                        self.pending_attachments.push(att);
+                    }
+                    self.show_toast(format!("Attached {name}"));
+                }
+                UiEvent::MentionFiles(files) => {
+                    self.mention_files = files;
+                }
                 UiEvent::PickedPath { target, path } => {
                     match target.as_str() {
                         "chat_attach" => {
@@ -865,6 +990,75 @@ impl DesktopState {
                 self.active_tab = ActiveTab::Chat;
                 self.chat_mode = "chat".into();
                 self.messages.clear();
+            }
+            "comp-project" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.projects.push(ProjectItem {
+                    id: "p2".into(), name: "mitham".into(), cwd: "~/projects/mitham".into(),
+                    instructions: String::new(), default_agent: "claude".into(), session_count: 3,
+                });
+                self.composer_popover = ComposerPopover::Project;
+            }
+            "comp-model" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.active_project_id = "p1".into();
+                self.composer_popover = ComposerPopover::Model;
+            }
+            "comp-effort" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.active_project_id = "p1".into();
+                self.composer_popover = ComposerPopover::Effort;
+            }
+            "comp-perm" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.active_project_id = "p1".into();
+                self.composer_popover = ComposerPopover::Permission;
+            }
+            "comp-add" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.composer_popover = ComposerPopover::AddMenu;
+            }
+            "comp-live" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.active_project_id = "p1".into();
+                self.live_running = true;
+            }
+            "comp-busy" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.active_project_id = "p1".into();
+                self.prompt_busy = true;
+                self.quoted_reply = Some(("codex".into(), "Fetched 20 video and 5 audio formats using node JS runtime.".into()));
+            }
+            "comp-slash" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.composer = TextEdit::new("/");
+            }
+            "comp-mention" => {
+                self.active_tab = ActiveTab::Chat;
+                self.chat_mode = "chat".into();
+                self.messages.clear();
+                self.composer = TextEdit::new("Review @ui/");
+                self.mention_files = vec![
+                    "ui/chat_view.rs".into(),
+                    "ui/composer.rs".into(),
+                    "ui/state.rs".into(),
+                    "ui/theme.rs".into(),
+                ];
             }
             "palette" => {
                 self.active_tab = ActiveTab::Chat;
