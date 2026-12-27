@@ -121,6 +121,7 @@ use crate::artifact_media::{audio_cleaner, pocket_projects, yt_dlp_grab};
 
 pub fn builtin_artifacts() -> Vec<ArtifactManifest> {
     let mut list = vec![
+        live_agent_studio(),
         termux_home(),
         ffmpeg_studio(),
         audio_cleaner(),
@@ -133,8 +134,43 @@ pub fn builtin_artifacts() -> Vec<ArtifactManifest> {
 
 pub fn builtin_artifact_html(id: &str) -> Option<String> {
     match id.trim() {
+        "live-agent-studio" => Some(include_str!("assets/live_agent_studio.html").to_string()),
         "termux-home" => Some(include_str!("assets/termux_home.html").to_string()),
         _ => None,
+    }
+}
+
+fn live_agent_studio() -> ArtifactManifest {
+    ArtifactManifest {
+        id: "live-agent-studio".into(),
+        name: "Live Agent Context".into(),
+        description: "Edit prompt policy, shortcuts, and Live-only skill packs with instant preview and mid-session push (isolated from CLI agent skills).".into(),
+        version: "1.0.0".into(),
+        category: "Live".into(),
+        source: "builtin".into(),
+        origin: "vayu-core".into(),
+        platforms: vec!["linux".into(), "windows".into(), "android".into()],
+        requires: ArtifactRequires {
+            bins: vec!["vayu".into()],
+            ..Default::default()
+        },
+        scopes: ArtifactScopes {
+            projects: false,
+            roots: vec![],
+            network: "loopback".into(),
+        },
+        fields: vec![],
+        actions: vec![ArtifactAction {
+            id: "preview".into(),
+            label: "Preview Live Status".into(),
+            bin: "vayu".into(),
+            args: vec!["status".into()],
+            progress: "lines".into(),
+            ..Default::default()
+        }],
+        concepts: vec![],
+        share_accept: vec![],
+        has_html: true,
     }
 }
 

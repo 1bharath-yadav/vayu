@@ -37,6 +37,8 @@ mod dot_tests;
 mod extras;
 mod jobs;
 mod live_audio;
+mod live_context;
+mod live_context_store;
 mod live_runner;
 mod reflex;
 mod sessions;
@@ -58,6 +60,7 @@ use vayu_platform::default_backend;
 
 
 mod cli_args;
+mod cli_args_ext;
 mod cli_cmd_ops;
 mod live_tools;
 use cli_args::*;

@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Live Agent Context</title>
+<style>
+  :root {
+    --bg: #151515; --surface: #1f1f1f; --surface-alt: #262626;
+    --border: #2e2e2e; --text: #ececec; --muted: #9a9a9a;
+    --white: #ffffff; --ink: #141414; --mint: #7ee0b5;
+    --amber: #f5b74c; --red: #f26d6d; --accent: #7ab7ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 12px 14px 36px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-alt); color: var(--text);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .btn.primary { background: var(--white); color: var(--ink); border-color: transparent; }
+  .btn.mint { color: var(--mint); border-color: rgba(126,224,181,.35); background: rgba(126,224,181,.08); }
+  .btn.danger { color: var(--red); border-color: rgba(242,109,109,.35); background: transparent; }
+  .btn.sm { padding: 4px 10px; font-size: 11.5px; }
+  .btn:active { opacity: .75; }
+  .tabs { display: flex; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border); margin-bottom: 12px; overflow-x: auto; }
+  .tab {
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .tab.active { background: var(--white); color: var(--ink); border-color: transparent; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; }
+  .label { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  .item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 10px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface-alt); margin-bottom: 7px; cursor: pointer;
+  }
+  .item:last-child { margin-bottom: 0; }
+  .item .meta { min-width: 0; flex: 1; }
+  .item .name { font-weight: 600; font-size: 13px; }
+  .item .desc { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .pill {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); text-transform: uppercase;
+  }
+  .pill.on { color: var(--mint); border-color: rgba(126,224,181,.35); }
+  .pill.mod { color: var(--amber); border-color: rgba(245,183,76,.35); }
+  .switch {
+    width: 38px; height: 22px; border-radius: 999px; border: 1px solid var(--border);
+    background: #1a1a1a; position: relative; flex-shrink: 0; cursor: pointer;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s;
+  }
+  .switch.on { background: rgba(126,224,181,.22); border-color: var(--mint); }
+  .switch.on::after { transform: translateX(16px); background: var(--mint); }
+  textarea, input[type="text"] {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    outline: none;
+  }
+  textarea { min-height: 290px; resize: vertical; line-height: 1.5; }
+  pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.48;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: #232323; border: 1px solid var(--border); border-radius: 999px;
+    padding: 7px 14px; font-size: 12px; display: none; z-index: 99;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="title">Live Agent Context</div>
+      <div class="sub" id="statusSub">Isolated from CLI agent skills · loading…</div>
+    </div>
+    <div class="row">
+      <button class="btn sm" id="refreshBtn">Refresh</button>
+      <button class="btn sm mint" id="pushTopBtn">Push Live</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="list">Files &amp; Skills</button>
+    <button class="tab" data-tab="edit">Editor</button>
+    <button class="tab" data-tab="preview">Preview</button>
+  </div>
+
+  <div id="tab-list">
+    <div class="card">
+      <div class="label">Core Context Files</div>
+      <div id="coreList"></div>
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="label" style="margin:0;">Live Skill Packs</div>
+        <div class="row">
+          <button class="btn sm" id="importBtn">Import .md</button>
+          <input type="file" id="importFile" accept=".md,.txt" class="hidden">
+          <button class="btn sm primary" id="newBtn">+ New Pack</button>
+        </div>
+      </div>
+      <div class="row" id="platFilters" style="margin-bottom:10px;">
+        <button class="btn sm primary" data-plat="all">All</button>
+        <button class="btn sm" data-plat="linux">Linux</button>
+        <button class="btn sm" data-plat="windows">Windows</button>
+        <button class="btn sm" data-plat="android">Android</button>
+      </div>
+      <div id="newPackBox" class="card hidden" style="background:var(--bg);margin-bottom:10px;">
+        <div class="label">New Live Context Pack</div>
+        <input type="text" id="npName" placeholder="Name (e.g. Figma Shortcuts)" style="margin-bottom:6px;">
+        <input type="text" id="npDesc" placeholder="Short description" style="margin-bottom:6px;">
+        <div class="row" style="margin-bottom:6px;font-size:12px;">
+          <span class="sub">Platforms (empty = all):</span>
+          <label><input type="checkbox" class="npPlat" value="linux"> Linux</label>
+          <label><input type="checkbox" class="npPlat" value="windows"> Windows</label>
+          <label><input type="checkbox" class="npPlat" value="android"> Android</label>
+        </div>
+        <textarea id="npBody" style="min-height:110px;margin-bottom:8px;" placeholder="Concise instructions injected only into Live models when enabled..."></textarea>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn sm" id="npCancel">Cancel</button>
+          <button class="btn sm primary" id="npCreate">Create</button>
+        </div>
+      </div>
+      <div id="packList"></div>
+    </div>
+  </div>
+
+  <div id="tab-edit" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div id="edTitle" style="font-weight:700;font-size:14px;">Select a file</div>
+          <div id="edMeta" class="sub">—</div>
+        </div>
+        <div class="row">
+          <button class="btn sm" id="edResetBtn">Reset</button>
+          <button class="btn sm danger hidden" id="edDelBtn">Delete</button>
+        </div>
+      </div>
+      <textarea id="edText" placeholder="Markdown context content..."></textarea>
+      <div class="row" style="justify-content:space-between;margin-top:10px;">
+        <span class="sub" id="edCount">0 chars · ~0 tok</span>
+        <div class="row">
+          <button class="btn sm" id="edSaveBtn">Save</button>
+          <button class="btn sm primary" id="edSavePushBtn">Save &amp; Push Live</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tab-preview" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <div>
+          <div style="font-weight:700;font-size:14px;">Assembled System Prompt</div>
+          <div class="sub" id="pvMeta">—</div>
+        </div>
+        <div class="row">
+          <button class="btn sm" id="pvCopyBtn">Copy</button>
+          <button class="btn sm mint" id="pvPushBtn">Push Live</button>
+        </div>
+      </div>
+      <pre id="pvText">Loading…</pre>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const Q = new URLSearchParams(location.search).get("t") || "";
+const H = { "Content-Type": "application/json", "X-Vayu-Token": Q };
+const apiGet = p => fetch(p + (p.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(Q), { headers: H }).then(r => r.json());
+const apiPost = (p, b) => fetch(p + "?t=" + encodeURIComponent(Q), { method: "POST", headers: H, body: JSON.stringify(b || {}) }).then(r => r.json());
+
+let state = { data: null, platFilter: "all", cur: null, previewText: "" };
+
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.style.display = "block";
+  clearTimeout(window.__tt); window.__tt = setTimeout(() => el.style.display = "none", 2200);
+}
+function switchTab(t) {
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === t));
+  ["list", "edit", "preview"].forEach(k => $("tab-" + k).classList.toggle("hidden", k !== t));
+  if (t === "preview") loadPreview();
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+
+async function loadList() {
+  const d = await apiGet("/api/live-ctx/list");
+  state.data = d;
+  $("statusSub").textContent = `${d.platform} · ${d.live_running ? "live session active" : "live offline"} · ${d.dir}`;
+  renderCore(d.core || []);
+  renderPacks(d.packs || []);
+}
+function renderCore(items) {
+  $("coreList").innerHTML = "";
+  for (const c of items) {
+    const el = document.createElement("div"); el.className = "item";
+    el.innerHTML = `<div class="meta"><div class="name">${c.name} ${c.modified ? '<span class="pill mod">edited</span>' : ''}</div><div class="desc">${c.description}</div></div><span class="sub">~${c.tokens} tok</span>`;
+    el.onclick = () => openEditor(c.id);
+    $("coreList").appendChild(el);
+  }
+}
+function renderPacks(items) {
+  $("packList").innerHTML = "";
+  const shown = items.filter(p => state.platFilter === "all" || !p.platforms.length || p.platforms.includes(state.platFilter));
+  if (!shown.length) {
+    $("packList").innerHTML = `<div class="sub">No packs for this platform filter.</div>`;
+    return;
+  }
+  for (const p of shown) {
+    const el = document.createElement("div"); el.className = "item";
+    const tags = p.platforms.length ? p.platforms.join(", ") : "all";
+    el.innerHTML = `<div class="meta"><div class="name">${p.name} <span class="pill ${p.enabled ? 'on' : ''}">${tags}</span> ${p.modified ? '<span class="pill mod">edited</span>' : ''}</div><div class="desc">${p.description || p.id} · ~${p.tokens} tok</div></div>`;
+    const sw = document.createElement("div");
+    sw.className = "switch" + (p.enabled ? " on" : "");
+    sw.onclick = async e => {
+      e.stopPropagation();
+      const res = await apiPost("/api/live-ctx/toggle", { id: p.id, enabled: !p.enabled });
+      if (res.error) return toast(res.error);
+      toast(`${p.name}: ${!p.enabled ? "ON" : "OFF"}`);
+      loadList();
+    };
+    el.appendChild(sw);
+    el.onclick = () => openEditor(p.id);
+    $("packList").appendChild(el);
+  }
+}
+async function openEditor(id) {
+  const e = await apiGet("/api/live-ctx/get?id=" + encodeURIComponent(id));
+  if (e.error) return toast(e.error);
+  state.cur = e;
+  $("edTitle").textContent = e.name || (e.id === "prompt" ? "Core Policy Prompt" : "Shortcuts Table");
+  $("edMeta").textContent = `${e.id} · ${e.builtin ? "built-in" : "custom"}${e.modified ? " · edited" : ""}`;
+  $("edText").value = e.content || "";
+  $("edResetBtn").classList.toggle("hidden", !e.builtin);
+  $("edDelBtn").classList.toggle("hidden", !!e.builtin);
+  updateEdCount();
+  switchTab("edit");
+}
+function updateEdCount() {
+  const n = $("edText").value.length;
+  $("edCount").textContent = `${n} chars · ~${Math.ceil(n / 4)} tok`;
+}
+$("edText").oninput = updateEdCount;
+
+async function saveCur(push) {
+  if (!state.cur) return;
+  const r = await apiPost("/api/live-ctx/save", { id: state.cur.id, content: $("edText").value });
+  if (r.error) return toast(r.error);
+  state.cur = r;
+  $("edMeta").textContent = `${r.id} · ${r.builtin ? "built-in" : "custom"}${r.modified ? " · edited" : ""}`;
+  if (push) {
+    const p = await apiPost("/api/live-ctx/push", {});
+    toast(p.pushed ? "Saved & pushed to Live session" : "Saved (no active Live session)");
+  } else {
+    toast("Saved");
+  }
+  loadList();
+}
+$("edSaveBtn").onclick = () => saveCur(false);
+$("edSavePushBtn").onclick = () => saveCur(true);
+$("edResetBtn").onclick = async () => {
+  if (!state.cur) return;
+  const r = await apiPost("/api/live-ctx/reset", { id: state.cur.id });
+  if (r.error) return toast(r.error);
+  openEditor(state.cur.id); loadList(); toast("Reset to default");
+};
+$("edDelBtn").onclick = async () => {
+  if (!state.cur || state.cur.builtin) return;
+  const r = await apiPost("/api/live-ctx/delete", { id: state.cur.id });
+  if (r.error) return toast(r.error);
+  state.cur = null; switchTab("list"); loadList(); toast("Deleted pack");
+};
+async function loadPreview() {
+  const r = await apiGet("/api/live-ctx/preview");
+  state.previewText = r.prompt || "";
+  $("pvText").textContent = state.previewText;
+  $("pvMeta").textContent = `${r.platform} · ${r.window_count} windows · ${r.chars} chars · ~${r.tokens} tok`;
+}
+async function pushNow() {
+  const r = await apiPost("/api/live-ctx/push", {});
+  toast(r.pushed ? `Pushed (~${r.tokens} tok) to Live` : "No active Live session (applies on next start)");
+}
+$("pushTopBtn").onclick = pushNow;
+$("pvPushBtn").onclick = pushNow;
+$("pvCopyBtn").onclick = () => navigator.clipboard?.writeText(state.previewText).then(() => toast("Copied"));
+$("refreshBtn").onclick = () => { loadList(); if (!$("tab-preview").classList.contains("hidden")) loadPreview(); };
+
+document.querySelectorAll("#platFilters button").forEach(b => {
+  b.onclick = () => {
+    state.platFilter = b.dataset.plat;
+    document.querySelectorAll("#platFilters button").forEach(x => x.classList.toggle("primary", x === b));
+    if (state.data) renderPacks(state.data.packs || []);
+  };
+});
+$("newBtn").onclick = () => $("newPackBox").classList.toggle("hidden");
+$("npCancel").onclick = () => $("newPackBox").classList.add("hidden");
+$("npCreate").onclick = async () => {
+  const name = $("npName").value.trim();
+  if (!name) return toast("Name required");
+  const plats = [...document.querySelectorAll(".npPlat:checked")].map(x => x.value);
+  const r = await apiPost("/api/live-ctx/create", { id: "", name, description: $("npDesc").value.trim(), platforms: plats, content: $("npBody").value });
+  if (r.error) return toast(r.error);
+  $("npName").value = ""; $("npDesc").value = ""; $("npBody").value = "";
+  $("newPackBox").classList.add("hidden");
+  loadList(); toast("Created pack");
+};
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async e => {
+  const f = e.target.files?.[0]; if (!f) return;
+  const text = await f.text();
+  const base = f.name.replace(/\.(md|txt)$/i, "");
+  $("npName").value = base; $("npDesc").value = `Imported from ${f.name}`; $("npBody").value = text;
+  $("newPackBox").classList.remove("hidden");
+  e.target.value = "";
+};
+
+loadList();
+</script>
+</body>
+</html>

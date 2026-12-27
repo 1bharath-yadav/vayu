@@ -100,10 +100,7 @@ fn existing_platform_skill_path(platform: &str) -> String {
         "windows" => "vayu-windows",
         _ => "vayu-linux",
     };
-    [
-        format!("{home}/.agents/{name}/SKILL.md"),
-        format!("{home}/.agents/skills/{name}/SKILL.md"),
-    ]
+    [format!("{home}/.agents/skills/{name}/SKILL.md")]
     .into_iter()
     .find(|p| Path::new(p).is_file())
     .unwrap_or_default()

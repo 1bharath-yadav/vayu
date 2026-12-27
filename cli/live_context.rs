@@ -1,0 +1,435 @@
+//! Live agent context builder, strict URL validation, safe argv-only command runner,
+//! and cross-platform app/window launchers (zero shell injection, secret-scrubbed output).
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use vayu_core::WindowInfo;
+use vayu_core::config::Config;
+use vayu_core::scrub::{is_denied_memory_source, scrub_memory_text};
+use vayu_core::{Result, VayuError};
+use vayu_platform::PlatformBackend;
+
+const MAX_CMD_OUTPUT_CHARS: usize = 2000;
+const MAX_WINDOW_TITLE_CHARS: usize = 60;
+const SHELL_META_CHARS: &[char] = &[';', '|', '&', '>', '<', '`', '$', '\n', '\r'];
+const SECRET_PATH_NEEDLES: &[&str] = &[
+    ".ssh", ".aws", ".gnupg", ".env", "id_rsa", "id_ed25519", "credentials",
+    ".netrc", ".git-credentials", "/etc/shadow", "/etc/gshadow", "/proc/", "vayu/env",
+];
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// Compact window snapshot embedded in `setup.system_instruction` AND returned inside
+/// window-mutating tool responses (`open_app`, `focus_window`, `switch_workspace`).
+pub fn window_snapshot_json(windows: &[WindowInfo]) -> Value {
+    let items: Vec<Value> = windows
+        .iter()
+        .take(8)
+        .map(|w| json!({ "id": w.id, "app": w.app, "title": truncate_chars(&w.title, MAX_WINDOW_TITLE_CHARS), "ws": w.workspace, "focused": w.focused }))
+        .collect();
+    let active = windows
+        .iter()
+        .find(|w| w.focused)
+        .map(|w| format!("{} — {}", w.app, truncate_chars(&w.title, MAX_WINDOW_TITLE_CHARS)))
+        .unwrap_or_default();
+    json!({ "active": active, "count": windows.len(), "windows": items })
+}
+
+/// Builds the Gemini Live `system_instruction` strictly from the dedicated Live Context
+/// artifact store (`~/.local/state/vayu/live-context/`). CLI-agent skills (`Plugins -> Skills`)
+/// are intentionally excluded so they apply only to coding/CLI agents.
+pub fn build_live_system_prompt(_cfg: &Config, platform: &str, windows: &[WindowInfo], size: (u32, u32)) -> String {
+    crate::live_context_store::assemble_prompt(platform, windows, size)
+}
+
+/// Strict scheme allowlist (`http://`, `https://`, `mailto:`). Blocks `javascript:`, `file:`,
+/// `data:`, control chars, and Windows shell metacharacters.
+pub fn validate_safe_url(raw: &str) -> Result<String> {
+    let s = raw.trim();
+    if s.is_empty() || s.chars().any(|c| c.is_control() || matches!(c, '&' | '|' | '^' | ';' | '`' | '<' | '>')) {
+        return Err(VayuError::InvalidArgs("URL contains invalid control or shell characters".into()));
+    }
+    let lower = s.to_ascii_lowercase();
+    let allowed = lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:");
+    if !allowed {
+        return Err(VayuError::Denied(format!("disallowed URL scheme in '{s}' (only http/https/mailto allowed)")));
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let rest = s.split_once("://").map(|(_, r)| r).unwrap_or("");
+        if rest.is_empty() || rest.starts_with('/') || rest.contains(' ') {
+            return Err(VayuError::InvalidArgs("malformed http(s) URL".into()));
+        }
+    }
+    Ok(s.to_string())
+}
+
+/// Opens a validated URL without invoking a shell (`xdg-open`, `rundll32`, `am start`).
+pub fn open_url_safe(raw: &str) -> Result<String> {
+    let url = validate_safe_url(raw)?;
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("rundll32.exe");
+        c.args(["url.dll,FileProtocolHandler", &url]);
+        c
+    };
+    #[cfg(target_os = "android")]
+    let mut cmd = {
+        let mut c = Command::new("am");
+        c.args(["start", "--user", "0", "-a", "android.intent.action.VIEW", "-d", &url]);
+        c
+    };
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| VayuError::Runtime(format!("failed to open URL: {e}")))?;
+    Ok(url)
+}
+
+/// Fuzzy-matches a window by app class, title, or id (case-insensitive substring scoring).
+pub fn find_window_fuzzy<'a>(windows: &'a [WindowInfo], query: &str) -> Option<&'a WindowInfo> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    windows
+        .iter()
+        .filter_map(|w| {
+            let app = w.app.to_ascii_lowercase();
+            let title = w.title.to_ascii_lowercase();
+            let id = w.id.to_ascii_lowercase();
+            let score = if id == q || app == q {
+                100
+            } else if app.contains(&q) {
+                80
+            } else if title.contains(&q) {
+                60
+            } else {
+                0
+            };
+            (score > 0).then_some((score, w))
+        })
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, w)| w)
+}
+
+/// Focuses an existing matching window, or launches the app and polls up to `1.5 s` until mapped.
+pub fn open_app_and_wait(backend: &dyn PlatformBackend, target: &str) -> Result<Value> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err(VayuError::InvalidArgs("target is required".into()));
+    }
+    if t.contains("://") || t.to_ascii_lowercase().starts_with("mailto:") {
+        let url = open_url_safe(t)?;
+        let wins = backend.list_windows().unwrap_or_default();
+        return Ok(json!({ "ok": true, "opened_url": url, "windows": window_snapshot_json(&wins) }));
+    }
+    let wins = backend.list_windows().unwrap_or_default();
+    if let Some(w) = find_window_fuzzy(&wins, t) {
+        if !w.workspace.is_empty() {
+            let _ = backend.switch_workspace(&w.workspace);
+        }
+        backend.focus_window(&w.id)?;
+        let after = backend.list_windows().unwrap_or_default();
+        return Ok(json!({ "ok": true, "action": "focused", "window": w.app, "title": truncate_chars(&w.title, MAX_WINDOW_TITLE_CHARS), "windows": window_snapshot_json(&after) }));
+    }
+    spawn_app_no_shell(t)?;
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        let cur = backend.list_windows().unwrap_or_default();
+        if let Some(w) = find_window_fuzzy(&cur, t) {
+            if !w.workspace.is_empty() {
+                let _ = backend.switch_workspace(&w.workspace);
+            }
+            let _ = backend.focus_window(&w.id);
+            return Ok(json!({ "ok": true, "action": "launched_and_focused", "window": w.app, "title": truncate_chars(&w.title, MAX_WINDOW_TITLE_CHARS), "windows": window_snapshot_json(&cur) }));
+        }
+    }
+    let cur = backend.list_windows().unwrap_or_default();
+    Ok(json!({ "ok": true, "action": "launched", "target": t, "windows": window_snapshot_json(&cur) }))
+}
+
+fn spawn_app_no_shell(target: &str) -> Result<()> {
+    let low = target.trim().to_ascii_lowercase();
+    #[cfg(target_os = "linux")]
+    {
+        let bin = match low.as_str() {
+            "chrome" | "google chrome" | "google-chrome" => {
+                ["google-chrome-stable", "google-chrome", "chromium"].into_iter().find(|b| vayu_core::env::has_binary(b)).unwrap_or("chromium")
+            }
+            "vscode" | "code" => if vayu_core::env::has_binary("code") { "code" } else { "codium" },
+            _ => target.trim(),
+        };
+        if vayu_core::env::has_binary(bin) {
+            Command::new(bin).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| VayuError::Runtime(format!("failed to launch '{bin}': {e}")))?;
+            return Ok(());
+        }
+        if vayu_core::env::has_binary("gtk-launch") {
+            let mut c = Command::new("gtk-launch");
+            c.arg(target.trim()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            if c.spawn().is_ok() {
+                return Ok(());
+            }
+        }
+        return Err(VayuError::NotFound(format!("app '{target}' not found on PATH or desktop entries")));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("rundll32.exe").args(["shell32.dll,Control_RunDLL", target.trim()])
+            .spawn().map_err(|e| VayuError::Runtime(format!("launch failed: {e}")))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let pkg = match low.as_str() {
+            "chrome" => "com.android.chrome",
+            "whatsapp" => "com.whatsapp",
+            "youtube" => "com.google.android.youtube",
+            "settings" => "com.android.settings",
+            "telegram" => "org.telegram.messenger",
+            "instagram" => "com.instagram.android",
+            _ => target.trim(),
+        };
+        Command::new("am").args(["start", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| VayuError::Runtime(format!("android launch failed: {e}")))?;
+        return Ok(());
+    }
+}
+
+/// Pure-Rust POSIX quote-aware argv splitter rejecting shell metacharacters.
+pub fn split_argv_no_shell(raw: &str) -> Result<Vec<String>> {
+    if raw.chars().any(|c| SHELL_META_CHARS.contains(&c)) {
+        return Err(VayuError::Denied("shell metacharacters require confirmation".into()));
+    }
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if c == '\\' => {
+                if let Some(n) = chars.next() { cur.push(n); }
+            }
+            Some(_) => cur.push(c),
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    args.push(std::mem::take(&mut cur));
+                }
+            }
+            None if c == '\\' => {
+                if let Some(n) = chars.next() { cur.push(n); }
+            }
+            None => cur.push(c),
+        }
+    }
+    if quote.is_some() {
+        return Err(VayuError::InvalidArgs("unclosed quote in command".into()));
+    }
+    if !cur.is_empty() {
+        args.push(cur);
+    }
+    if args.is_empty() {
+        return Err(VayuError::InvalidArgs("empty command".into()));
+    }
+    Ok(args)
+}
+
+fn touches_secret_path(arg: &str) -> bool {
+    let low = arg.to_ascii_lowercase();
+    if low.split(['/', '\\']).any(|seg| seg == "..") {
+        return true;
+    }
+    is_denied_memory_source(arg) || SECRET_PATH_NEEDLES.iter().any(|n| low.contains(n))
+}
+
+fn has_file_operand(args: &[String]) -> bool {
+    let mut skip_next = false;
+    for a in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(a.as_str(), "-n" | "-c" | "-f") {
+            skip_next = true;
+            continue;
+        }
+        if a == "-" || a == "--" {
+            return false;
+        }
+        if !a.starts_with('-') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Strict allowlist for zero-shell AutoAllow execution. Everything else prompts via HUD confirm.
+pub fn is_safe_readonly_argv(argv: &[String]) -> bool {
+    let Some(bin) = argv.first().map(|s| s.as_str()) else { return false };
+    let args = &argv[1..];
+    if args.iter().any(|a| touches_secret_path(a)) {
+        return false;
+    }
+    match bin {
+        "ls" | "pwd" | "whoami" | "date" | "uname" | "uptime" => true,
+        "cat" | "head" | "tail" | "wc" => has_file_operand(args),
+        "rg" => !args.iter().any(|a| a == "--pre" || a.starts_with("--pre=")),
+        "git" => {
+            let sub = args.first().map(String::as_str).unwrap_or("");
+            let bad = args.iter().any(|a| a == "--ext-diff" || a == "-c" || a.starts_with("--exec") || a.starts_with("--upload-pack"));
+            !bad && matches!(sub, "status" | "diff" | "log" | "branch")
+        }
+        "vayu" => {
+            let sub = args.first().map(String::as_str).unwrap_or("");
+            matches!(sub, "status" | "windows" | "observe")
+        }
+        _ => false,
+    }
+}
+
+/// Executes an argv command directly (or via `sh -c` only when caller already passed user confirmation),
+/// enforcing timeout, 2000-char cap, and `vayu_core::scrub` secret redaction.
+pub fn run_command_bounded(argv: &[String], shell_fallback: Option<&str>, cwd: Option<&Path>, timeout_sec: u64) -> Value {
+    let mut cmd = if let Some(raw) = shell_fallback {
+        let mut c = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        if cfg!(windows) { c.args(["/C", raw]); } else { c.args(["-c", raw]); }
+        c
+    } else {
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..]);
+        c
+    };
+    if let Some(d) = cwd.filter(|p| p.is_dir()) {
+        cmd.current_dir(d);
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": format!("spawn failed: {e}") }),
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout_sec.clamp(1, 30));
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return json!({ "ok": false, "error": format!("command timed out after {timeout_sec}s") });
+            }
+        }
+    }
+    let out = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(e) => return json!({ "ok": false, "error": e.to_string() }),
+    };
+    let mut stdout = scrub_memory_text(&String::from_utf8_lossy(&out.stdout)).text;
+    let mut stderr = scrub_memory_text(&String::from_utf8_lossy(&out.stderr)).text;
+    let truncated = stdout.chars().count() > MAX_CMD_OUTPUT_CHARS || stderr.chars().count() > MAX_CMD_OUTPUT_CHARS;
+    if stdout.chars().count() > MAX_CMD_OUTPUT_CHARS {
+        stdout = stdout.chars().take(MAX_CMD_OUTPUT_CHARS).collect();
+    }
+    if stderr.chars().count() > MAX_CMD_OUTPUT_CHARS {
+        stderr = stderr.chars().take(MAX_CMD_OUTPUT_CHARS).collect();
+    }
+    json!({
+        "ok": out.status.success(),
+        "exit_code": out.status.code().unwrap_or(-1),
+        "stdout": stdout,
+        "stderr": stderr,
+        "truncated": truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_validator_blocks_smuggling_and_shell_chars() {
+        assert!(validate_safe_url("https://example.com/docs").is_ok());
+        assert!(validate_safe_url("http://127.0.0.1:7878").is_ok());
+        assert!(validate_safe_url("mailto:a@b.com").is_ok());
+        assert!(validate_safe_url("javascript:alert(1)").is_err());
+        assert!(validate_safe_url("file:///etc/passwd").is_err());
+        assert!(validate_safe_url("https://x.com/&whoami").is_err());
+        assert!(validate_safe_url("https://x.com/\nwhoami").is_err());
+    }
+
+    #[test]
+    fn readonly_classifier_blocks_bypasses_and_secret_paths() {
+        let ok = split_argv_no_shell("git status -s").unwrap();
+        assert!(is_safe_readonly_argv(&ok));
+
+        assert!(split_argv_no_shell("ls; rm -rf /").is_err());
+        assert!(split_argv_no_shell("echo `id`").is_err());
+        assert!(split_argv_no_shell("ls $(whoami)").is_err());
+        assert!(split_argv_no_shell("ls\nid").is_err());
+
+        let ext_diff = split_argv_no_shell("git log -p --ext-diff").unwrap();
+        assert!(!is_safe_readonly_argv(&ext_diff));
+        let rg_pre = split_argv_no_shell("rg --pre evil foo .").unwrap();
+        assert!(!is_safe_readonly_argv(&rg_pre));
+        let ssh = split_argv_no_shell("cat ~/.ssh/id_rsa").unwrap();
+        assert!(!is_safe_readonly_argv(&ssh));
+        let envf = split_argv_no_shell("cat .env.local").unwrap();
+        assert!(!is_safe_readonly_argv(&envf));
+        let rm = split_argv_no_shell("rm foo.txt").unwrap();
+        assert!(!is_safe_readonly_argv(&rm));
+        let trav = split_argv_no_shell("cat foo/../../etc/passwd").unwrap();
+        assert!(!is_safe_readonly_argv(&trav));
+        let shadow = split_argv_no_shell("rg password /etc/shadow").unwrap();
+        assert!(!is_safe_readonly_argv(&shadow));
+        let cat_stdin = split_argv_no_shell("cat").unwrap();
+        assert!(!is_safe_readonly_argv(&cat_stdin));
+        let head_no_file = split_argv_no_shell("head -n 20").unwrap();
+        assert!(!is_safe_readonly_argv(&head_no_file));
+        let cat_dash = split_argv_no_shell("cat -").unwrap();
+        assert!(!is_safe_readonly_argv(&cat_dash));
+        let cat_ok = split_argv_no_shell("cat README.md").unwrap();
+        assert!(is_safe_readonly_argv(&cat_ok));
+    }
+
+    #[test]
+    fn window_snapshot_truncates_long_titles_and_caps_count() {
+        let long_t = "a".repeat(200);
+        let wins: Vec<WindowInfo> = (0..12)
+            .map(|i| WindowInfo {
+                id: format!("{i}"),
+                app: "chrome".into(),
+                title: long_t.clone(),
+                x: 0, y: 0, w: 800, h: 600,
+                workspace: "1".into(),
+                scale: 1.0,
+                focused: i == 0,
+            })
+            .collect();
+        let snap = window_snapshot_json(&wins);
+        assert_eq!(snap["windows"].as_array().unwrap().len(), 8);
+        let t0 = snap["windows"][0]["title"].as_str().unwrap();
+        assert!(t0.chars().count() <= MAX_WINDOW_TITLE_CHARS);
+        assert!(t0.ends_with('…'));
+    }
+}

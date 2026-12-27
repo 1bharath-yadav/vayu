@@ -422,6 +422,7 @@ pub fn run_agent_prompt_with_dot_env_events(
     wait_child_cancellable_stream(&mut child, &agent, timeout, cancel, on_chunk)
 }
 
+#[cfg(test)]
 pub(crate) fn wait_child_cancellable(
     child: &mut std::process::Child,
     agent: &str,

@@ -8,12 +8,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::Mutex;
+#[cfg(feature = "live-ws")]
+use tokio::sync::oneshot;
+#[cfg(feature = "live-ws")]
 use vayu_core::protocol::{HudEvent, RpcRequest};
 use vayu_core::{Result, VayuError};
+#[cfg(any(feature = "live-ws", test))]
 use vayu_perception::LiveFrameEncoder;
 
-use crate::daemon::{DaemonState, dispatch_rpc};
+use crate::daemon::DaemonState;
+#[cfg(feature = "live-ws")]
+use crate::daemon::dispatch_rpc;
 
 pub const MAX_FPS_INTERVAL_MS: u64 = 1000;
 pub const CONFIRM_TIMEOUT_SEC: u64 = 30;
@@ -29,7 +35,7 @@ pub(super) enum ToolTier {
 pub fn classify_tool(name: &str) -> ToolTier {
     match name {
         "point_at" | "draw_annotation" | "clear_overlay" | "inspect_screen" | "zoom_region"
-        | "delegate_task" => ToolTier::AutoAllow,
+        | "delegate_task" | "open_app" | "focus_window" | "switch_workspace" => ToolTier::AutoAllow,
         _ => ToolTier::SafetyGated,
     }
 }
@@ -97,11 +103,10 @@ impl SpeechFrameGate {
 }
 
 /// Shared tool declarations sent in `BidiGenerateContentSetup`.
-#[cfg_attr(not(feature = "live-ws"), allow(dead_code))]
-
-pub use crate::live_tools::{
-    capture_live_frame, default_live_tools, dispatch_live_tool,
-};
+#[cfg(any(feature = "live-ws", test))]
+pub use crate::live_tools::dispatch_live_tool;
+#[cfg(feature = "live-ws")]
+pub use crate::live_tools::{capture_live_frame, default_live_tools};
 
 pub fn live_status_json(st: &DaemonState) -> Value {
     json!({
@@ -160,11 +165,20 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         .into_iter()
         .map(|(name, description, parameters)| LiveToolSpec { name, description, parameters })
         .collect();
+    let (platform_name, init_windows, disp_size) = {
+        let be = vayu_platform::default_backend();
+        (
+            be.name().to_string(),
+            be.list_windows().unwrap_or_default(),
+            be.display_size().unwrap_or((1280, 720)),
+        )
+    };
+    let sys_prompt = crate::live_context::build_live_system_prompt(&cfg, &platform_name, &init_windows, disp_size);
     let session = match GeminiLiveSession::connect(LiveSessionConfig {
         api_key,
         model: cfg.live.model.clone(),
         thinking_level: cfg.live.thinking_level.clone(),
-        system_instruction: "You are Vayu, a fast desktop assistant. Every image has [0..1000] coordinate rulers on all four borders (X top/bottom, Y left/right); labels are ALWAYS full-screen [0..1000], even on zoom_region crops. For ANY labeled button, tab, menu, or toggle, ALWAYS call click_text(label) first (never guess raw click coords). If click_text returns ambiguous:true, re-call click_text with near_y/near_x for the right candidate. For unlabeled icons, call zoom_region BEFORE clicking; after any missed click, zoom_region instead of repeating the same Y/X. Check the magenta crosshair on verify frames. Keep spoken replies concise.".into(),
+        system_instruction: sys_prompt,
         tools,
     })
     .await
@@ -179,6 +193,19 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
     };
 
     let tx_session = session.tx_session();
+    let (ctx_tx, mut ctx_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    {
+        state.lock().await.live_ctx_tx = Some(ctx_tx);
+    }
+    let tx_ctx_push = tx_session.clone();
+    let ctx_task = tokio::spawn(async move {
+        while let Some(note) = ctx_rx.recv().await {
+            if let Err(e) = tx_ctx_push.send_context(&note).await {
+                tracing::debug!(error = %e, "live push context ended");
+                break;
+            }
+        }
+    });
     let st_loop = state.clone();
     let encoder = Arc::new(Mutex::new(LiveFrameEncoder::new(
         cfg.live.max_frame_edge,
@@ -443,9 +470,11 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         }
         audio.stop();
         mic_task.abort();
+        ctx_task.abort();
         let mut st = st_loop.lock().await;
         st.live_running = false;
         st.live_stop_tx = None;
+        st.live_ctx_tx = None;
         st.live_zoom_bounds = None;
         let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(vayu_core::VoicePhase::Idle), "Ready");
         st.emit_state();

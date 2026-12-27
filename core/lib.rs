@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod config_env;
+pub mod cursor_geom;
 pub mod env;
 pub mod fsm;
 pub mod protocol;

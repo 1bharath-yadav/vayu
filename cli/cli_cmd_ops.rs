@@ -36,9 +36,15 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     if !yes {
                         commands::check_action_gate(&cfg, backend.as_ref(), "drag", "")?;
                     }
-                    backend.drag(x1, y1, x2, y2)?;
-                    audit::record_audit_with_args("drag", "", "ok", Some(json!({"op":"drag","x1":x1,"y1":y1,"x2":x2,"y2":y2})));
-                    Ok((json!({ "ok": true, "from": [x1, y1], "to": [x2, y2] }), vec![]))
+                    let speed = vayu_core::cursor_geom::CursorSpeed::parse(&cfg.execution.action_speed);
+                    let pts: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(
+                        &[(x1 as f64, y1 as f64), (x2 as f64, y2 as f64)],
+                        speed,
+                        2.0,
+                    ).into_iter().map(|p| (p.x, p.y, p.dt_ms)).collect();
+                    backend.stroke_points(&pts)?;
+                    audit::record_audit_with_args("drag", "", "ok", Some(json!({"op":"drag","x1":x1,"y1":y1,"x2":x2,"y2":y2,"points":pts.len()})));
+                    Ok((json!({ "ok": true, "from": [x1, y1], "to": [x2, y2], "points": pts.len() }), vec![]))
                 }
                 ActCmd::Scroll { x, y, dx, dy } => {
                     backend.scroll(x, y, dx, dy)?;
@@ -112,6 +118,30 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                         }),
                         vec![],
                     ))
+                }
+                ActCmd::Draw { shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, points, speed, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", &shape)?;
+                    }
+                    let parsed_pts: Vec<(f64, f64)> = match points.as_deref() {
+                        Some(raw) => serde_json::from_str::<Vec<[f64; 2]>>(raw)
+                            .map_err(|e| VayuError::InvalidArgs(format!("invalid --points JSON: {e}")))?
+                            .into_iter().map(|p| (p[0], p[1])).collect(),
+                        None => Vec::new(),
+                    };
+                    let subpaths = vayu_core::cursor_geom::build_shape_subpaths(
+                        &shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, &parsed_pts,
+                    )?;
+                    let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
+                    let mut total_pts = 0usize;
+                    for sp in &subpaths {
+                        let timed: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(sp, spd, 2.0)
+                            .into_iter().map(|p| (p.x, p.y, p.dt_ms)).collect();
+                        total_pts += timed.len();
+                        backend.stroke_points(&timed)?;
+                    }
+                    audit::record_audit_with_args("act_draw", &shape, "ok", Some(json!({"shape": shape, "strokes": subpaths.len(), "points": total_pts})));
+                    Ok((json!({ "ok": true, "shape": shape, "strokes": subpaths.len(), "points": total_pts }), vec![]))
                 }
                 ActCmd::Run { file, stdin } => {
                     let raw = if stdin {

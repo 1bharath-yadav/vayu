@@ -253,6 +253,109 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
         return write_json(&mut stream, "200 OK", crate::artifacts::clean_artifact_temp(inc)).await;
     }
 
+    if path.starts_with("/api/live-ctx/") {
+        let req: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+        let plat = crate::catalog::current_platform_key();
+        let (status, body) = match (method, path) {
+            ("GET", "/api/live-ctx/list") => {
+                let mut v = crate::live_context_store::list_payload(plat);
+                let live_on = state.lock().await.live_running;
+                v["live_running"] = json!(live_on);
+                ("200 OK", v)
+            }
+            ("GET", "/api/live-ctx/get") => {
+                let id = query.get("id").map(String::as_str).unwrap_or("");
+                match crate::live_context_store::get_entry(id) {
+                    Ok(v) => ("200 OK", v),
+                    Err(e) => ("404 Not Found", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/live-ctx/save") => {
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                let content = req.get("content").and_then(Value::as_str).unwrap_or("");
+                match crate::live_context_store::save_entry(id, content) {
+                    Ok(v) => ("200 OK", v),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/live-ctx/toggle") => {
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                let en = req.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                match crate::live_context_store::toggle_pack(id, en) {
+                    Ok(v) => ("200 OK", v),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/live-ctx/create") => {
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                let name = req.get("name").and_then(Value::as_str).unwrap_or("");
+                let desc = req.get("description").and_then(Value::as_str).unwrap_or("");
+                let plats: Vec<String> = req
+                    .get("platforms")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let content = req.get("content").and_then(Value::as_str).unwrap_or("");
+                match crate::live_context_store::create_pack(id, name, desc, &plats, content) {
+                    Ok(v) => ("200 OK", v),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/live-ctx/delete") => {
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                match crate::live_context_store::delete_pack(id) {
+                    Ok(deleted) => ("200 OK", json!({ "deleted": deleted })),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/live-ctx/reset") => {
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                match crate::live_context_store::reset_entry(id) {
+                    Ok(v) => ("200 OK", v),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("GET", "/api/live-ctx/preview") => {
+                let (pname, wins, size) = tokio::task::spawn_blocking(|| {
+                    let be = vayu_platform::default_backend();
+                    (
+                        be.name().to_string(),
+                        be.list_windows().unwrap_or_default(),
+                        be.display_size().unwrap_or((1280, 720)),
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| (plat.to_string(), vec![], (1280, 720)));
+                ("200 OK", crate::live_context_store::preview_payload(&pname, &wins, size))
+            }
+            ("POST", "/api/live-ctx/push") => {
+                let (pname, wins, size) = tokio::task::spawn_blocking(|| {
+                    let be = vayu_platform::default_backend();
+                    (
+                        be.name().to_string(),
+                        be.list_windows().unwrap_or_default(),
+                        be.display_size().unwrap_or((1280, 720)),
+                    )
+                })
+                .await
+                .unwrap_or_else(|_| (plat.to_string(), vec![], (1280, 720)));
+                let pv = crate::live_context_store::preview_payload(&pname, &wins, size);
+                let prompt = pv["prompt"].as_str().unwrap_or("").to_string();
+                let pushed = {
+                    let st = state.lock().await;
+                    if let Some(tx) = &st.live_ctx_tx {
+                        tx.send(format!("[UPDATED LIVE CONTEXT]\n{prompt}")).is_ok()
+                    } else {
+                        false
+                    }
+                };
+                ("200 OK", json!({ "pushed": pushed, "tokens": pv["tokens"], "chars": pv["chars"] }))
+            }
+            _ => ("404 Not Found", json!({ "error": "unknown live-ctx endpoint" })),
+        };
+        return write_json(&mut stream, status, body).await;
+    }
+
     if method == "GET" && let Some(id) = path.strip_prefix("/api/artifact/") {
         let (m, _) = match crate::artifacts::get_artifact_for_platform(id, crate::catalog::current_platform_key()) {
             Ok(pair) => pair,

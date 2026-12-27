@@ -39,6 +39,15 @@ pub trait PlatformBackend: Send + Sync {
     fn capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame>;
     fn click(&self, x: i32, y: i32, button: MouseButton, clicks: u8) -> Result<()>;
     fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()>;
+    /// Trace a single mouse-down stroke through timed `(x, y, dt_ms)` waypoints.
+    fn stroke_points(&self, pts: &[(i32, i32, u64)]) -> Result<()> {
+        if pts.len() < 2 {
+            return Ok(());
+        }
+        let (x1, y1, _) = pts[0];
+        let (x2, y2, _) = pts[pts.len() - 1];
+        self.drag(x1, y1, x2, y2)
+    }
     fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()>;
     fn type_text(&self, text: &str) -> Result<()>;
     fn press_key(&self, key: &str) -> Result<()>;

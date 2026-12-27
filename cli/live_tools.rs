@@ -150,6 +150,45 @@ pub fn default_live_tools() -> Vec<(String, String, Value)> {
                 "required": ["dy"]
             }),
         ),
+        (
+            "open_app".into(),
+            "Focus a running app, launch an app by name (e.g. 'chrome'), or open an http(s):// / mailto: URL. Waits up to 1.5s for focus and returns updated open windows.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ),
+        (
+            "focus_window".into(),
+            "List open windows when target is omitted/'list', or fuzzy-focus a matching window and return updated window list.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } }
+            }),
+        ),
+        (
+            "switch_workspace".into(),
+            "Switch to a workspace/desktop by number or name and return updated open windows.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ),
+        (
+            "run_command".into(),
+            "Run a shell command. Simple read-only argv commands execute immediately (secret-scrubbed, 2000-char cap, 15s timeout); mutating or chained commands ask user confirmation.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "cmd": { "type": "STRING" },
+                    "cwd": { "type": "STRING" },
+                    "timeout_sec": { "type": "INTEGER" }
+                },
+                "required": ["cmd"]
+            }),
+        ),
     ]
 }
 
@@ -336,6 +375,62 @@ where
                     Err(e) => (json!({ "ok": false, "error": e.to_string() }), None),
                 }
             }
+            "open_app" => {
+                let target = args.get("target").and_then(Value::as_str).unwrap_or("").to_string();
+                let res = tokio::task::spawn_blocking(move || {
+                    let be = vayu_platform::default_backend();
+                    crate::live_context::open_app_and_wait(be.as_ref(), &target)
+                })
+                .await;
+                let out = match res {
+                    Ok(Ok(v)) => v,
+                    Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                };
+                (out, None)
+            }
+            "focus_window" => {
+                let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let res = tokio::task::spawn_blocking(move || {
+                    let be = vayu_platform::default_backend();
+                    let wins = be.list_windows().unwrap_or_default();
+                    if target.is_empty() || target.eq_ignore_ascii_case("list") {
+                        return Ok::<_, VayuError>(crate::live_context::window_snapshot_json(&wins));
+                    }
+                    let Some(w) = crate::live_context::find_window_fuzzy(&wins, &target) else {
+                        return Ok(json!({ "ok": false, "error": format!("no window matching '{target}'"), "windows": crate::live_context::window_snapshot_json(&wins) }));
+                    };
+                    if !w.workspace.is_empty() {
+                        let _ = be.switch_workspace(&w.workspace);
+                    }
+                    be.focus_window(&w.id)?;
+                    let after = be.list_windows().unwrap_or_default();
+                    Ok(json!({ "ok": true, "focused": w.app, "windows": crate::live_context::window_snapshot_json(&after) }))
+                })
+                .await;
+                let out = match res {
+                    Ok(Ok(v)) => v,
+                    Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                };
+                (out, None)
+            }
+            "switch_workspace" => {
+                let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let res = tokio::task::spawn_blocking(move || {
+                    let be = vayu_platform::default_backend();
+                    be.switch_workspace(&target)?;
+                    let wins = be.list_windows().unwrap_or_default();
+                    Ok::<_, VayuError>(json!({ "ok": true, "workspace": target, "windows": crate::live_context::window_snapshot_json(&wins) }))
+                })
+                .await;
+                let out = match res {
+                    Ok(Ok(v)) => v,
+                    Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                };
+                (out, None)
+            }
             "delegate_task" => {
                 let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
                 if prompt.is_empty() {
@@ -365,6 +460,38 @@ where
             _ => (json!({ "ok": false, "error": format!("unknown tool '{name}'") }), None),
         },
         ToolTier::SafetyGated => {
+            if name == "run_command" {
+                let raw_cmd = args.get("cmd").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let cwd = args.get("cwd").and_then(Value::as_str).map(std::path::PathBuf::from);
+                let timeout_sec = args.get("timeout_sec").and_then(Value::as_u64).unwrap_or(15);
+                if raw_cmd.is_empty() {
+                    return (json!({ "ok": false, "error": "cmd is required" }), None);
+                }
+                let parsed = crate::live_context::split_argv_no_shell(&raw_cmd).ok();
+                let safe_ro = parsed.as_deref().is_some_and(crate::live_context::is_safe_readonly_argv);
+                if !safe_ro {
+                    let ok = request_confirmation(
+                        &state,
+                        format!("Run shell command: {raw_cmd}"),
+                        "Not in strict read-only allowlist".into(),
+                        Duration::from_secs(CONFIRM_TIMEOUT_SEC),
+                    )
+                    .await;
+                    if !ok {
+                        return (json!({ "ok": false, "denied": true, "reason": "user denied or timed out" }), None);
+                    }
+                }
+                let out = tokio::task::spawn_blocking(move || {
+                    if safe_ro && let Some(argv) = parsed {
+                        crate::live_context::run_command_bounded(&argv, None, cwd.as_deref(), timeout_sec)
+                    } else {
+                        crate::live_context::run_command_bounded(&[], Some(&raw_cmd), cwd.as_deref(), timeout_sec)
+                    }
+                })
+                .await
+                .unwrap_or_else(|e| json!({ "ok": false, "error": e.to_string() }));
+                return (out, None);
+            }
             let (cfg, delay_ms) = {
                 let st = state.lock().await;
                 (st.cfg.clone(), st.cfg.live.post_action_delay_ms)

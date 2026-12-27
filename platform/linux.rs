@@ -389,16 +389,37 @@ impl PlatformBackend for LinuxBackend {
     }
 
     fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()> {
+        self.stroke_points(&[(x1, y1, 0), (x2, y2, 0)])
+    }
+
+    fn stroke_points(&self, pts: &[(i32, i32, u64)]) -> Result<()> {
+        if pts.len() < 2 {
+            return Ok(());
+        }
         if Self::has_tool("ydotool") {
-            Self::move_cursor(x1, y1)?;
+            Self::move_cursor(pts[0].0, pts[0].1)?;
             Self::ydotool(vec!["click".into(), "0x40".into()])?;
-            let move_res = Self::move_cursor(x2, y2);
+            let mut move_err = None;
+            for &(x, y, dt_ms) in &pts[1..] {
+                if dt_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(dt_ms.min(50)));
+                }
+                if let Err(e) = Self::move_cursor(x, y) {
+                    move_err = Some(e);
+                    break;
+                }
+            }
             let up_res = Self::ydotool(vec!["click".into(), "0x80".into()]);
-            move_res?;
+            if let Some(e) = move_err {
+                return Err(e);
+            }
             return up_res;
         }
-        let args = ["mousemove", &s(x1), &s(y1), "mousedown", "1", "mousemove", &s(x2), &s(y2), "mouseup", "1"]
-            .into_iter().map(String::from).collect::<Vec<_>>();
+        let mut args = vec!["mousemove".into(), s(pts[0].0), s(pts[0].1), "mousedown".into(), "1".into()];
+        for &(x, y, _) in &pts[1..] {
+            args.extend(["mousemove".into(), s(x), s(y)]);
+        }
+        args.extend(["mouseup".into(), "1".into()]);
         Self::run("xdotool", &args, &[])?;
         Ok(())
     }
