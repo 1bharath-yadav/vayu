@@ -2,6 +2,7 @@
 //! and bounded workspace file listing for `@path` autocomplete.
 
 use std::path::{Component, Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -114,6 +115,32 @@ fn read_clipboard_png() -> Result<Vec<u8>> {
 #[cfg(not(target_os = "linux"))]
 fn read_clipboard_png() -> Result<Vec<u8>> {
     Err(VayuError::Unsupported("clipboard image staging is currently Linux-only".into()))
+}
+
+/// Captures a quick screenshot into a private temp PNG (`0600`) for desktop composer attachments.
+pub fn stage_screen_capture() -> Result<AttachmentRef> {
+    #[cfg(target_os = "linux")]
+    {
+        let out = Command::new("grim")
+            .arg("-")
+            .output()
+            .map_err(|e| VayuError::Unsupported(format!("grim unavailable: {e}")))?;
+        if !out.status.success() || out.stdout.is_empty() {
+            return Err(VayuError::Unsupported("screen capture returned empty output".into()));
+        }
+        let path = std::env::temp_dir().join(format!("vayu-capture-{}.png", stamp_ms()));
+        write_private_file(&path, &out.stdout)?;
+        return Ok(AttachmentRef {
+            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture.png".into()),
+            path: path.to_string_lossy().into_owned(),
+            mime: "image/png".into(),
+            bytes: out.stdout.len() as u64,
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err(VayuError::Unsupported("screen capture attachment is only supported on Linux desktop".into()))
+    }
 }
 
 /// Materialize large pasted text into the session scratch directory so giant pastes stay out of draft strings.

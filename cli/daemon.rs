@@ -1428,6 +1428,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             let session_id = req.params.get("session_id").and_then(Value::as_str).unwrap_or(&state.session);
             let res = match kind {
                 "clipboard_image" => crate::attachments::stage_clipboard_image(),
+                "screen_capture" => crate::attachments::stage_screen_capture(),
                 "upload" => {
                     let name = req.params.get("name").and_then(Value::as_str).unwrap_or("file.bin");
                     let mime = req.params.get("mime").and_then(Value::as_str).unwrap_or("application/octet-stream");
