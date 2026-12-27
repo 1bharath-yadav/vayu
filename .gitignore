@@ -10,3 +10,12 @@
 /packaging/vayu-bin/pkg/
 /packaging/vayu-bin/*.tar.gz
 /packaging/vayu-bin/*.pkg.tar.zst
+/.artifacts/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+/benchmarks/results/*.tmp
+*.swp
+*~

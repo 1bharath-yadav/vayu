@@ -1,0 +1,13 @@
+[Unit]
+Description=Vayu Cross-Platform Automation Daemon
+After=graphical-session.target pipewire.service
+Wants=pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/vayu daemon start
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

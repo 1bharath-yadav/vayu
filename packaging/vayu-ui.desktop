@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vayu
+GenericName=AI Agent & Desktop Automation
+Comment=Cross-platform Vayu desktop client, artifacts runner, and swarm workspace
+Exec=vayu-ui
+Icon=vayu
+Terminal=false
+Categories=Utility;Development;
+Keywords=ai;agent;automation;vayu;swarm;artifacts;
+StartupWMClass=vayu-ui

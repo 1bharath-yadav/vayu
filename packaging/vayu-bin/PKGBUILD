@@ -3,27 +3,34 @@
 _pkgname=vayu
 pkgname="${_pkgname}-bin"
 pkgver=0.5.3 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
-pkgrel=1
-pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune overlay HUD"
+pkgrel=20
+pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune desktop app & overlay HUD"
 arch=('x86_64' 'aarch64')
 url="https://github.com/1bharath-yadav/vayu"
 license=('MIT')
+install="${pkgname}.install"
 depends=(
   'glibc'
   'libgcc'
 )
 optdepends=(
+  'chromium: open HTML artifacts in standalone --app window'
   'curl: Sarvam AI cloud STT/TTS support'
+  'ffmpeg: FFmpeg Studio and audio-cleaner artifact backend'
   'grim: Wayland screen capture'
   'herdr: agent-native swarm workspace backend'
-  'libxkbcommon: Rune overlay keyboard handling'
+  'kdialog: KDE file and folder picker fallback'
+  'libxkbcommon: Rune desktop app and overlay keyboard handling'
+  'python: live format extraction for yt-dlp and Termux Home probes'
   'tesseract: local OCR fallback'
   'tmux: fallback swarm multiplexer backend'
-  'vulkan-icd-loader: Rune GPU-rendered overlay'
+  'vulkan-icd-loader: Rune GPU-rendered desktop app and overlay'
   'wayland: Wayland layer-shell overlay and capture'
   'wtype: Wayland text typing'
   'xdotool: X11 fallback input automation'
   'ydotool: Wayland pointer/keyboard input'
+  'yt-dlp: Media Grabber artifact backend'
+  'zenity: GTK native file and folder picker in vayu-ui'
 )
 provides=("${_pkgname}")
 conflicts=("${_pkgname}")
@@ -34,13 +41,31 @@ source_x86_64=(
 source_aarch64=(
   "${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz"
 )
-b2sums_x86_64=('c7783538e8df2f68f991d367d0820861b145aac5076dec10d27862b4ed0320771d434207c2cfbe628d0743b1f0e460f1fd83b3e8c9c0d0e9abc6d68750791f35')
+b2sums_x86_64=('55675744933ad8505e6babb7b99d7e979e4873b5dd88a4fee5aeaa3bf0b714628b3c7b3cf742f43f16eebb20ce7e62a7dd24ac4f8d81461dab82d5132a105793')
 b2sums_aarch64=('eb2be045ab72cd1d9274d8c6c150aa357a9b37309d4ffc9be82c818ece2cfe47abc9db653047fde787f2453ff129d21bec8131d418b1f375c09cb2a67d252446')
 
 package() {
   local _arch_dir="${_pkgname}-${pkgver}-${CARCH}-unknown-linux-gnu"
   install -Dm755 "$srcdir/${_arch_dir}/vayu" "$pkgdir/usr/bin/vayu"
   install -Dm755 "$srcdir/${_arch_dir}/vayu-ui" "$pkgdir/usr/bin/vayu-ui"
+  if [[ -f "$srcdir/${_arch_dir}/vayu-ui.desktop" ]]; then
+    install -Dm644 "$srcdir/${_arch_dir}/vayu-ui.desktop" \
+      "$pkgdir/usr/share/applications/vayu-ui.desktop"
+  fi
+  if [[ -f "$srcdir/${_arch_dir}/vayu.service" ]]; then
+    install -Dm644 "$srcdir/${_arch_dir}/vayu.service" \
+      "$pkgdir/usr/lib/systemd/user/vayu.service"
+  fi
+  if [[ -f "$srcdir/${_arch_dir}/icons/vayu.svg" ]]; then
+    install -Dm644 "$srcdir/${_arch_dir}/icons/vayu.svg" \
+      "$pkgdir/usr/share/icons/hicolor/scalable/apps/vayu.svg"
+  fi
+  for _sz in 16 32 48 64 128 256 512; do
+    if [[ -f "$srcdir/${_arch_dir}/icons/vayu-${_sz}.png" ]]; then
+      install -Dm644 "$srcdir/${_arch_dir}/icons/vayu-${_sz}.png" \
+        "$pkgdir/usr/share/icons/hicolor/${_sz}x${_sz}/apps/vayu.png"
+    fi
+  done
   install -Dm644 "$srcdir/${_arch_dir}/LICENSE" \
     "$pkgdir/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 "$srcdir/${_arch_dir}/README.md" \

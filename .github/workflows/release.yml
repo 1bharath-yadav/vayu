@@ -63,15 +63,25 @@ jobs:
         run: |
           VER="${{ steps.ver.outputs.version }}"
           ARCHIVE="vayu-${VER}-${{ matrix.target }}"
-          mkdir -p "dist/${ARCHIVE}"
-          cp target/release/vayu ui/target/release/vayu-ui README.md LICENSE "dist/${ARCHIVE}/"
+          mkdir -p "dist/${ARCHIVE}/icons"
+          cp target/release/vayu ui/target/release/vayu-ui README.md LICENSE packaging/vayu-ui.desktop packaging/vayu.service "dist/${ARCHIVE}/"
+          cp packaging/icons/* "dist/${ARCHIVE}/icons/"
           chmod 755 "dist/${ARCHIVE}/vayu" "dist/${ARCHIVE}/vayu-ui"
           tar -C dist -czf "dist/${ARCHIVE}.tar.gz" "${ARCHIVE}"
 
           DEB_DIR="dist/deb-${{ matrix.deb_arch }}"
-          mkdir -p "${DEB_DIR}/DEBIAN" "${DEB_DIR}/usr/bin" "${DEB_DIR}/usr/share/doc/vayu"
+          mkdir -p "${DEB_DIR}/DEBIAN" "${DEB_DIR}/usr/bin" "${DEB_DIR}/usr/share/doc/vayu" \
+            "${DEB_DIR}/usr/share/applications" "${DEB_DIR}/usr/lib/systemd/user" \
+            "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps"
           cp target/release/vayu ui/target/release/vayu-ui "${DEB_DIR}/usr/bin/"
           chmod 755 "${DEB_DIR}/usr/bin/vayu" "${DEB_DIR}/usr/bin/vayu-ui"
+          cp packaging/vayu-ui.desktop "${DEB_DIR}/usr/share/applications/vayu-ui.desktop"
+          cp packaging/vayu.service "${DEB_DIR}/usr/lib/systemd/user/vayu.service"
+          cp packaging/icons/vayu.svg "${DEB_DIR}/usr/share/icons/hicolor/scalable/apps/vayu.svg"
+          for sz in 16 32 48 64 128 256 512; do
+            mkdir -p "${DEB_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps"
+            cp "packaging/icons/vayu-${sz}.png" "${DEB_DIR}/usr/share/icons/hicolor/${sz}x${sz}/apps/vayu.png"
+          done
           cp LICENSE "${DEB_DIR}/usr/share/doc/vayu/copyright"
           cp README.md "${DEB_DIR}/usr/share/doc/vayu/README.md"
           cat > "${DEB_DIR}/DEBIAN/control" <<EOF

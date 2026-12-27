@@ -1,0 +1,23 @@
+post_install() {
+  cat <<'EOF'
+==> Vayu daemon systemd user unit installed to /usr/lib/systemd/user/vayu.service.
+    Enable and start it for your user with:
+      systemctl --user daemon-reload
+      systemctl --user enable --now vayu.service
+EOF
+}
+
+post_upgrade() {
+  cat <<'EOF'
+==> Reload and restart the Vayu user daemon after upgrade with:
+      systemctl --user daemon-reload
+      systemctl --user try-restart vayu.service
+EOF
+}
+
+pre_remove() {
+  cat <<'EOF'
+==> Stop and disable the Vayu user daemon before removing if enabled:
+      systemctl --user disable --now vayu.service
+EOF
+}
