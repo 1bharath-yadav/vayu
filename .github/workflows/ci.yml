@@ -36,8 +36,8 @@ jobs:
             (.models | length > 0) and
             ((.runtimes | map(.id) | length) == (.runtimes | map(.id) | unique | length)) and
             ((.models | map(.id) | length) == (.models | map(.id) | unique | length)) and
-            (.runtimes | all(.id and .group and .title and .badge and .size and .kind and .probe_bin and .install_cmd)) and
-            (.models | all(.id and .runtime and .kind and .label and .size and .match and .install_cmd)) and
+            (.runtimes | all(.id and .group and .title and .badge and .size and .kind and .probe_bin and ((.platforms | type == "array" and length > 0)) and (((.install_cmds | type == "object" and length > 0)) or (.install_cmd | type == "string" and length > 0)))) and
+            (.models | all(.id and .runtime and .kind and .label and .size and .match and ((.platforms | type == "array" and length > 0)) and (((.install_cmds | type == "object" and length > 0)) or (.install_cmd | type == "string" and length > 0)))) and
             ((.runtimes | map(.id)) as $rt | .models | all(.runtime as $r | $rt | index($r) != null))
           ' ops/models.json > /dev/null
       - name: Run workspace unit tests

@@ -256,7 +256,13 @@ mod tests {
         assert!(a_ids.contains(&"sherpa-onnx"));
         assert!(!a_ids.contains(&"openvino"));
 
+        let m_ids: Vec<&str> = linux["models"].as_array().unwrap().iter().filter_map(|v| v["id"].as_str()).collect();
+        for expected in ["parakeet-tdt-0.6b-v3", "kokoro-82m-int8", "lfm3-omni-2b-q4_0"] {
+            assert!(m_ids.contains(&expected), "missing {expected} in {m_ids:?}");
+        }
         assert!(resolve_catalog_install_cmd("termux-api", "linux").is_err());
-        assert!(resolve_catalog_install_cmd("silero-vad-v5", "linux").is_ok());
+        assert!(resolve_catalog_install_cmd("parakeet-tdt-0.6b-v3", "linux").is_ok());
+        assert!(resolve_catalog_install_cmd("kokoro-82m-int8", "android").is_ok());
+        assert!(resolve_catalog_install_cmd("lfm3-omni-2b-q4_0", "linux").is_ok());
     }
 }
