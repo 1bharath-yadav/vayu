@@ -77,7 +77,9 @@ jobs:
         with:
           workspaces: ui
           key: ui-android
-      - uses: taiki-e/install-action@cargo-ndk
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
