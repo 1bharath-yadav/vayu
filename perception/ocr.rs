@@ -1,5 +1,4 @@
-//! Grounded UI element detection via native Tesseract TSV OCR (zero-bloat cross-platform)
-//! plus optional OpenVINO/OmniParser bridge when `oa` is installed on the host.
+//! Grounded UI element detection via standalone Tesseract TSV OCR (zero-bloat cross-platform).
 
 use std::path::Path;
 use std::process::Command;

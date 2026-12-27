@@ -12,3 +12,5 @@ vayu-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 png.workspace = true
+fast_image_resize.workspace = true
+jpeg-encoder.workspace = true

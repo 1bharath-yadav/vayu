@@ -146,7 +146,7 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
             kind: "capture+dhash".into(),
             available: true,
             accelerator: "CPU".into(),
-            note: "Always available: FrameRgba, dhash, A1..H8 cells, dirty_tiles".into(),
+            note: "Always available: CapturedFrame (Rgb8/Rgba8), dhash, A1..H8 cells, dirty_tiles".into(),
         },
     ]
 }
