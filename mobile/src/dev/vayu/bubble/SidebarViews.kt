@@ -62,7 +62,13 @@ object SidebarViews {
                 },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-            addView(ctx.makeCircleBtn("✕", 32, Color.TRANSPARENT, UiPalette.muted) { onClose() })
+            addView(
+                FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(ctx.dp(32), ctx.dp(32))
+                    addView(NavIconView(ctx, "close", sizeDp = 18, color = UiPalette.muted), FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER))
+                    setOnClickListener { onClose() }
+                },
+            )
         }
         drawer.addView(top)
 
@@ -87,7 +93,11 @@ object SidebarViews {
             setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(14))
         }
         bottom.addView(
-            ctx.makeCircleBtn("⚙", 42, UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { onOpenSettings() },
+            FrameLayout(ctx).apply {
+                background = roundedBg(UiPalette.surfaceAlt, ctx.dp(21).toFloat(), UiPalette.border, ctx.dp(1))
+                addView(NavIconView(ctx, "settings", sizeDp = 19, color = UiPalette.text), FrameLayout.LayoutParams(ctx.dp(19), ctx.dp(19), Gravity.CENTER))
+                setOnClickListener { onOpenSettings() }
+            },
             LinearLayout.LayoutParams(ctx.dp(42), ctx.dp(42)).apply { marginEnd = ctx.dp(10) },
         )
 
@@ -115,7 +125,11 @@ object SidebarViews {
         )
 
         bottom.addView(
-            ctx.makeCircleBtn("✎", 42, UiPalette.surfaceAlt, UiPalette.text, UiPalette.border) { onNewChat() },
+            FrameLayout(ctx).apply {
+                background = roundedBg(UiPalette.surfaceAlt, ctx.dp(21).toFloat(), UiPalette.border, ctx.dp(1))
+                addView(NavIconView(ctx, "edit", sizeDp = 18, color = UiPalette.text), FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER))
+                setOnClickListener { onNewChat() }
+            },
             LinearLayout.LayoutParams(ctx.dp(42), ctx.dp(42)),
         )
         drawer.addView(bottom)
@@ -164,11 +178,22 @@ object SidebarViews {
             val projMatches = projects.filter { q.isEmpty() || it.name.lowercase().contains(q) }
             projMatches.forEach { proj ->
                 val active = proj.id == activeProjectId
-                val row = ctx.makeLabel("◫  ${proj.name}", 14f, if (active) UiPalette.accent else UiPalette.text).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     setPadding(ctx.dp(8), ctx.dp(10), ctx.dp(8), ctx.dp(10))
                     if (active) background = roundedBg(UiPalette.surface, ctx.dp(10).toFloat())
+                    addView(
+                        NavIconView(ctx, "projects", sizeDp = 16, color = if (active) UiPalette.accent else UiPalette.muted),
+                        LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)).apply { marginEnd = ctx.dp(9) },
+                    )
+                    addView(
+                        ctx.makeLabel(proj.name, 14f, if (active) UiPalette.accent else UiPalette.text).apply {
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                        },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
                     setOnClickListener { onSelectProject(proj) }
                 }
                 box.addView(row)
@@ -230,8 +255,15 @@ object SidebarViews {
             box.addView(ctx.spacer(16))
             box.addView(ctx.makeLabel("Projects", 12f, UiPalette.muted, bold = true))
             box.addView(
-                ctx.makeLabel("＋ Create a project", 13f, UiPalette.accent).apply {
+                LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
                     setPadding(ctx.dp(4), ctx.dp(10), ctx.dp(4), ctx.dp(10))
+                    addView(
+                        NavIconView(ctx, "plus", sizeDp = 15, color = UiPalette.accent),
+                        LinearLayout.LayoutParams(ctx.dp(15), ctx.dp(15)).apply { marginEnd = ctx.dp(8) },
+                    )
+                    addView(ctx.makeLabel("Create a project", 13f, UiPalette.accent))
                     setOnClickListener { onOpenProjects() }
                 },
             )

@@ -284,6 +284,133 @@ class NavIconView(
                 canvas.drawLine(12.0f * s, 11.2f * s, 12.0f * s, 16.4f * s, strokePaint)
                 canvas.drawCircle(12.0f * s, 8.0f * s, 0.9f * s, fillPaint)
             }
+            "live" -> {
+                canvas.drawCircle(12.0f * s, 12.0f * s, 2.2f * s, fillPaint)
+                rect.set(7.0f * s, 7.0f * s, 17.0f * s, 17.0f * s)
+                canvas.drawArc(rect, 135f, 90f, false, strokePaint)
+                canvas.drawArc(rect, -45f, 90f, false, strokePaint)
+                rect.set(3.2f * s, 3.2f * s, 20.8f * s, 20.8f * s)
+                canvas.drawArc(rect, 135f, 90f, false, strokePaint)
+                canvas.drawArc(rect, -45f, 90f, false, strokePaint)
+            }
+            "settings" -> {
+                canvas.drawCircle(12.0f * s, 12.0f * s, 3.2f * s, strokePaint)
+                canvas.drawCircle(12.0f * s, 12.0f * s, 7.2f * s, strokePaint)
+                canvas.drawLine(12.0f * s, 2.6f * s, 12.0f * s, 4.8f * s, strokePaint)
+                canvas.drawLine(12.0f * s, 19.2f * s, 12.0f * s, 21.4f * s, strokePaint)
+                canvas.drawLine(2.6f * s, 12.0f * s, 4.8f * s, 12.0f * s, strokePaint)
+                canvas.drawLine(19.2f * s, 12.0f * s, 21.4f * s, 12.0f * s, strokePaint)
+            }
+            "close" -> {
+                canvas.drawLine(6.2f * s, 6.2f * s, 17.8f * s, 17.8f * s, strokePaint)
+                canvas.drawLine(17.8f * s, 6.2f * s, 6.2f * s, 17.8f * s, strokePaint)
+            }
+            "pin" -> {
+                canvas.drawLine(12.0f * s, 16.5f * s, 12.0f * s, 21.0f * s, strokePaint)
+                rect.set(7.5f * s, 4.5f * s, 16.5f * s, 10.5f * s)
+                canvas.drawRoundRect(rect, 2.0f * s, 2.0f * s, strokePaint)
+                canvas.drawLine(5.8f * s, 16.5f * s, 18.2f * s, 16.5f * s, strokePaint)
+                canvas.drawLine(7.8f * s, 10.5f * s, 6.2f * s, 16.5f * s, strokePaint)
+                canvas.drawLine(16.2f * s, 10.5f * s, 17.8f * s, 16.5f * s, strokePaint)
+            }
+            "key" -> {
+                canvas.drawCircle(8.2f * s, 15.2f * s, 4.0f * s, strokePaint)
+                canvas.drawLine(11.1f * s, 12.3f * s, 19.8f * s, 3.6f * s, strokePaint)
+                canvas.drawLine(16.8f * s, 6.6f * s, 19.4f * s, 9.2f * s, strokePaint)
+                canvas.drawLine(14.4f * s, 9.0f * s, 16.6f * s, 11.2f * s, strokePaint)
+            }
+            "shield" -> {
+                path.moveTo(12.0f * s, 3.2f * s)
+                path.lineTo(19.4f * s, 6.2f * s)
+                path.lineTo(19.4f * s, 11.5f * s)
+                path.quadTo(19.4f * s, 17.2f * s, 12.0f * s, 20.8f * s)
+                path.quadTo(4.6f * s, 17.2f * s, 4.6f * s, 11.5f * s)
+                path.lineTo(4.6f * s, 6.2f * s)
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                path.reset()
+                path.moveTo(9.0f * s, 12.0f * s)
+                path.lineTo(11.0f * s, 14.2f * s)
+                path.lineTo(15.2f * s, 9.8f * s)
+                canvas.drawPath(path, strokePaint)
+            }
+            "copy" -> {
+                rect.set(9.0f * s, 9.0f * s, 19.8f * s, 19.8f * s)
+                canvas.drawRoundRect(rect, 2.0f * s, 2.0f * s, strokePaint)
+                path.moveTo(5.2f * s, 14.8f * s)
+                path.lineTo(4.2f * s, 14.8f * s)
+                path.lineTo(4.2f * s, 4.2f * s)
+                path.lineTo(14.8f * s, 4.2f * s)
+                path.lineTo(14.8f * s, 5.2f * s)
+                canvas.drawPath(path, strokePaint)
+            }
+            "trash" -> {
+                canvas.drawLine(4.5f * s, 7.0f * s, 19.5f * s, 7.0f * s, strokePaint)
+                canvas.drawLine(9.5f * s, 4.0f * s, 14.5f * s, 4.0f * s, strokePaint)
+                path.moveTo(6.6f * s, 7.0f * s)
+                path.lineTo(7.6f * s, 19.8f * s)
+                path.lineTo(16.4f * s, 19.8f * s)
+                path.lineTo(17.4f * s, 7.0f * s)
+                canvas.drawPath(path, strokePaint)
+            }
+            "refresh" -> {
+                rect.set(4.5f * s, 4.5f * s, 19.5f * s, 19.5f * s)
+                canvas.drawArc(rect, -35f, 300f, false, strokePaint)
+                canvas.drawLine(19.5f * s, 5.0f * s, 19.5f * s, 10.6f * s, strokePaint)
+                canvas.drawLine(14.0f * s, 10.6f * s, 19.5f * s, 10.6f * s, strokePaint)
+            }
+            "external" -> {
+                canvas.drawLine(7.0f * s, 17.0f * s, 17.0f * s, 7.0f * s, strokePaint)
+                path.moveTo(9.0f * s, 7.0f * s)
+                path.lineTo(17.0f * s, 7.0f * s)
+                path.lineTo(17.0f * s, 15.0f * s)
+                canvas.drawPath(path, strokePaint)
+            }
+            "theme" -> {
+                canvas.drawCircle(12.0f * s, 12.0f * s, 8.2f * s, strokePaint)
+                rect.set(5.4f * s, 5.4f * s, 18.6f * s, 18.6f * s)
+                canvas.drawArc(rect, 90f, 180f, true, fillPaint)
+            }
+            "keyboard" -> {
+                rect.set(2.8f * s, 6.2f * s, 21.2f * s, 17.8f * s)
+                canvas.drawRoundRect(rect, 2.4f * s, 2.4f * s, strokePaint)
+                canvas.drawLine(7.5f * s, 14.2f * s, 16.5f * s, 14.2f * s, strokePaint)
+                canvas.drawCircle(7.0f * s, 10.2f * s, 0.9f * s, fillPaint)
+                canvas.drawCircle(10.3f * s, 10.2f * s, 0.9f * s, fillPaint)
+                canvas.drawCircle(13.7f * s, 10.2f * s, 0.9f * s, fillPaint)
+                canvas.drawCircle(17.0f * s, 10.2f * s, 0.9f * s, fillPaint)
+            }
+            "power" -> {
+                canvas.drawLine(12.0f * s, 3.6f * s, 12.0f * s, 11.4f * s, strokePaint)
+                rect.set(4.8f * s, 5.4f * s, 19.2f * s, 19.8f * s)
+                canvas.drawArc(rect, -55f, 290f, false, strokePaint)
+            }
+            "grid" -> {
+                rect.set(4.0f * s, 4.0f * s, 10.5f * s, 10.5f * s)
+                canvas.drawRoundRect(rect, 1.4f * s, 1.4f * s, strokePaint)
+                rect.set(13.5f * s, 4.0f * s, 20.0f * s, 10.5f * s)
+                canvas.drawRoundRect(rect, 1.4f * s, 1.4f * s, strokePaint)
+                rect.set(4.0f * s, 13.5f * s, 10.5f * s, 20.0f * s)
+                canvas.drawRoundRect(rect, 1.4f * s, 1.4f * s, strokePaint)
+                rect.set(13.5f * s, 13.5f * s, 20.0f * s, 20.0f * s)
+                canvas.drawRoundRect(rect, 1.4f * s, 1.4f * s, strokePaint)
+            }
+            "list" -> {
+                canvas.drawLine(8.0f * s, 6.5f * s, 20.0f * s, 6.5f * s, strokePaint)
+                canvas.drawLine(8.0f * s, 12.0f * s, 20.0f * s, 12.0f * s, strokePaint)
+                canvas.drawLine(8.0f * s, 17.5f * s, 20.0f * s, 17.5f * s, strokePaint)
+                canvas.drawCircle(4.2f * s, 6.5f * s, 1.0f * s, fillPaint)
+                canvas.drawCircle(4.2f * s, 12.0f * s, 1.0f * s, fillPaint)
+                canvas.drawCircle(4.2f * s, 17.5f * s, 1.0f * s, fillPaint)
+            }
+            "export" -> {
+                canvas.drawLine(12.0f * s, 4.2f * s, 12.0f * s, 14.8f * s, strokePaint)
+                path.moveTo(7.8f * s, 10.6f * s)
+                path.lineTo(12.0f * s, 14.8f * s)
+                path.lineTo(16.2f * s, 10.6f * s)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(5.0f * s, 19.4f * s, 19.0f * s, 19.4f * s, strokePaint)
+            }
         }
     }
 }
