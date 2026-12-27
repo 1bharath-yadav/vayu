@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use vayu_core::Result;
 
+#[cfg_attr(all(target_os = "android", not(test)), allow(dead_code))]
 pub const LIVE_INPUT_RATE: u32 = 16_000;
 pub const LIVE_OUTPUT_RATE: u32 = 24_000;
 pub const ECHO_TAIL_COOLDOWN_MS: u64 = 200;
@@ -95,6 +96,7 @@ impl DuplexGate {
 }
 
 /// Zero-dependency linear resampler optimized for speech (`48k ↔ 16k/24k`, `44.1k` fallback).
+#[cfg_attr(all(target_os = "android", not(test)), allow(dead_code))]
 pub fn resample_mono_f32(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
     if input.is_empty() || src_rate == 0 || dst_rate == 0 {
         return Vec::new();
@@ -128,6 +130,7 @@ pub fn resample_mono_f32(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32
     out
 }
 
+#[cfg_attr(all(target_os = "android", not(test)), allow(dead_code))]
 pub fn f32_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(samples.len() * 2);
     for &s in samples {
@@ -137,6 +140,7 @@ pub fn f32_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
     out
 }
 
+#[cfg_attr(all(target_os = "android", not(test)), allow(dead_code))]
 pub fn pcm16_le_to_f32(bytes: &[u8]) -> Vec<f32> {
     bytes
         .chunks_exact(2)

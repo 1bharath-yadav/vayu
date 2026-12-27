@@ -701,9 +701,13 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
 
     let mut audio = crate::live_audio::create_live_audio(full_duplex);
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<crate::live_audio::AudioChunk>(32);
-    if let Err(e) = audio.start_capture(audio_tx) {
-        tracing::warn!(error = %e, "live mic capture unavailable; continuing without mic input");
-    }
+    let audio_connected = match audio.start_capture(audio_tx) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "live mic capture unavailable; continuing without mic input");
+            false
+        }
+    };
     let tx_audio = tx_session.clone();
     let st_audio = state.clone();
     let mic_task = tokio::spawn(async move {
@@ -730,7 +734,11 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             let mut st = st_loop.lock().await;
             st.fsm.turn_id = st.fsm.turn_id.saturating_add(1);
             let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(vayu_core::VoicePhase::Listening), "Live listening");
-            st.last_text = "Live ready".into();
+            st.last_text = if audio_connected {
+                "Live ready".into()
+            } else {
+                "Live connected (no audio bridge on :7880)".into()
+            };
             st.emit_state();
             st.fsm.turn_id
         };
@@ -954,7 +962,9 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
     });
 
     let st = state.lock().await;
-    Ok(live_status_json(&st))
+    let mut out = live_status_json(&st);
+    out["audio_connected"] = json!(audio_connected);
+    Ok(out)
 }
 
 #[cfg(test)]
