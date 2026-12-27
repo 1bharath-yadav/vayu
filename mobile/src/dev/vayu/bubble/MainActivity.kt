@@ -173,7 +173,7 @@ class MainActivity : Activity() {
     internal var pendingArtifactFileField: String = ""
     internal var pendingWebViewPickId: String = ""
     internal var activeArtifactWebView: android.webkit.WebView? = null
-    internal var headerNormalRow: LinearLayout? = null
+    internal var headerNormalRow: View? = null
     internal var headerSearchRow: LinearLayout? = null
     internal var headerSearchInput: EditText? = null
     internal var searchTopBtn: FrameLayout? = null
