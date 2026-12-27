@@ -44,7 +44,7 @@ vayu setup --systemd --hypr
 
 ## Linux Perception & Voice Stack
 
-- **Standalone perception:** `grim -l 0` (`~79 ms` `--raw --dhash`), `tesseract` (`OMP_THREAD_LIMIT=1`), `rapidocr-uv`, and `llama-mtmd-vlm` (`--deep`). `vayu` does not delegate to external `oa`.
+- **Standalone perception:** `grim -t ppm -o <focused_output>` raw `Rgb8` (`grim -l 0` PNG fallback), returning `CapturedFrame` (`physical_size`, `logical_size` scaled + `transform`-swapped, `origin`, `scale_factor`) via shared `CaptureCoordinator` (`suspend_overlay` / `resume_overlay` on Wayland). OCR/VLM: `tesseract` (`OMP_THREAD_LIMIT=1`), `rapidocr-uv`, and `llama-mtmd-vlm` (`--deep`). `vayu` does not delegate to external `oa`.
 - **Voice:** `sherpa-onnx` primary (Kokoro-82M 54 voices, Piper/VITS, Parakeet, Whisper int8), native `ollama` (`/api/show` capability + live voices, `/v1/audio/{transcriptions,speech}`), `silero-vad`, `sarvam`, optional `whisper-cli` (`--provider whisper`). `hex` is removed.
 - **Inference Artifacts:** Configure runtime flags, voices, presets, and model imports (`.tar.bz2`/`.onnx`, `.gguf`/`safetensors`/`Modelfile`, GGML `.bin`) in `sherpa-onnx-studio`, `ollama-studio`, or `whisper-cpp-studio`.
 - **Desktop App & Overlay HUD:** `vayu-ui` (single-process Rune desktop app + close-to-tray Chakra indicator + edge-hugging draggable `wlr-layer-shell` HUD with adaptive pill placement + `System`/`Black`/`White` themes). Controlled via `vayu hud status|listen|stop|show|hide|toggle`.
@@ -55,6 +55,25 @@ vayu setup --systemd --hypr
 - **Omarchy Launcher:** `vayu act combo super+x` (Spotlight — type app/command + `Enter`).
 - **Browser:** `ctrl+t`, `ctrl+l`, `ctrl+w`, `ctrl+shift+t`, `ctrl+tab` / `ctrl+shift+tab`, `ctrl+r`, `ctrl+f`, `alt+left` / `alt+right`.
 - **Windows:** `vayu window focus <id>`, `vayu workspace switch <n>`.
+
+## Hyprland 0.57.2 Layer Rules (`vayu setup --hypr`)
+
+Verified against Hyprland `0.57.2` Lua config (`hl.layer_rule`, zero `hyprctl configerrors`). Do **not** set `no_screen_share = true` — it draws a black rectangle in `grim` captures. Capture hiding uses `SuspendOverlay` → `overlay_suspended` (`80 ms` fail-open) → `ResumeOverlay`.
+
+```lua
+hl.layer_rule({
+    name = "vayu-hud-overlay",
+    match = { namespace = "^Vayu HUD$" },
+    no_anim = true,
+    blur = false,
+})
+hl.layer_rule({
+    name = "vayu-annotate-overlay",
+    match = { namespace = "^vayu-annotate$" },
+    no_anim = true,
+    blur = false,
+})
+```
 
 ## Linux Gotchas
 

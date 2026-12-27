@@ -10,7 +10,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
 | `vayu daemon start` (Unix socket + TCP) | Yes | Yes | TCP | Yes (`$TMPDIR/vayu.sock`) | Yes (`$TMPDIR/vayu.sock`) |
 | `vayu ask` (`codex`, `claude`, `opencode`, `omp`, `agy`) | Yes | Yes | Yes | Yes (`omp` desktop-only) | Yes (`omp` desktop-only) |
 | `vayu daemon` `"prompt"` RPC (`--allow-prompt` / token) | Yes | Yes | Yes | Yes | Yes |
-| `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim`) | Yes (`grim`/`scrot`) | Yes (`gdi`) | No (OS blocked) | **Yes** (`screencap -p`) |
+| `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim-ppm`, fallback `grim-png`) | Yes (`grim-ppm`/`scrot`) | Yes (`gdi`, `PER_MONITOR_AWARE_V2`) | No (OS blocked) | **Yes** (`screencap-raw`, fallback `screencap -p`; reports `capture_transport`) |
 | `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | **Yes** (`Fast AX :7880`) | **Yes** (`Fast AX :7880` + `tesseract` hybrid) |
 | `vayu observe --deep` (VLM grounding fallback) | Yes (`oa-openvino` / `llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | No (OS blocked) | **Yes** (`llama-mtmd-vlm`, semantic only on 500M) |
 | `vayu act click / dblclick / drag` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input tap/swipe`; right-click = long-press) |
