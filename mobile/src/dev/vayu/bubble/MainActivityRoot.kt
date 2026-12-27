@@ -40,10 +40,9 @@ internal fun MainActivity.buildRoot(): View {
         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
-    // Top bar: [≡ / ←]   title   [✎]
-    val header = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+    // Top bar: FrameLayout so Chat|Swarm toggle and title sit at exact screen center
+    // regardless of how many action buttons are on the right.
+    val header = FrameLayout(this).apply {
         setPadding(dp(12), dp(10), dp(12), dp(6))
         menuBtn = makeCircleBtn("≡", 40, UiPalette.surface, UiPalette.text, UiPalette.border) {
             when {
@@ -52,8 +51,10 @@ internal fun MainActivity.buildRoot(): View {
                 else -> setDrawerOpen(true)
             }
         }
-        addView(menuBtn)
-        val centerSlot = FrameLayout(this@buildRoot)
+        addView(
+            menuBtn,
+            FrameLayout.LayoutParams(dp(40), dp(40), Gravity.START or Gravity.CENTER_VERTICAL),
+        )
         headerTitle = TextView(this@buildRoot).apply {
             text = ""
             textSize = 18f
@@ -63,9 +64,12 @@ internal fun MainActivity.buildRoot(): View {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
-        centerSlot.addView(
+        addView(
             headerTitle,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply {
+                marginStart = dp(52)
+                marginEnd = dp(96)
+            },
         )
         val toggle = LinearLayout(this@buildRoot).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -90,24 +94,24 @@ internal fun MainActivity.buildRoot(): View {
         toggle.addView(chatModePill)
         toggle.addView(swarmModePill)
         chatSwarmToggle = toggle
-        centerSlot.addView(
+        addView(
             toggle,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
         )
-        addView(centerSlot, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = dp(8)
-            marginEnd = dp(8)
-        })
+        val rightCluster = LinearLayout(this@buildRoot).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         searchTopBtn = makeIconCircleBtn("search", 40, UiPalette.surface, UiPalette.text, UiPalette.border) {
             setSearchMode(true)
         }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(8) }
         }
-        addView(searchTopBtn)
+        rightCluster.addView(searchTopBtn)
         newChatTopBtn = makeIconCircleBtn("edit", 40, UiPalette.surface, UiPalette.text, UiPalette.border) {
             startNewChat(activeProjectId)
         }
-        addView(newChatTopBtn)
+        rightCluster.addView(newChatTopBtn)
         artifactsMoreBtn = makeIconCircleBtn("more", 40, UiPalette.surface, UiPalette.text, UiPalette.border) {
             ArtifactsView.showOverflowSheet(
                 ctx = this@buildRoot,
@@ -119,12 +123,16 @@ internal fun MainActivity.buildRoot(): View {
                 onRefresh = { refreshArtifactsAndJobs() },
             )
         }.apply { visibility = View.GONE }
-        addView(artifactsMoreBtn)
+        rightCluster.addView(artifactsMoreBtn)
         headerRightSpacer = View(this@buildRoot).apply {
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             visibility = View.GONE
         }
-        addView(headerRightSpacer)
+        rightCluster.addView(headerRightSpacer)
+        addView(
+            rightCluster,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL),
+        )
     }
     headerNormalRow = header
 

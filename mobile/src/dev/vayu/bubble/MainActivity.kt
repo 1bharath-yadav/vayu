@@ -244,6 +244,7 @@ class MainActivity : Activity() {
             ?: DEFAULT_ARTIFACT_OUT_DIR
         CatalogStore.loadCached(this)
         voiceEngine = VoiceEngine(this)
+        LocalBridgeServer.ensureStarted(this)
         window.statusBarColor = UiPalette.bg
         window.navigationBarColor = UiPalette.bg
         setContentView(buildRoot())

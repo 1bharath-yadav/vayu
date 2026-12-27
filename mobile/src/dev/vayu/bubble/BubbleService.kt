@@ -68,6 +68,7 @@ class BubbleService : Service() {
     private var runtimeId: String = "codex"
     private var menuOpen: Boolean = false
     private var duplexActive: Boolean = false
+    private var liveModeActive: Boolean = false
     private var lastSnapshot: DaemonSnapshot = DaemonSnapshot.offline()
     private val pendingVoiceParts = mutableListOf<String>()
     private var pendingVoiceFlush: Runnable? = null
@@ -90,6 +91,7 @@ class BubbleService : Service() {
             return
         }
         voiceEngine = VoiceEngine(this)
+        LocalBridgeServer.ensureStarted(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         attachOverlay()
         startPolling()
@@ -104,6 +106,7 @@ class BubbleService : Service() {
 
     override fun onDestroy() {
         stopDuplex(notifyDaemon = false)
+        LocalBridgeServer.stopIfOwned()
         voiceEngine?.shutdown()
         voiceEngine = null
         executor?.shutdownNow()
@@ -423,20 +426,57 @@ class BubbleService : Service() {
             updateCard(user = "", reply = "Grant mic permission in Vayu app.")
             return
         }
-        if (voiceEngine?.isSttAvailable() != true) {
-            orbView?.setState("error")
-            updateCard(user = "", reply = "SpeechRecognizer unavailable.")
-            return
-        }
-        lastSpeechActivityMs = System.currentTimeMillis()
-        duplexRetryMs = 500L
+        val p = prefs()
+        val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+        val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
+        LocalBridgeServer.ensureStarted(this)
         duplexActive = true
         toggleBtn?.text = "Stop"
-        startDuplexListen()
+        orbView?.setState("thinking")
+        executor?.execute {
+            val cfg = DaemonClient.fetchLiveConfig(liveEndpoint, liveToken)
+            val gemStatus = cfg?.keys?.optString("GEMINI_API_KEY", "unset").orEmpty()
+            val ovStatus = cfg?.keys?.optString("VAYU_LIVE_API_KEY", "unset").orEmpty()
+            val hasKey = gemStatus != "unset" && gemStatus.isNotBlank() || ovStatus != "unset" && ovStatus.isNotBlank()
+            if (cfg != null && cfg.featureLiveWs && (hasKey || cfg.running)) {
+                val (ok, msg) = DaemonClient.liveStart(liveEndpoint, liveToken)
+                mainHandler.post {
+                    if (!duplexActive) return@post
+                    if (ok) {
+                        liveModeActive = true
+                        orbView?.setState("listening")
+                        updateCard(user = "", reply = msg, waveColor = UiPalette.green, pulse = true)
+                    } else {
+                        duplexActive = false
+                        liveModeActive = false
+                        toggleBtn?.text = "Start"
+                        orbView?.setState("error")
+                        updateCard(user = "", reply = msg, waveColor = null)
+                    }
+                }
+                return@execute
+            }
+            mainHandler.post {
+                if (!duplexActive) return@post
+                if (voiceEngine?.isSttAvailable() != true) {
+                    duplexActive = false
+                    toggleBtn?.text = "Start"
+                    orbView?.setState("error")
+                    updateCard(user = "", reply = "SpeechRecognizer unavailable.")
+                    return@post
+                }
+                liveModeActive = false
+                lastSpeechActivityMs = System.currentTimeMillis()
+                duplexRetryMs = 500L
+                startDuplexListen()
+            }
+        }
     }
 
     private fun stopDuplex(notifyDaemon: Boolean) {
+        val wasLive = liveModeActive
         duplexActive = false
+        liveModeActive = false
         cancelPendingVoice()
         voiceEngine?.stopListening()
         voiceEngine?.stopSpeaking()
@@ -450,7 +490,15 @@ class BubbleService : Service() {
         replyText?.visibility = View.GONE
         animateHide(cardView)
         if (notifyDaemon) {
-            executor?.execute { DaemonClient.send(endpoint, "stop", token, "bubble-stop", agent = activeAgent()) }
+            val p = prefs()
+            val liveEndpoint = p.getString(MainActivity.KEY_ENDPOINT, endpoint)?.ifBlank { endpoint } ?: endpoint
+            val liveToken = p.getString(MainActivity.KEY_TOKEN, token) ?: token
+            executor?.execute {
+                if (wasLive) {
+                    DaemonClient.liveStop(liveEndpoint, liveToken)
+                }
+                DaemonClient.send(liveEndpoint, "stop", liveToken, "bubble-stop", agent = activeAgent())
+            }
         }
     }
 
@@ -631,6 +679,19 @@ class BubbleService : Service() {
                 val snap = DaemonClient.send(endpoint, "state", token, "poll")
                 mainHandler.post {
                     lastSnapshot = snap
+                    if (liveModeActive && snap.online) {
+                        val vs = snap.voice.lowercase()
+                        when {
+                            vs.contains("speak") -> orbView?.setState("speaking")
+                            vs.contains("listen") -> orbView?.setState("listening")
+                            vs.contains("idle") -> {
+                                if (snap.text.contains("no audio", ignoreCase = true)) {
+                                    orbView?.setState("error")
+                                    updateCard(reply = snap.text, waveColor = null)
+                                }
+                            }
+                        }
+                    }
                     if (snap.workers.isNotEmpty()) {
                         workerBadge?.visibility = View.VISIBLE
                         workerBadge?.text = snap.workers.size.toString()

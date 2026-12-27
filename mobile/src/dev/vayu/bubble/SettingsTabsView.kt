@@ -412,14 +412,19 @@ internal fun MainActivity.refreshLiveConfig() {
 }
 
 internal fun MainActivity.startLiveFromUi() {
+    LocalBridgeServer.ensureStarted(this)
     val (endpoint, token) = savePrefs()
     io.execute {
         val (ok, msg) = DaemonClient.liveStart(endpoint, token)
         runOnUiThread {
+            val warnAudio = msg.contains("audio bridge", ignoreCase = true)
             if (ok) {
                 liveRunning = true
                 liveConfigNote = msg
-                liveConfigNoteColor = UiPalette.green
+                liveConfigNoteColor = if (warnAudio) UiPalette.amber else UiPalette.green
+                if (activeTab != "live" || warnAudio) {
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
             } else {
                 liveConfigNote = msg
                 liveConfigNoteColor = UiPalette.amber

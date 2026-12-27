@@ -602,8 +602,17 @@ object DaemonClient {
         val raw = rpcLine(endpoint, "live_start", token, "live-start") ?: return false to "Daemon offline"
         return runCatching {
             val root = JSONObject(raw.first)
-            if (root.optBoolean("ok", false)) true to "Live session started"
-            else false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_start failed" })
+            if (root.optBoolean("ok", false)) {
+                val res = root.optJSONObject("result")
+                val audioOk = res?.optBoolean("audio_connected", true) ?: true
+                if (audioOk) {
+                    true to "Gemini Live active"
+                } else {
+                    true to "Live connected — audio bridge (:7880) unavailable"
+                }
+            } else {
+                false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_start failed" })
+            }
         }.getOrElse { false to (it.message ?: "live_start error") }
     }
 
