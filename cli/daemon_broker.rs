@@ -17,22 +17,46 @@ pub struct ConnectedNode {
     pub last_ping_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmReply {
+    pub approved: bool,
+    pub decision: String, // "allow_once" | "allow_always" | "deny" | "answer"
+    pub answer: Option<String>,
+}
+
+impl ConfirmReply {
+    pub fn deny() -> Self {
+        Self { approved: false, decision: "deny".into(), answer: None }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ConfirmTicket {
+    #[allow(dead_code)]
     pub confirm_id: String,
     pub req_id: String,
     pub expires_at_ms: u64,
-    pub resolved: Option<(bool, String)>, // (approved, resolved_by_device)
+    pub tool: Option<String>,
+    pub target: Option<String>,
+    pub resolved: Option<(bool, String, String)>, // (approved, decision, resolved_by_device)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmOutcome {
-    Resolved { approved: bool, resolved_by_device: String, already_resolved: bool },
+    Resolved {
+        approved: bool,
+        decision: String,
+        resolved_by_device: String,
+        already_resolved: bool,
+        tool: Option<String>,
+        target: Option<String>,
+    },
     Expired,
     NotFound,
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct GraceEntry {
     pub job_id: String,
     pub target: String,
@@ -86,6 +110,7 @@ impl DaemonBroker {
         (missed, false)
     }
 
+    #[allow(dead_code)]
     pub fn register_node(&mut self, reg: NodeRegistration) -> ConnectedNode {
         let now = now_ms();
         let entry = ConnectedNode {
@@ -99,12 +124,14 @@ impl DaemonBroker {
         entry
     }
 
+    #[allow(dead_code)]
     pub fn touch_node_ping(&mut self, node_id: &str) {
         if let Some(n) = self.nodes.get_mut(node_id) {
             n.last_ping_ms = now_ms();
         }
     }
 
+    #[allow(dead_code)]
     pub fn unregister_node(&mut self, node_id: &str) {
         self.nodes.remove(node_id);
     }
@@ -115,13 +142,26 @@ impl DaemonBroker {
         out
     }
 
+    #[allow(dead_code)]
     pub fn open_confirm(&mut self, req_id: &str, ttl_sec: u64) -> ConfirmTicket {
+        self.open_confirm_with_meta(req_id, ttl_sec, None, None)
+    }
+
+    pub fn open_confirm_with_meta(
+        &mut self,
+        req_id: &str,
+        ttl_sec: u64,
+        tool: Option<String>,
+        target: Option<String>,
+    ) -> ConfirmTicket {
         let now = now_ms();
         let confirm_id = format!("cfm_{now}_{}", self.next_seq.saturating_add(1));
         let ticket = ConfirmTicket {
             confirm_id: confirm_id.clone(),
             req_id: req_id.to_string(),
             expires_at_ms: now + ttl_sec.max(5) * 1000,
+            tool,
+            target,
             resolved: None,
         };
         self.confirms.insert(confirm_id, ticket.clone());
@@ -129,10 +169,23 @@ impl DaemonBroker {
     }
 
     /// Atomic first-writer-wins resolution keyed by `confirm_id` or legacy `req_id`.
+    #[cfg(test)]
     pub fn resolve_confirm(
         &mut self,
         id_or_req: &str,
         approved: bool,
+        device: &str,
+        now: u64,
+    ) -> ConfirmOutcome {
+        let dec = if approved { "allow_once" } else { "deny" };
+        self.resolve_confirm_decision(id_or_req, approved, dec, device, now)
+    }
+
+    pub fn resolve_confirm_decision(
+        &mut self,
+        id_or_req: &str,
+        approved: bool,
+        decision: &str,
         device: &str,
         now: u64,
     ) -> ConfirmOutcome {
@@ -143,23 +196,34 @@ impl DaemonBroker {
         };
         let Some(k) = key else { return ConfirmOutcome::NotFound; };
         let Some(ticket) = self.confirms.get_mut(&k) else { return ConfirmOutcome::NotFound; };
-        if let Some((prev_ok, prev_dev)) = &ticket.resolved {
+        if let Some((prev_ok, prev_dec, prev_dev)) = &ticket.resolved {
             return ConfirmOutcome::Resolved {
                 approved: *prev_ok,
+                decision: prev_dec.clone(),
                 resolved_by_device: prev_dev.clone(),
                 already_resolved: true,
+                tool: ticket.tool.clone(),
+                target: ticket.target.clone(),
             };
         }
         if now >= ticket.expires_at_ms {
-            ticket.resolved = Some((false, "timeout".into()));
+            ticket.resolved = Some((false, "deny".into(), "timeout".into()));
             return ConfirmOutcome::Expired;
         }
         let dev = if device.trim().is_empty() { "unknown" } else { device.trim() };
-        ticket.resolved = Some((approved, dev.to_string()));
+        let dec = if decision.trim().is_empty() {
+            if approved { "allow_once" } else { "deny" }
+        } else {
+            decision.trim()
+        };
+        ticket.resolved = Some((approved, dec.to_string(), dev.to_string()));
         ConfirmOutcome::Resolved {
             approved,
+            decision: dec.to_string(),
             resolved_by_device: dev.to_string(),
             already_resolved: false,
+            tool: ticket.tool.clone(),
+            target: ticket.target.clone(),
         }
     }
 
@@ -222,8 +286,11 @@ mod tests {
             first,
             ConfirmOutcome::Resolved {
                 approved: true,
+                decision: "allow_once".into(),
                 resolved_by_device: "android".into(),
-                already_resolved: false
+                already_resolved: false,
+                tool: None,
+                target: None,
             }
         );
         let second = b.resolve_confirm(&t.confirm_id, false, "desktop", t.expires_at_ms - 5);
@@ -231,8 +298,11 @@ mod tests {
             second,
             ConfirmOutcome::Resolved {
                 approved: true,
+                decision: "allow_once".into(),
                 resolved_by_device: "android".into(),
-                already_resolved: true
+                already_resolved: true,
+                tool: None,
+                target: None,
             }
         );
         let t2 = b.open_confirm("r2", 10);

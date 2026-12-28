@@ -1,8 +1,54 @@
 //! Shared typed streaming event contract for warm agent backends (ACP, Codex app-server, fallback).
 
+use std::io::Read;
+use std::process::{Child, ChildStderr, Command};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+
+/// Place spawned agent CLI in its own Unix process group so cancel/drop kills grandchildren too.
+pub fn configure_process_group(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Kill the agent subprocess and (on Unix) its entire process group, then reap it.
+pub fn kill_child_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        let pid = child.id() as i32;
+        if pid > 0 {
+            // SIGKILL = 9 on Linux/macOS/Android; negative pid targets the process group.
+            unsafe {
+                kill(-pid, 9);
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Drain stderr on a background thread so verbose CLI warnings never deadlock the pipe buffer.
+pub fn drain_stderr_bg(stderr: Option<ChildStderr>) {
+    if let Some(mut err) = stderr {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = err.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentEvent {
@@ -17,6 +63,19 @@ pub enum AgentEvent {
         total_tokens: u64,
         input_tokens: u64,
         output_tokens: u64,
+    },
+    ConfirmRequest {
+        req_id: String,
+        summary: String,
+        reason: String,
+        confirm_id: Option<String>,
+        tool: Option<String>,
+        target: Option<String>,
+        kind: Option<String>,
+        options: Vec<String>,
+    },
+    ConfirmResolved {
+        req_id: String,
     },
 }
 
@@ -40,6 +99,23 @@ impl AgentEvent {
                 "total_tokens": total_tokens,
                 "input_tokens": input_tokens,
                 "output_tokens": output_tokens,
+            }),
+            AgentEvent::ConfirmRequest { req_id: cid_req, summary, reason, confirm_id, tool, target, kind, options } => json!({
+                "id": req_id,
+                "event": "confirm_request",
+                "req_id": cid_req,
+                "summary": summary,
+                "reason": reason,
+                "confirm_id": confirm_id,
+                "tool": tool,
+                "target": target,
+                "kind": kind,
+                "options": options,
+            }),
+            AgentEvent::ConfirmResolved { req_id: cid_req } => json!({
+                "id": req_id,
+                "event": "confirm_resolved",
+                "req_id": cid_req,
             }),
         }
     }

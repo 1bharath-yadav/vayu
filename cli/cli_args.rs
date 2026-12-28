@@ -369,6 +369,57 @@ pub enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Write handwritten single-line text onto a canvas via Minimum Jerk strokes
+    Handwrite {
+        /// Text to write (supports ASCII + common Greek/math symbols)
+        text: String,
+        #[arg(long, default_value_t = 120.0)]
+        x: f64,
+        #[arg(long, default_value_t = 200.0)]
+        y: f64,
+        #[arg(long, default_value_t = 480.0)]
+        w: f64,
+        #[arg(long, default_value_t = 120.0)]
+        h: f64,
+        /// Stroke font style: tech, neat, script
+        #[arg(long, default_value = "neat")]
+        style: String,
+        /// Alignment: left, center, right
+        #[arg(long, default_value = "left")]
+        align: String,
+        /// Trajectory speed: fast, balanced, deliberate
+        #[arg(long, default_value = "balanced")]
+        speed: String,
+        /// Deterministic jitter seed for neat/script styles
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Write a LaTeX math expression as single-line strokes (zero matplotlib)
+    Math {
+        /// LaTeX expression (e.g. `\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}`)
+        latex: String,
+        #[arg(long, default_value_t = 120.0)]
+        x: f64,
+        #[arg(long, default_value_t = 200.0)]
+        y: f64,
+        #[arg(long, default_value_t = 480.0)]
+        w: f64,
+        #[arg(long, default_value_t = 160.0)]
+        h: f64,
+        /// Stroke font style: tech, neat, script
+        #[arg(long, default_value = "tech")]
+        style: String,
+        /// Alignment: left, center, right
+        #[arg(long, default_value = "center")]
+        align: String,
+        /// Trajectory speed: fast, balanced, deliberate
+        #[arg(long, default_value = "balanced")]
+        speed: String,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Run a normalized JSON batch macro (`--file` or `--stdin`)
     Run {
         #[arg(long)]

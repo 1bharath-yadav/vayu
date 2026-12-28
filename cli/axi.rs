@@ -109,6 +109,22 @@ When a task involves an unfamiliar app, dialog, or workflow, **explore and finis
 4. Execute one step, then verify state change (`--dhash`, `--wait-text`, or re-observe).
 5. Stop and ask the user **only** for destructive/irreversible actions, missing credentials/payments, or explicit safety-gate denials.
 
+## Communication & Background Tasks (Core)
+
+- Never repeat the same sentence twice.
+- For any background or multi-step task taking more than a moment, tell the user to wait and give concise progress updates every 3–4 seconds saying what you are doing.
+
+## Fuzzy & Regex Search First (All Platforms)
+
+Never dump full lists (all contacts, all apps, all files, all SMS) or match **exact/literal names** — agents cannot guess exact spelling, casing, or package IDs. Always search with fuzzy ranking or case-insensitive regex and cap output:
+
+- **Fuzzy (best for typos/partial names):** `fzf --filter="<query>" | head -n 20` (non-interactive; never invoke bare `fzf`).
+- **Regex in text/logs/output:** `rg -i "<regex>"` (or `rg -i -m 20 "<regex>" <path>`).
+- **Regex/fuzzy files:** `fd -i "<pattern>" <dir> | head -n 20`.
+- **Regex in JSON:** `jq -r '.[] | select(.name | test("<regex>"; "i")) | ...' | head -n 20`.
+
+All platform installers (`ops/install-termux.sh`, `ops/install-linux.sh`, `ops/install-windows.ps1`) install `fzf`, `rg`, `fd`, and `jq`.
+
 ## Keyboard Shortcuts First (Universal)
 
 - **Editing:** `ctrl+a` select all, `ctrl+c` copy, `ctrl+v` paste, `ctrl+x` cut, `ctrl+z` undo, `ctrl+shift+z` redo, `ctrl+s` save.
@@ -129,6 +145,9 @@ vayu observe [--target screen|window:<id>] [--cell A1..H8] [--region A1:C4] [--f
 vayu act click-text "<label>" [--button left|right|middle] [--yes] # 1-turn find & click center
 vayu act click|dblclick <x> <y> [--button left|right|middle] [--yes]
 vayu act drag <x1> <y1> <x2> <y2> [--yes]
+vayu act draw <shape> [--x X --y Y --w W --h H --x2 X2 --y2 Y2 --sides N --points JSON --speed fast|balanced|deliberate] [--yes]
+vayu act handwrite "<text>" [--x X --y Y --w W --h H --style neat|tech|script --align left|center|right --speed S --seed N] [--yes]
+vayu act math "<latex>" [--x X --y Y --w W --h H --style tech|neat|script --align center --speed S] [--yes]
 vayu act scroll <x> <y> --dx N --dy N
 vayu act type "<text>" [--yes]
 vayu act press <key> [--yes]

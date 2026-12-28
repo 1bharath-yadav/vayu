@@ -9,7 +9,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, oneshot};
 use vayu_core::fsm::VoicePhase;
 use vayu_core::protocol::{HudEvent, RpcRequest, RpcResponse};
-use vayu_platform::android::is_bubble_method_allowed;
 
 use crate::daemon::{DaemonState, MAX_RPC_LINE_BYTES, SUSPEND_ACK_TIMEOUT_MS, dispatch_rpc};
 use crate::daemon_config::*;
@@ -100,7 +99,16 @@ pub(crate) async fn handle_stream<R, W>(
             }
         };
 
-        if req.method == "subscribe" && !is_tcp {
+        if req.method == "subscribe" {
+            let token_ok = {
+                let st = state.lock().await;
+                verify_token(&st.cfg, req.token.as_deref())
+            };
+            if !token_ok {
+                let resp = RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None);
+                let _ = write_json_line(&mut writer, &resp).await;
+                continue;
+            }
             let (mut rx, init_state, init_workers, init_hidden) = {
                 let st = state.lock().await;
                 let s = HudEvent::State {
@@ -203,12 +211,7 @@ pub(crate) async fn handle_stream<R, W>(
         if req.method == "live_start" {
             let token_ok = {
                 let st = state.lock().await;
-                let tok_ok = if is_tcp {
-                    verify_tcp_token(&st.cfg, req.token.as_deref())
-                } else {
-                    verify_token(&st.cfg, req.token.as_deref())
-                };
-                (!is_tcp || is_bubble_method_allowed(&req.method)) && tok_ok
+                verify_token(&st.cfg, req.token.as_deref())
             };
             let resp = if !token_ok {
                 RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None)
@@ -258,7 +261,7 @@ pub(crate) async fn handle_stream<R, W>(
             let (token_ok, cached, cfg_clone) = {
                 let st = state.lock().await;
                 (
-                    if is_tcp { verify_tcp_token(&st.cfg, req.token.as_deref()) } else { verify_token(&st.cfg, req.token.as_deref()) },
+                    verify_token(&st.cfg, req.token.as_deref()),
                     if refresh { None } else { st.readiness_cache.clone() },
                     st.cfg.clone(),
                 )
@@ -295,11 +298,8 @@ pub(crate) async fn handle_stream<R, W>(
 async fn handle_listen_rpc(
     state: &Arc<Mutex<DaemonState>>,
     req: &RpcRequest,
-    is_tcp: bool,
+    _is_tcp: bool,
 ) -> RpcResponse {
-    if is_tcp {
-        return RpcResponse::err(&req.id, "forbidden_tcp", "desktop mic capture is Unix-socket only", None);
-    }
     let (cfg, token_ok) = {
         let st = state.lock().await;
         (st.cfg.clone(), verify_token(&st.cfg, req.token.as_deref()))
@@ -354,11 +354,8 @@ async fn handle_listen_rpc(
 async fn handle_speak_rpc(
     state: &Arc<Mutex<DaemonState>>,
     req: &RpcRequest,
-    is_tcp: bool,
+    _is_tcp: bool,
 ) -> RpcResponse {
-    if is_tcp {
-        return RpcResponse::err(&req.id, "forbidden_tcp", "desktop TTS playback is Unix-socket only", None);
-    }
     let (cfg, token_ok) = {
         let st = state.lock().await;
         (st.cfg.clone(), verify_token(&st.cfg, req.token.as_deref()))
@@ -399,32 +396,19 @@ async fn handle_speak_rpc(
 async fn handle_prompt_rpc(
     state: &Arc<Mutex<DaemonState>>,
     req: &RpcRequest,
-    is_tcp: bool,
+    _is_tcp: bool,
     ev_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::agent_stream::AgentEvent>>,
 ) -> RpcResponse {
-    let (cfg, token_ok, tcp_ok) = {
+    let (cfg, token_ok) = {
         let st = state.lock().await;
-        let tok = if is_tcp {
-            verify_tcp_token(&st.cfg, req.token.as_deref())
-        } else {
-            verify_token(&st.cfg, req.token.as_deref())
-        };
-        (st.cfg.clone(), tok, !is_tcp || is_tcp_prompt_allowed(&st.cfg))
+        (st.cfg.clone(), verify_token(&st.cfg, req.token.as_deref()))
     };
     if !token_ok {
         return RpcResponse::err(
             &req.id,
             "unauthorized",
             "missing or invalid bearer token",
-            Some("Pass matching daemon auth_token (VAYU_DAEMON_TOKEN).".into()),
-        );
-    }
-    if !tcp_ok {
-        return RpcResponse::err(
-            &req.id,
-            "forbidden_tcp",
-            "method 'prompt' is disabled over TCP by default",
-            Some("Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN.".into()),
+            Some("Enter the server password/token in Settings → Device or pair via `vayu pair --remote`.".into()),
         );
     }
     let prompt_text = req
@@ -618,13 +602,78 @@ async fn handle_prompt_rpc(
     let cfg_run = cfg.clone();
     let agent_run = (!effective_agent.is_empty()).then_some(effective_agent);
     let dot_id_env = dot_req.clone();
-    let on_event = ev_tx.map(|tx| {
+    let on_event = ev_tx.as_ref().map(|tx| {
+        let tx = tx.clone();
         Arc::new(move |ev: crate::agent_stream::AgentEvent| {
             let _ = tx.send(ev);
         }) as crate::agent_stream::EventSink
     });
+    let approval_state = Arc::clone(state);
+    let approval_ev_tx = ev_tx.clone();
+    let rt_handle = tokio::runtime::Handle::current();
+    let on_approval: crate::agent_permissions::ApprovalHandler = Arc::new(move |areq| {
+        let st_arc = Arc::clone(&approval_state);
+        let ev_tx_c = approval_ev_tx.clone();
+        let areq_c = areq.clone();
+        rt_handle.block_on(async move {
+            let req_id = format!("ag-cf-{}", crate::sessions::now_ms());
+            let (rx, ttl_sec, confirm_id) = {
+                let mut st = st_arc.lock().await;
+                let ttl = st.cfg.server.confirm_ttl_sec.clamp(5, 300);
+                let ticket = st.broker.open_confirm_with_meta(
+                    &req_id,
+                    ttl,
+                    Some(areq_c.tool.clone()),
+                    Some(areq_c.target.clone()),
+                );
+                let cid = ticket.confirm_id.clone();
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                st.pending_confirms.insert(req_id.clone(), tx);
+                st.emit_event(HudEvent::ConfirmRequest {
+                    req_id: req_id.clone(),
+                    summary: areq_c.summary.clone(),
+                    reason: areq_c.reason.clone(),
+                    confirm_id: Some(ticket.confirm_id),
+                    expires_at_ms: Some(ticket.expires_at_ms),
+                    tool: Some(areq_c.tool.clone()),
+                    target: Some(areq_c.target.clone()),
+                    kind: Some(areq_c.kind.to_string()),
+                    options: (!areq_c.options.is_empty()).then(|| areq_c.options.clone()),
+                });
+                (rx, ttl, cid)
+            };
+            if let Some(tx) = &ev_tx_c {
+                let _ = tx.send(crate::agent_stream::AgentEvent::ConfirmRequest {
+                    req_id: req_id.clone(),
+                    summary: areq_c.summary.clone(),
+                    reason: areq_c.reason.clone(),
+                    confirm_id: Some(confirm_id),
+                    tool: Some(areq_c.tool.clone()),
+                    target: Some(areq_c.target.clone()),
+                    kind: Some(areq_c.kind.to_string()),
+                    options: areq_c.options.clone(),
+                });
+            }
+            let dec = match tokio::time::timeout(Duration::from_secs(ttl_sec), rx).await {
+                Ok(Ok(reply)) => crate::agent_permissions::PermissionDecision::from_wire(
+                    Some(&reply.decision),
+                    reply.approved,
+                    reply.answer.as_deref(),
+                ),
+                _ => {
+                    let mut st = st_arc.lock().await;
+                    st.pending_confirms.remove(&req_id);
+                    crate::agent_permissions::PermissionDecision::Deny
+                }
+            };
+            if let Some(tx) = &ev_tx_c {
+                let _ = tx.send(crate::agent_stream::AgentEvent::ConfirmResolved { req_id });
+            }
+            dec
+        })
+    });
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::agent::run_agent_prompt_with_dot_env_events(
+        crate::agent::run_agent_prompt_with_bridge(
             &cfg_run,
             agent_run.as_deref(),
             &full_prompt,
@@ -635,6 +684,7 @@ async fn handle_prompt_rpc(
             dot_id_env.as_deref(),
             dot_ws.as_deref(),
             on_event,
+            Some(on_approval),
         )
     })
     .await;

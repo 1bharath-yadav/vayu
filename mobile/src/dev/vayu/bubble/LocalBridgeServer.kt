@@ -23,6 +23,8 @@ object LocalBridgeServer {
     private var appContext: Context? = null
     @Volatile
     var axDumper: (() -> String)? = null
+    @Volatile
+    var gestureRunner: ((List<Pair<Float, Float>>, Long) -> Boolean)? = null
 
     fun ensureStarted(context: Context) {
         appContext = context.applicationContext
@@ -114,7 +116,8 @@ object LocalBridgeServer {
                 val (status, contentType, body) = when (path) {
                     "/health" -> {
                         val axOn = axDumper != null
-                        Triple("200 OK", "application/json", """{"ok":true,"service":"vayu","ax":$axOn,"audio":true}""")
+                        val gestOn = gestureRunner != null
+                        Triple("200 OK", "application/json", """{"ok":true,"service":"vayu","ax":$axOn,"gesture":$gestOn,"audio":true}""")
                     }
                     "/dump" -> {
                         val dumper = axDumper
@@ -122,6 +125,41 @@ object LocalBridgeServer {
                             Triple("503 Service Unavailable", "application/json", """{"ok":false,"error":"accessibility service not enabled"}""")
                         } else {
                             Triple("200 OK", "application/xml; charset=utf-8", dumper())
+                        }
+                    }
+                    "/gesture" -> {
+                        val runner = gestureRunner
+                        if (runner == null) {
+                            Triple("503 Service Unavailable", "application/json", """{"ok":false,"error":"accessibility gesture service not enabled"}""")
+                        } else {
+                            val cl = head.lineSequence()
+                                .firstOrNull { it.startsWith("content-length:", ignoreCase = true) }
+                                ?.substringAfter(':')?.trim()?.toIntOrNull()?.coerceIn(0, 32768) ?: 0
+                            val bodyBuf = ByteArray(cl)
+                            var got = 0
+                            val inp = s.getInputStream()
+                            while (got < cl) {
+                                val n = inp.read(bodyBuf, got, cl - got)
+                                if (n <= 0) break
+                                got += n
+                            }
+                            val obj = org.json.JSONObject(String(bodyBuf, 0, got, Charsets.UTF_8))
+                            val arr = obj.optJSONArray("points")
+                            val dur = obj.optLong("duration_ms", 120L)
+                            val pts = ArrayList<Pair<Float, Float>>()
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val p = arr.optJSONArray(i) ?: continue
+                                    if (p.length() >= 2) pts.add(p.getDouble(0).toFloat() to p.getDouble(1).toFloat())
+                                }
+                            }
+                            if (pts.isEmpty()) {
+                                Triple("400 Bad Request", "application/json", """{"ok":false,"error":"missing points"}""")
+                            } else if (runner(pts, dur)) {
+                                Triple("200 OK", "application/json", """{"ok":true,"points":${pts.size}}""")
+                            } else {
+                                Triple("500 Internal Server Error", "application/json", """{"ok":false,"error":"gesture cancelled"}""")
+                            }
                         }
                     }
                     else -> Triple("404 Not Found", "text/plain", "not found")

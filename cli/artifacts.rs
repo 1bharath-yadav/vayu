@@ -375,7 +375,8 @@ pub fn install_artifact_bundle_at(
     if let Some(map) = assets {
         for (rel, body) in map {
             let clean = rel.trim().trim_start_matches('/');
-            if clean.is_empty() || clean.contains("..") || clean.contains('\\') || asset_mime(clean).is_none() {
+            let is_py = Path::new(clean).extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("py"));
+            if clean.is_empty() || clean.contains("..") || clean.contains('\\') || (asset_mime(clean).is_none() && !is_py) {
                 return Err(VayuError::InvalidArgs(format!("invalid or unsupported asset path '{rel}'")));
             }
             if body.len() > MAX_HTML_BYTES {

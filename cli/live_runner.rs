@@ -103,10 +103,10 @@ impl SpeechFrameGate {
 }
 
 /// Shared tool declarations sent in `BidiGenerateContentSetup`.
-#[cfg(any(feature = "live-ws", test))]
+#[cfg(test)]
 pub use crate::live_tools::dispatch_live_tool;
 #[cfg(feature = "live-ws")]
-pub use crate::live_tools::{capture_live_frame, default_live_tools};
+pub use crate::live_tools::{capture_live_frame, dispatch_live_tool_harnessed};
 
 pub fn live_status_json(st: &DaemonState) -> Value {
     json!({
@@ -142,10 +142,34 @@ pub async fn start_live_session(_state: &Arc<Mutex<DaemonState>>) -> Result<Valu
 }
 
 #[cfg(feature = "live-ws")]
+static CACHED_DISP_SIZE: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+
+#[cfg(feature = "live-ws")]
+fn cached_or_probe_platform_ctx() -> (String, Vec<vayu_core::WindowInfo>, (u32, u32), bool) {
+    let be = vayu_platform::default_backend();
+    let platform_name = be.name().to_string();
+    #[cfg(target_os = "android")]
+    let init_windows = Vec::new();
+    #[cfg(not(target_os = "android"))]
+    let init_windows = be.list_windows().unwrap_or_default();
+    if let Ok(guard) = CACHED_DISP_SIZE.lock()
+        && let Some(sz) = *guard
+    {
+        return (platform_name, init_windows, sz, true);
+    }
+    let sz = be.display_size().unwrap_or((1280, 720));
+    if let Ok(mut guard) = CACHED_DISP_SIZE.lock() {
+        *guard = Some(sz);
+    }
+    (platform_name, init_windows, sz, false)
+}
+
+#[cfg(feature = "live-ws")]
 pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value> {
     use vayu_live::gemini::GeminiLiveSession;
     use vayu_live::{LiveEvent, LiveSessionConfig, LiveToolSpec, RealtimeSession};
 
+    let t_start = Instant::now();
     let (cfg, stop_rx) = {
         let mut st = state.lock().await;
         if st.live_running {
@@ -162,20 +186,46 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         ((st.cfg.clone(), api_key), rx)
     };
     let (cfg, api_key) = cfg;
+    let full_duplex = cfg.live.duplex_mode.eq_ignore_ascii_case("full_duplex");
 
-    let tools = default_live_tools()
+    // Start audio bridge / device init in parallel with display probe + WS connect.
+    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<crate::live_audio::AudioChunk>(32);
+    let audio_task = tokio::task::spawn_blocking(move || {
+        let t0 = Instant::now();
+        let mut audio = crate::live_audio::create_live_audio(full_duplex);
+        let ok = match audio.start_capture(audio_tx) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "live mic capture unavailable; continuing without mic input");
+                false
+            }
+        };
+        (audio, ok, t0.elapsed().as_millis() as u64)
+    });
+
+    let t_disp = Instant::now();
+    let (platform_name, init_windows, disp_size, disp_cached) =
+        tokio::task::spawn_blocking(cached_or_probe_platform_ctx)
+            .await
+            .unwrap_or_else(|_| (vayu_platform::default_backend().name().to_string(), Vec::new(), (1280, 720), false));
+    let disp_ms = t_disp.elapsed().as_millis() as u64;
+    if disp_cached {
+        // Refresh cached size in the background so display rotation stays current.
+        tokio::task::spawn_blocking(|| {
+            if let Ok(sz) = vayu_platform::default_backend().display_size()
+                && let Ok(mut guard) = CACHED_DISP_SIZE.lock()
+            {
+                *guard = Some(sz);
+            }
+        });
+    }
+
+    let tools = crate::live_tool_defs::live_tools_for_platform(&platform_name)
         .into_iter()
         .map(|(name, description, parameters)| LiveToolSpec { name, description, parameters })
         .collect();
-    let (platform_name, init_windows, disp_size) = {
-        let be = vayu_platform::default_backend();
-        (
-            be.name().to_string(),
-            be.list_windows().unwrap_or_default(),
-            be.display_size().unwrap_or((1280, 720)),
-        )
-    };
     let sys_prompt = crate::live_context::build_live_system_prompt(&cfg, &platform_name, &init_windows, disp_size);
+    let t_conn = Instant::now();
     let session = match GeminiLiveSession::connect(LiveSessionConfig {
         api_key,
         model: cfg.live.model.clone(),
@@ -187,12 +237,35 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
     {
         Ok(s) => s,
         Err(e) => {
+            if let Ok((mut audio, _, _)) = audio_task.await {
+                audio.stop();
+            }
             let mut st = state.lock().await;
             st.live_running = false;
             st.live_stop_tx = None;
             return Err(e);
         }
     };
+    let connect_ms = t_conn.elapsed().as_millis() as u64;
+
+    let (mut audio, audio_connected, audio_ms) = match audio_task.await {
+        Ok(res) => res,
+        Err(e) => {
+            tracing::warn!(error = %e, "live audio init task failed; continuing without mic input");
+            (Box::new(crate::live_audio::NoopLiveAudio::default()) as Box<dyn crate::live_audio::LiveAudioDuplex>, false, 0)
+        }
+    };
+    // Drop any pre-connect buffered chunks so Gemini starts from live speech.
+    while audio_rx.try_recv().is_ok() {}
+    tracing::info!(
+        disp_ms,
+        disp_cached,
+        connect_ms,
+        audio_ms,
+        audio_connected,
+        total_ms = t_start.elapsed().as_millis() as u64,
+        "live session started"
+    );
 
     let tx_session = session.tx_session();
     let (ctx_tx, mut ctx_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -228,17 +301,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         vayu_perception::DEFAULT_MIN_DIRTY_TILES,
     )));
     let proactive = cfg.live.proactive_video;
-    let full_duplex = cfg.live.duplex_mode.eq_ignore_ascii_case("full_duplex");
 
-    let mut audio = crate::live_audio::create_live_audio(full_duplex);
-    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel::<crate::live_audio::AudioChunk>(32);
-    let audio_connected = match audio.start_capture(audio_tx) {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::warn!(error = %e, "live mic capture unavailable; continuing without mic input");
-            false
-        }
-    };
     let tx_audio = tx_session.clone();
     let st_audio = state.clone();
     let mic_task = tokio::spawn(async move {
@@ -278,13 +341,21 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         let mut turn_frame_sent = false;
         let mut last_cam_at = Instant::now() - Duration::from_secs(2);
         let mut last_spk_level = Instant::now() - Duration::from_millis(100);
+        let action_lock = Arc::new(Mutex::new(()));
+        let harness = Arc::new(Mutex::new(crate::live_harness::HarnessTracker::default()));
 
-        // gemini-live 0.1.9 ServerEvent does not emit ActivityStart, so send an initial frame
-        // immediately on connect so Gemini never clicks blind on turn 1.
-        if let Ok(Some(frame)) = capture_live_frame(&st_loop, &encoder, true).await
-            && session.send_frame(&frame.jpeg).await.is_ok()
+        // Capture and send initial frame concurrently so slow screencap never blocks
+        // incoming audio, transcripts, tool calls, or stop signals on connect.
+        gate.mark_sent(Instant::now());
         {
-            gate.mark_sent(Instant::now());
+            let st_init = st_loop.clone();
+            let enc_init = encoder.clone();
+            let tx_init = tx_session.clone();
+            tokio::spawn(async move {
+                if let Ok(Some(frame)) = capture_live_frame(&st_init, &enc_init, true).await {
+                    let _ = tx_init.send_frame(&frame.jpeg).await;
+                }
+            });
         }
 
         loop {
@@ -475,10 +546,20 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                             let enc_t = encoder.clone();
                             let tx_t = tx_session.clone();
                             let tx_ctx = tx_session.clone();
+                            let act_lock = action_lock.clone();
+                            let har = harness.clone();
                             tokio::spawn(async move {
-                                let (payload, verify_frame) = dispatch_live_tool(
+                                let _guard = if crate::live_harness::is_serial_tool(&name) {
+                                    Some(act_lock.lock().await)
+                                } else {
+                                    None
+                                };
+                                let sig = crate::live_harness::action_signature(&name, &args);
+                                let (mut payload, verify_frame) = dispatch_live_tool_harnessed(
                                     st_t,
                                     enc_t,
+                                    har.clone(),
+                                    &sig,
                                     &name,
                                     args,
                                     move |note| {
@@ -489,6 +570,15 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                     },
                                 )
                                 .await;
+                                if !payload.get("stale_frame").and_then(Value::as_bool).unwrap_or(false) {
+                                    let ok = payload.get("ok").and_then(Value::as_bool).unwrap_or(true);
+                                    let changed = payload.get("screen_changed").and_then(Value::as_bool);
+                                    if let Some(hint) = har.lock().await.record_outcome(sig, ok, changed)
+                                        && let Some(obj) = payload.as_object_mut()
+                                    {
+                                        obj.insert("harness_hint".into(), json!(hint));
+                                    }
+                                }
                                 if let Some(frame) = verify_frame {
                                     let _ = tx_t.send_frame(&frame.jpeg).await;
                                 }

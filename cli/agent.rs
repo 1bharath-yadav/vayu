@@ -372,6 +372,35 @@ pub fn run_agent_prompt_with_dot_env_events(
     dot_workspace: Option<&std::path::Path>,
     on_event: Option<crate::agent_stream::EventSink>,
 ) -> Result<(String, String)> {
+    run_agent_prompt_with_bridge(
+        cfg,
+        agent_override,
+        prompt,
+        timeout_sec,
+        cancel,
+        cwd,
+        scratch_dir,
+        dot_id,
+        dot_workspace,
+        on_event,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_agent_prompt_with_bridge(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+    dot_id: Option<&str>,
+    dot_workspace: Option<&std::path::Path>,
+    on_event: Option<crate::agent_stream::EventSink>,
+    on_approval: Option<crate::agent_permissions::ApprovalHandler>,
+) -> Result<(String, String)> {
     let agent = resolve_agent(cfg, agent_override)?;
     if let Some(warm_res) = crate::agent_pool::try_run_warm_turn(
         cfg,
@@ -381,6 +410,7 @@ pub fn run_agent_prompt_with_dot_env_events(
         cancel,
         cwd,
         on_event.as_ref(),
+        on_approval.as_ref(),
     ) {
         return warm_res;
     }
@@ -402,6 +432,7 @@ pub fn run_agent_prompt_with_dot_env_events(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::agent_stream::configure_process_group(&mut cmd);
     if let Some(dir) = cwd.filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
     }
@@ -471,13 +502,11 @@ pub(crate) fn wait_child_cancellable_stream(
             Ok(Some(st)) => break st,
             Ok(None) => {
                 if cancel.is_some_and(|f| f.load(Ordering::Relaxed)) {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    crate::agent_stream::kill_child_group(child);
                     return Err(VayuError::Runtime(format!("agent '{agent}' aborted by user")));
                 }
                 if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    crate::agent_stream::kill_child_group(child);
                     return Err(VayuError::Runtime(format!(
                         "agent '{agent}' timed out after {}s",
                         timeout.as_secs()

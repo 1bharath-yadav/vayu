@@ -2,8 +2,12 @@
 
 use serde_json::{Value, json};
 
-pub fn default_live_tools() -> Vec<(String, String, Value)> {
-    vec![
+/// Filter Gemini Live tool declarations to match the running platform so the model
+/// never attempts unsupported RPCs (e.g. `focus_window`/`switch_workspace` on Android,
+/// `switch_workspace` on Windows).
+pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
+    let plat = crate::live_context_store::normalize_platform(platform);
+    let mut tools = vec![
         (
             "point_at".into(),
             "Highlight a normalized [0..1000] screen coordinate with a pulsing pointer.".into(),
@@ -132,6 +136,28 @@ pub fn default_live_tools() -> Vec<(String, String, Value)> {
             }),
         ),
         (
+            "draw_canvas".into(),
+            "Draw vector shapes (rect, circle, ellipse, arc, poly, line, arrow, polyline, pen, bezier), handwritten text (kind='handwrite'), or LaTeX math (kind='math') on the active canvas using real pointer/touch strokes in [0..1000] full-screen coordinates (safety-gated). Use this instead of draw_annotation when asked to actually draw on an app canvas.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "kind": { "type": "STRING" },
+                    "x": { "type": "NUMBER" },
+                    "y": { "type": "NUMBER" },
+                    "w": { "type": "NUMBER" },
+                    "h": { "type": "NUMBER" },
+                    "x2": { "type": "NUMBER" },
+                    "y2": { "type": "NUMBER" },
+                    "sides": { "type": "INTEGER" },
+                    "text": { "type": "STRING" },
+                    "style": { "type": "STRING" },
+                    "align": { "type": "STRING" },
+                    "speed": { "type": "STRING" }
+                },
+                "required": ["kind"]
+            }),
+        ),
+        (
             "type_text".into(),
             "Type literal text into the focused field (safety-gated). On Android, non-ASCII text (Telugu, Hindi, emojis) auto-pastes via termux-clipboard-set + KEYCODE_PASTE.".into(),
             json!({
@@ -165,22 +191,26 @@ pub fn default_live_tools() -> Vec<(String, String, Value)> {
         ),
         (
             "open_app".into(),
-            "Focus a running app, launch an app by name (e.g. 'chrome'), or open an http(s):// / mailto: URL. Waits up to 1.5s for focus and returns updated open windows.".into(),
+            "Launch an app by name/package, focus a running desktop window, or open a safe URL/URI (http/https/mailto/ms-settings/whatsapp/tel).".into(),
             json!({
                 "type": "OBJECT",
                 "properties": { "target": { "type": "STRING" } },
                 "required": ["target"]
             }),
         ),
-        (
+    ];
+    if plat != "android" {
+        tools.push((
             "focus_window".into(),
             "List open windows when target is omitted/'list', or fuzzy-focus a matching window and return updated window list.".into(),
             json!({
                 "type": "OBJECT",
                 "properties": { "target": { "type": "STRING" } }
             }),
-        ),
-        (
+        ));
+    }
+    if plat == "linux" {
+        tools.push((
             "switch_workspace".into(),
             "Switch to a workspace/desktop by number or name and return updated open windows.".into(),
             json!({
@@ -188,19 +218,45 @@ pub fn default_live_tools() -> Vec<(String, String, Value)> {
                 "properties": { "target": { "type": "STRING" } },
                 "required": ["target"]
             }),
-        ),
-        (
-            "run_command".into(),
-            "Run a bash/PowerShell/Termux command. Simple read-only argv commands execute immediately (secret-scrubbed, 2000-char cap, 15s timeout); mutating or chained commands ask user confirmation.".into(),
-            json!({
-                "type": "OBJECT",
-                "properties": {
-                    "cmd": { "type": "STRING" },
-                    "cwd": { "type": "STRING" },
-                    "timeout_sec": { "type": "INTEGER" }
-                },
-                "required": ["cmd"]
-            }),
-        ),
-    ]
+        ));
+    }
+    tools.push((
+        "run_command".into(),
+        "Run a bash/PowerShell/Termux command. Simple read-only argv commands execute immediately (secret-scrubbed, 2000-char cap, 15s timeout); mutating or chained commands ask user confirmation.".into(),
+        json!({
+            "type": "OBJECT",
+            "properties": {
+                "cmd": { "type": "STRING" },
+                "cwd": { "type": "STRING" },
+                "timeout_sec": { "type": "INTEGER" }
+            },
+            "required": ["cmd"]
+        }),
+    ));
+    tools
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(plat: &str) -> Vec<String> {
+        live_tools_for_platform(plat).into_iter().map(|(n, _, _)| n).collect()
+    }
+
+    #[test]
+    fn filters_window_and_workspace_tools_by_platform() {
+        let android = names("android");
+        assert!(!android.iter().any(|n| n == "focus_window"));
+        assert!(!android.iter().any(|n| n == "switch_workspace"));
+        assert!(android.iter().any(|n| n == "open_app" || n == "drag"));
+
+        let win = names("windows");
+        assert!(win.iter().any(|n| n == "focus_window"));
+        assert!(!win.iter().any(|n| n == "switch_workspace"));
+
+        let lin = names("linux-hyprland");
+        assert!(lin.iter().any(|n| n == "focus_window"));
+        assert!(lin.iter().any(|n| n == "switch_workspace"));
+    }
 }

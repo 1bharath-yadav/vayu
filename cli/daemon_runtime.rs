@@ -30,8 +30,9 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     }
 
     let tcp_addr = tcp_override.unwrap_or_else(|| cfg.daemon.tcp_bind.clone());
-    if !tcp_addr.is_empty() && cfg.daemon.allow_tcp_prompt && cfg.daemon.auth_token.is_empty() {
-        eprintln!("warning: --allow-prompt enabled on {tcp_addr} with no auth_token; set VAYU_DAEMON_TOKEN to restrict local callers");
+    let tcp_auth_mode = if cfg.daemon.auth_token.trim().is_empty() { "open" } else { "bearer" };
+    if !tcp_addr.is_empty() && tcp_auth_mode == "open" {
+        eprintln!("warning: Vayu TCP server at {tcp_addr} is running unauthenticated (no auth_token set); set VAYU_DAEMON_TOKEN or configure a server password in Settings -> Device");
     }
     let _ = crate::dots::ensure_firstmate_dot(&cfg.swarm.default_agent);
     let mut init_state = DaemonState::new(cfg);
@@ -59,7 +60,7 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
             }
         })?;
         let st = shared.clone();
-        tracing::info!(addr = %tcp_addr, "vayu tcp bubble listener started (allowlisted)");
+        tracing::info!(addr = %tcp_addr, auth_mode = tcp_auth_mode, "vayu tcp listener started (opencode auth model)");
         Some(tokio::spawn(async move {
             loop {
                 match listener.accept().await {

@@ -67,6 +67,19 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
             }
         }
+        "discover_artifacts" => {
+            let plat = req.params.get("platform").and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| crate::catalog::current_platform_key());
+            RpcResponse::ok(&req.id, crate::artifact_discover::discover_artifacts_payload(plat))
+        }
+        "install_discovered_artifact" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
+            match crate::artifact_discover::install_discovered_artifact(id) {
+                Ok(v) => RpcResponse::ok(&req.id, v),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
         "delete_artifact" => {
             let id = req.params.get("id").and_then(Value::as_str).unwrap_or("");
             match crate::artifacts::delete_artifact(id) {
@@ -280,6 +293,9 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
         "abort" => {
             state.aborted = true;
             state.abort_signal.store(true, Ordering::Relaxed);
+            for (_, tx) in state.pending_confirms.drain() {
+                let _ = tx.send(crate::daemon_broker::ConfirmReply::deny());
+            }
             let _ = state.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), "Aborted");
             state.last_text = "Aborted".into();
             state.hub_seq += 1;

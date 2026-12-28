@@ -14,6 +14,7 @@ use vayu_core::Result;
 
 use crate::agent_acp::WarmAcpSession;
 use crate::agent_codex::WarmCodexSession;
+use crate::agent_permissions::ApprovalHandler;
 use crate::agent_stream::EventSink;
 
 enum WarmClient {
@@ -35,10 +36,11 @@ impl WarmClient {
         timeout: Duration,
         cancel: Option<&AtomicBool>,
         on_event: Option<&EventSink>,
+        on_approval: Option<&ApprovalHandler>,
     ) -> Result<String> {
         match self {
-            WarmClient::Acp(s) => s.run_turn(prompt, timeout, cancel, on_event),
-            WarmClient::Codex(s) => s.run_turn(prompt, timeout, cancel, on_event),
+            WarmClient::Acp(s) => s.run_turn(prompt, timeout, cancel, on_event, on_approval),
+            WarmClient::Codex(s) => s.run_turn(prompt, timeout, cancel, on_event, on_approval),
         }
     }
 }
@@ -60,11 +62,11 @@ fn warm_enabled(cfg: &Config, agent: &str) -> bool {
     mode != WarmMode::Off
 }
 
-fn spawn_client(agent: &str, cwd: &Path) -> Option<WarmClient> {
+fn spawn_client(cfg: &Config, agent: &str, cwd: &Path) -> Option<WarmClient> {
     let bin = find_binary(agent)?;
     match agent {
         "omp" | "agy" | "opencode" => WarmAcpSession::spawn_and_init(agent, &bin, cwd).ok().map(WarmClient::Acp),
-        "codex" => WarmCodexSession::spawn_and_init(&bin, cwd).ok().map(WarmClient::Codex),
+        "codex" => WarmCodexSession::spawn_and_init(&bin, cwd, &cfg.agents.codex).ok().map(WarmClient::Codex),
         _ => None,
     }
 }
@@ -79,6 +81,7 @@ pub fn try_run_warm_turn(
     cancel: Option<&AtomicBool>,
     cwd: Option<&Path>,
     on_event: Option<&EventSink>,
+    on_approval: Option<&ApprovalHandler>,
 ) -> Option<Result<(String, String)>> {
     if !matches!(agent, "omp" | "agy" | "opencode" | "codex") || !warm_enabled(cfg, agent) {
         return None;
@@ -96,13 +99,13 @@ pub fn try_run_warm_turn(
         let mut map = pool().lock().ok()?;
         match map.remove(&key) {
             Some(mut c) => {
-                if c.is_alive() { c } else { spawn_client(agent, &work_dir)? }
+                if c.is_alive() { c } else { spawn_client(cfg, agent, &work_dir)? }
             }
-            None => spawn_client(agent, &work_dir)?,
+            None => spawn_client(cfg, agent, &work_dir)?,
         }
     };
 
-    let res = client.run_turn(prompt, timeout, cancel, on_event);
+    let res = client.run_turn(prompt, timeout, cancel, on_event, on_approval);
     match res {
         Ok(reply) if !reply.is_empty() => {
             if client.is_alive()
@@ -149,8 +152,9 @@ pub fn prewarm_configured(cfg: Config) {
             continue;
         }
         let cwd_c = cwd.clone();
+        let cfg_c = cfg.clone();
         std::thread::spawn(move || {
-            if let Some(client) = spawn_client(agent, &cwd_c)
+            if let Some(client) = spawn_client(&cfg_c, agent, &cwd_c)
                 && let Ok(mut map) = pool().lock()
             {
                 map.entry(key).or_insert(client);

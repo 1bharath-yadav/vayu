@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vayu_core::{Result, VayuError};
 
-use crate::agent_stream::{AgentEvent, EventSink};
+use crate::agent_permissions::{ApprovalHandler, ApprovalRequest, PermissionDecision, check_rule};
+use crate::agent_stream::{AgentEvent, EventSink, configure_process_group, drain_stderr_bg, kill_child_group};
 
 pub struct WarmAcpSession {
     pub agent: String,
@@ -24,8 +25,85 @@ pub struct WarmAcpSession {
 
 impl Drop for WarmAcpSession {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill_child_group(&mut self.child);
+    }
+}
+
+/// Parse an ACP v1 `session/request_permission` server request into `(req_id, approval_req, option_ids)`.
+pub fn parse_acp_permission_request(
+    obj: &Value,
+) -> Option<(Value, ApprovalRequest, Vec<(String, String)>)> {
+    if obj.get("method").and_then(Value::as_str) != Some("session/request_permission") {
+        return None;
+    }
+    let id = obj.get("id")?.clone();
+    let params = obj.get("params")?;
+    let tc = params.get("toolCall").unwrap_or(&Value::Null);
+    let tool = tc
+        .get("kind")
+        .or_else(|| tc.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_string();
+    let title = tc.get("title").and_then(Value::as_str).unwrap_or(&tool).to_string();
+    let target = tc
+        .pointer("/rawInput/command")
+        .or_else(|| tc.pointer("/rawInput/path"))
+        .or_else(|| tc.get("title"))
+        .and_then(Value::as_str)
+        .unwrap_or(&title)
+        .to_string();
+    let options: Vec<(String, String)> = params
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|o| {
+                    let oid = o.get("optionId").and_then(Value::as_str)?;
+                    let kind = o.get("kind").and_then(Value::as_str).unwrap_or("allow_once");
+                    Some((oid.to_string(), kind.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((
+        id,
+        ApprovalRequest {
+            tool,
+            target: target.clone(),
+            summary: title,
+            reason: target,
+            kind: "permission",
+            options: Vec::new(),
+        },
+        options,
+    ))
+}
+
+fn build_acp_permission_response(
+    id: Value,
+    options: &[(String, String)],
+    decision: &PermissionDecision,
+) -> Value {
+    let want_kinds: &[&str] = match decision {
+        PermissionDecision::AllowAlways => &["allow_always", "allow_once"],
+        PermissionDecision::AllowOnce | PermissionDecision::Answer(_) => &["allow_once", "allow_always"],
+        PermissionDecision::Deny => &["reject_once", "reject_always"],
+    };
+    let chosen = want_kinds
+        .iter()
+        .find_map(|k| options.iter().find(|(_, ok)| ok == k).map(|(oid, _)| oid.clone()));
+    match chosen {
+        Some(option_id) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "outcome": { "outcome": "selected", "optionId": option_id } }
+        }),
+        None => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "outcome": { "outcome": "cancelled" } }
+        }),
     }
 }
 
@@ -59,13 +137,16 @@ pub fn parse_acp_update(obj: &Value) -> Option<AgentEvent> {
 
 impl WarmAcpSession {
     pub fn spawn_and_init(agent: &str, bin: &Path, cwd: &Path) -> Result<Self> {
-        let mut child = Command::new(bin)
-            .arg("acp")
+        let mut cmd = Command::new(bin);
+        cmd.arg("acp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_process_group(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|e| VayuError::Runtime(format!("failed to spawn {agent} acp: {e}")))?;
+        drain_stderr_bg(child.stderr.take());
         let stdin = child.stdin.take().ok_or_else(|| VayuError::Runtime("missing stdin".into()))?;
         let raw_out = child.stdout.take().ok_or_else(|| VayuError::Runtime("missing stdout".into()))?;
         let (tx, stdout_rx) = mpsc::channel();
@@ -159,6 +240,7 @@ impl WarmAcpSession {
         timeout: Duration,
         cancel: Option<&AtomicBool>,
         on_event: Option<&EventSink>,
+        on_approval: Option<&ApprovalHandler>,
     ) -> Result<String> {
         let rid = self.next_id;
         self.next_id += 1;
@@ -198,6 +280,18 @@ impl WarmAcpSession {
                 Err(RecvTimeoutError::Timeout) => continue,
             };
             let Ok(obj) = serde_json::from_str::<Value>(line.trim()) else { continue };
+            if let Some((req_id, areq, opts)) = parse_acp_permission_request(&obj) {
+                let decision = match check_rule(&areq.tool, &areq.target) {
+                    Some(true) => PermissionDecision::AllowOnce,
+                    Some(false) => PermissionDecision::Deny,
+                    None => on_approval
+                        .map(|cb| cb(&areq))
+                        .unwrap_or(PermissionDecision::AllowOnce),
+                };
+                let resp = build_acp_permission_response(req_id, &opts, &decision);
+                let _ = self.send_json(&resp);
+                continue;
+            }
             if let Some(ev) = parse_acp_update(&obj) {
                 if let AgentEvent::Chunk(ref txt) = ev {
                     reply.push_str(txt);
@@ -250,5 +344,28 @@ mod tests {
             parse_acp_update(&tc),
             Some(AgentEvent::ToolCall { id: "c1".into(), title: "rg foo".into(), status: "in_progress".into() })
         );
+    }
+
+    #[test]
+    fn parses_and_answers_acp_permission_request() {
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "session/request_permission",
+            "params": {
+                "toolCall": { "kind": "execute", "title": "cargo test", "rawInput": { "command": "cargo test" } },
+                "options": [
+                    { "optionId": "o1", "kind": "allow_once" },
+                    { "optionId": "o2", "kind": "allow_always" },
+                    { "optionId": "o3", "kind": "reject_once" }
+                ]
+            }
+        });
+        let (id, areq, opts) = parse_acp_permission_request(&req).unwrap();
+        assert_eq!(id, json!(7));
+        assert_eq!(areq.tool, "execute");
+        assert_eq!(areq.target, "cargo test");
+        let resp = build_acp_permission_response(id, &opts, &PermissionDecision::AllowAlways);
+        assert_eq!(resp.pointer("/result/outcome/optionId").and_then(Value::as_str), Some("o2"));
     }
 }

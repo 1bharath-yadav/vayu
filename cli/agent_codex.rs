@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vayu_core::{Result, VayuError};
 
-use crate::agent_stream::{AgentEvent, EventSink};
+use crate::agent_permissions::{ApprovalHandler, ApprovalRequest, PermissionDecision, check_rule};
+use crate::agent_stream::{AgentEvent, EventSink, configure_process_group, drain_stderr_bg, kill_child_group};
 
 pub struct WarmCodexSession {
     child: Child,
@@ -24,8 +25,132 @@ pub struct WarmCodexSession {
 
 impl Drop for WarmCodexSession {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        kill_child_group(&mut self.child);
+    }
+}
+
+/// Handle inbound `codex app-server` approval and `requestUserInput` server requests.
+fn build_codex_server_response(
+    obj: &Value,
+    on_approval: Option<&ApprovalHandler>,
+) -> Option<Value> {
+    let method = obj.get("method").and_then(Value::as_str)?;
+    let id = obj.get("id")?.clone();
+    let params = obj.get("params").unwrap_or(&Value::Null);
+    match method {
+        "item/commandExecution/requestApproval" | "execCommandApproval" => {
+            let cmd = params
+                .get("command")
+                .and_then(|v| v.as_str().map(String::from).or_else(|| {
+                    v.as_array().map(|a| {
+                        a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
+                    })
+                }))
+                .unwrap_or_else(|| "command".into());
+            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("Command approval requested").to_string();
+            let req = ApprovalRequest {
+                tool: "bash".into(),
+                target: cmd.clone(),
+                summary: format!("Run command: {cmd}"),
+                reason,
+                kind: "permission",
+                options: Vec::new(),
+            };
+            let decision = resolve_with_rules(&req, on_approval);
+            let wire = match decision {
+                PermissionDecision::AllowAlways => "acceptForSession",
+                PermissionDecision::AllowOnce | PermissionDecision::Answer(_) => "accept",
+                PermissionDecision::Deny => "decline",
+            };
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "decision": wire } }))
+        }
+        "item/fileChange/requestApproval" | "applyPatchApproval" => {
+            let target = params
+                .get("grantRoot")
+                .or_else(|| params.get("itemId"))
+                .and_then(Value::as_str)
+                .unwrap_or("files")
+                .to_string();
+            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("File change approval requested").to_string();
+            let req = ApprovalRequest {
+                tool: "edit".into(),
+                target: target.clone(),
+                summary: format!("Modify files: {target}"),
+                reason,
+                kind: "permission",
+                options: Vec::new(),
+            };
+            let decision = resolve_with_rules(&req, on_approval);
+            let wire = match decision {
+                PermissionDecision::AllowAlways => "acceptForSession",
+                PermissionDecision::AllowOnce | PermissionDecision::Answer(_) => "accept",
+                PermissionDecision::Deny => "decline",
+            };
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "decision": wire } }))
+        }
+        "item/permissions/requestApproval" => {
+            let target = params.get("cwd").and_then(Value::as_str).unwrap_or("*").to_string();
+            let reason = params.get("reason").and_then(Value::as_str).unwrap_or("Additional permissions requested").to_string();
+            let req = ApprovalRequest {
+                tool: "permissions".into(),
+                target,
+                summary: "Approve extra permissions".into(),
+                reason,
+                kind: "permission",
+                options: Vec::new(),
+            };
+            let decision = resolve_with_rules(&req, on_approval);
+            let perms = if decision.is_allowed() {
+                params.get("permissions").cloned().unwrap_or_else(|| json!({}))
+            } else {
+                json!({})
+            };
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "permissions": perms } }))
+        }
+        "item/tool/requestUserInput" => {
+            let qs = params.get("questions").and_then(Value::as_array)?;
+            let mut answers = serde_json::Map::new();
+            for q in qs {
+                let qid = q.get("id").and_then(Value::as_str).unwrap_or("q");
+                let text = q.get("question").and_then(Value::as_str).unwrap_or("Input required");
+                let header = q.get("header").and_then(Value::as_str).unwrap_or("Question");
+                let opts: Vec<String> = q
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|o| o.get("label").and_then(Value::as_str).map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let req = ApprovalRequest {
+                    tool: "question".into(),
+                    target: qid.to_string(),
+                    summary: header.to_string(),
+                    reason: text.to_string(),
+                    kind: "question",
+                    options: opts.clone(),
+                };
+                let chosen = match on_approval.map(|cb| cb(&req)) {
+                    Some(PermissionDecision::Answer(a)) => vec![a],
+                    Some(PermissionDecision::AllowOnce | PermissionDecision::AllowAlways) => {
+                        opts.first().cloned().into_iter().collect()
+                    }
+                    _ => Vec::new(),
+                };
+                answers.insert(qid.to_string(), json!({ "answers": chosen }));
+            }
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": { "answers": answers } }))
+        }
+        _ => None,
+    }
+}
+
+fn resolve_with_rules(req: &ApprovalRequest, on_approval: Option<&ApprovalHandler>) -> PermissionDecision {
+    match check_rule(&req.tool, &req.target) {
+        Some(true) => PermissionDecision::AllowOnce,
+        Some(false) => PermissionDecision::Deny,
+        None => on_approval.map(|cb| cb(req)).unwrap_or(PermissionDecision::AllowOnce),
     }
 }
 
@@ -58,10 +183,13 @@ pub fn parse_codex_event(obj: &Value) -> Option<AgentEvent> {
             Some(AgentEvent::ToolCall { id, title, status })
         }
         "thread/tokenUsage/updated" => {
-            let tot = params.pointer("/tokenUsage/total")?;
-            let total_tokens = tot.get("totalTokens").and_then(Value::as_u64)?;
-            let input_tokens = tot.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
-            let output_tokens = tot.get("outputTokens").and_then(Value::as_u64)
+            // Prefer per-turn `last` over cumulative lifetime `total` so replies never show 100k+ thread sums.
+            let breakdown = params
+                .pointer("/tokenUsage/last")
+                .or_else(|| params.pointer("/tokenUsage/total"))?;
+            let total_tokens = breakdown.get("totalTokens").and_then(Value::as_u64)?;
+            let input_tokens = breakdown.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
+            let output_tokens = breakdown.get("outputTokens").and_then(Value::as_u64)
                 .unwrap_or_else(|| total_tokens.saturating_sub(input_tokens));
             Some(AgentEvent::Usage { total_tokens, input_tokens, output_tokens })
         }
@@ -70,14 +198,21 @@ pub fn parse_codex_event(obj: &Value) -> Option<AgentEvent> {
 }
 
 impl WarmCodexSession {
-    pub fn spawn_and_init(bin: &Path, cwd: &Path) -> Result<Self> {
-        let mut child = Command::new(bin)
-            .arg("app-server")
+    pub fn spawn_and_init(
+        bin: &Path,
+        cwd: &Path,
+        codex_cfg: &vayu_core::config::CodexAgentConfig,
+    ) -> Result<Self> {
+        let mut cmd = Command::new(bin);
+        cmd.arg("app-server")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped());
+        configure_process_group(&mut cmd);
+        let mut child = cmd
             .spawn()
             .map_err(|e| VayuError::Runtime(format!("failed to spawn codex app-server: {e}")))?;
+        drain_stderr_bg(child.stderr.take());
         let stdin = child.stdin.take().ok_or_else(|| VayuError::Runtime("missing stdin".into()))?;
         let raw_out = child.stdout.take().ok_or_else(|| VayuError::Runtime("missing stdout".into()))?;
         let (tx, stdout_rx) = mpsc::channel();
@@ -107,11 +242,25 @@ impl WarmCodexSession {
         )?;
         let _ = sess.send_json(&json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
         let cwd_str = cwd.to_string_lossy().into_owned();
-        let tr = sess.rpc_call(
-            "thread/start",
-            json!({ "cwd": cwd_str, "ephemeral": true }),
-            Duration::from_secs(15),
-        )?;
+        let mut ts_params = json!({ "cwd": cwd_str, "ephemeral": true });
+        if codex_cfg.bypass_approvals_and_sandbox {
+            ts_params["approvalPolicy"] = json!("never");
+            ts_params["sandbox"] = json!("danger-full-access");
+        } else {
+            let pol = codex_cfg.approval_policy.trim();
+            if matches!(pol, "untrusted" | "on-request" | "never") {
+                ts_params["approvalPolicy"] = json!(pol);
+            }
+            let sb = codex_cfg.sandbox.trim();
+            if matches!(sb, "read-only" | "workspace-write" | "danger-full-access") {
+                ts_params["sandbox"] = json!(sb);
+            }
+        }
+        let model = codex_cfg.model.trim();
+        if !model.is_empty() {
+            ts_params["model"] = json!(model);
+        }
+        let tr = sess.rpc_call("thread/start", ts_params, Duration::from_secs(15))?;
         let tid = tr
             .pointer("/thread/id")
             .and_then(Value::as_str)
@@ -165,6 +314,7 @@ impl WarmCodexSession {
         timeout: Duration,
         cancel: Option<&AtomicBool>,
         on_event: Option<&EventSink>,
+        on_approval: Option<&ApprovalHandler>,
     ) -> Result<String> {
         let rid = self.next_id;
         self.next_id += 1;
@@ -208,6 +358,10 @@ impl WarmCodexSession {
                 self.active_turn_id = obj.pointer("/result/turn/id").and_then(Value::as_str).map(String::from);
                 continue;
             }
+            if let Some(resp) = build_codex_server_response(&obj, on_approval) {
+                let _ = self.send_json(&resp);
+                continue;
+            }
             if let Some(ev) = parse_codex_event(&obj) {
                 if let AgentEvent::Chunk(ref d) = ev {
                     reply.push_str(d);
@@ -240,10 +394,56 @@ mod tests {
             Some(AgentEvent::ToolCall { id: "i1".into(), title: "ls".into(), status: "running".into() })
         );
 
-        let u = json!({ "method": "thread/tokenUsage/updated", "params": { "tokenUsage": { "total": { "totalTokens": 13603, "inputTokens": 13598 } } } });
+        let u = json!({
+            "method": "thread/tokenUsage/updated",
+            "params": {
+                "tokenUsage": {
+                    "last": { "totalTokens": 1200, "inputTokens": 1150, "outputTokens": 50 },
+                    "total": { "totalTokens": 144489, "inputTokens": 144000, "outputTokens": 489 }
+                }
+            }
+        });
         assert_eq!(
             parse_codex_event(&u),
-            Some(AgentEvent::Usage { total_tokens: 13603, input_tokens: 13598, output_tokens: 5 })
+            Some(AgentEvent::Usage { total_tokens: 1200, input_tokens: 1150, output_tokens: 50 })
+        );
+    }
+
+    #[test]
+    fn answers_codex_command_approval_and_user_input_requests() {
+        let cb: ApprovalHandler = std::sync::Arc::new(|req| {
+            if req.kind == "question" {
+                PermissionDecision::Answer("fast".into())
+            } else {
+                PermissionDecision::AllowAlways
+            }
+        });
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "item/commandExecution/requestApproval",
+            "params": { "command": "cargo test", "reason": "run tests" }
+        });
+        let resp = build_codex_server_response(&req, Some(&cb)).unwrap();
+        assert_eq!(resp.pointer("/result/decision").and_then(Value::as_str), Some("acceptForSession"));
+
+        let q = json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "item/tool/requestUserInput",
+            "params": {
+                "questions": [{
+                    "id": "mode",
+                    "header": "Mode",
+                    "question": "Pick speed",
+                    "options": [{ "label": "fast", "description": "Quick" }]
+                }]
+            }
+        });
+        let qresp = build_codex_server_response(&q, Some(&cb)).unwrap();
+        assert_eq!(
+            qresp.pointer("/result/answers/mode/answers/0").and_then(Value::as_str),
+            Some("fast")
         );
     }
 }

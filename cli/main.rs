@@ -4,9 +4,12 @@ mod agent;
 mod agent_acp;
 mod agent_auth;
 mod agent_codex;
+mod agent_models;
+mod agent_permissions;
 mod agent_pool;
 mod agent_stream;
 mod artifact_builtins;
+mod artifact_discover;
 mod artifact_exec;
 mod artifact_presets;
 mod artifact_media;
@@ -39,8 +42,11 @@ mod extras;
 mod jobs;
 mod live_audio;
 mod live_camera;
+#[cfg(any(feature = "live-ws", test))]
 mod live_context;
 mod live_context_store;
+#[cfg(any(feature = "live-ws", test))]
+mod live_harness;
 mod live_runner;
 mod reflex;
 mod sessions;
@@ -64,7 +70,9 @@ use vayu_platform::default_backend;
 mod cli_args;
 mod cli_args_ext;
 mod cli_cmd_ops;
+#[cfg(any(feature = "live-ws", test))]
 mod live_tool_defs;
+#[cfg(any(feature = "live-ws", test))]
 mod live_tools;
 use cli_args::*;
 

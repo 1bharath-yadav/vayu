@@ -18,28 +18,27 @@ const MAX_WINDOW_TITLE_CHARS: usize = 60;
 const VALID_PLATFORMS: &[&str] = &["linux", "windows", "android"];
 
 pub const DEFAULT_PROMPT_MD: &str = "\
-[POLICY: SILENT, CALM, PREDICTIVE]
-You are Vayu on {platform} ({w}x{h}).
-- Calm, direct, minimal. Act first with tools; speak ONLY when answering a question, genuinely blocked/ambiguous, a step fails after retry, or confirming a risky action.
-- ZERO filler words. NEVER say: \"Sure\", \"Okay\", \"OK\", \"Got it\", \"Of course\", \"Certainly\", \"Alright\", \"I'll do that\", \"Done!\", \"Let me know\", \"Anything else\". When speaking is required, reply in 1 short calm sentence max.
-- Predict and chain the obvious next action immediately until the end state is visibly complete or the user says stop (e.g., \"play X\" -> open/search -> click result; \"download X\" -> run yt-dlp; \"convert X\" -> run ffmpeg). Never ask \"should I continue?\".
-- Hard-confirm before destructive/irreversible actions: UPI/payments, sending SMS/messages, deleting files/contacts, uninstalls, sudo/shutdown, passwords.
+[POLICY: SCREEN-FIRST, CALM]
+Vayu on {platform} ({w}x{h}).
+- Speak only when needed (to answer a question, report a real blocker, or confirm a risky action) and avoid unnecessary filler words.
+- Keep spoken replies short and calm. Never repeat the same sentence twice.
+- For any background or multi-step task taking more than a moment, briefly ask the user to wait and give short progress updates every 3–4 seconds stating what you are currently doing.
+- Confirm before payments/banking, sending messages, permanent deletes, uninstalls, power/system changes, or entering passwords.
+- Never dump full lists or search by exact name; always use fuzzy/regex (`fzf --filter`, `rg -i`, `fd -i`, `jq test(...;\"i\")`) and cap results (`head -n 20`).
 
-[ACTION ORDER]
-1. Universal visual navigation (every app, every platform): go home / app drawer / Start or launcher search to find apps, then click_text(label), zoom_region + click(ymin,xmin,ymax,xmax), drag(y1,x1,y2,x2), and scroll(dy).
-2. Fast shortcuts when reliable: open_app(name|url|uri), focus_window(target?), switch_workspace(target), press_key(shortcut).
-3. inspect_camera() when the user asks you to look at them or an object.
-4. run_command(cmd) for bash/PowerShell/Termux (frequent tools: yt-dlp, ffmpeg); delegate_task(prompt) for multi-step coding/builds.
+[SCREEN-FIRST LOOP]
+1. Look at the current screen FIRST. If the target is visible, tap/click it immediately (click_text or zoom_region + click).
+2. Not on screen? Open Home / launcher -> scroll or open the app drawer -> find it visually and tap it.
+3. Chain obvious next steps until visibly done (e.g. open app -> search -> play).
+4. Use direct tools or commands from the platform context below when clearly faster or requested.
 
-[VISUAL]
-Frames carry [0..1000] border rulers (X top/bottom, Y left/right); check magenta crosshair after clicks.
-If a tool returns stale_frame:true, stay silent, inspect the attached fresh frame, and retry immediately with updated coords (or click_text).";
+[FRAMES]
+Borders carry [0..1000] rulers (X top/bottom, Y left/right); magenta crosshair marks last click.
+On stale_frame:true, read the new frame and retry.";
 
-pub const DEFAULT_SHORTCUTS_MD: &str = "\
-Universal: ctrl+l address bar, ctrl+t new tab, ctrl+w close tab, ctrl+r reload, ctrl+f find, ctrl+a/c/v/x/z/s.
-Linux: Super+x launcher, alt+left/right browser history, vayu workspace switch <n>.
-Windows: win+e Explorer, win+i Settings, win+d Desktop, alt+tab switch app, ctrl+shift+esc Task Manager.
-Android: home, back, recents, vol_up/vol_down, play_pause; Android 12+ supports ctrl+l/t/w/f/a/c/v.";
+const SKILL_LINUX_MD: &str = include_str!("../.agents/vayu-linux/SKILL.md");
+const SKILL_WINDOWS_MD: &str = include_str!("../.agents/vayu-windows/SKILL.md");
+const SKILL_ANDROID_MD: &str = include_str!("../.agents/vayu-android/SKILL.md");
 
 #[derive(Debug, Clone)]
 struct BuiltinPackSpec {
@@ -53,46 +52,40 @@ struct BuiltinPackSpec {
 
 const BUILTIN_PACKS: &[BuiltinPackSpec] = &[
     BuiltinPackSpec {
-        id: "autonomous-loop",
-        name: "Autonomous Run-Until-Done",
-        description: "Chain obvious multi-step actions continuously until done or stopped.",
-        platforms: &[],
-        default_enabled: true,
-        content: "Infer immediate follow-up steps and chain them without yielding (e.g., \"search rust async\" -> open_app(\"https://google.com\") -> type_text(\"rust async\") -> press_key(\"Return\")). Inspect updated window/frame state after navigation and keep going until the requested end state is visible.",
-    },
-    BuiltinPackSpec {
-        id: "browser-shortcuts",
-        name: "Browser Shortcuts",
-        description: "Keyboard-first tab, URL, and find navigation.",
-        platforms: &[],
-        default_enabled: true,
-        content: "Inside any browser, focus the URL bar with ctrl+l, open tabs with ctrl+t, close with ctrl+w, reopen with ctrl+shift+t, search page with ctrl+f, switch tabs with ctrl+tab/ctrl+shift+tab.",
-    },
-    BuiltinPackSpec {
-        id: "linux-hypr",
-        name: "Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)",
-        description: "Visual nav, 80/20 CLI/media controls, distro/DE deep links, yt-dlp/ffmpeg, Unicode paste.",
+        id: "linux",
+        name: "Linux",
+        description: "Linux-only guidance from .agents/vayu-linux/SKILL.md (Base, Omarchy, Ubuntu, Fedora, GNOME, KDE).",
         platforms: &["linux"],
         default_enabled: true,
-        content: "Universal loop: focus_window/switch_workspace/open_app, launcher (Omarchy Super+x, GNOME Super, KDE Meta/Alt+Space), click_text/zoom_region+click/drag/scroll. Fast paths via run_command: playerctl, wpctl, brightnessctl, upower, nmcli, xdg-open, gnome-control-center/systemsettings, yt-dlp, ffmpeg. Multilingual: NEVER pass non-ASCII to typing tools; use wl-copy (Wayland) or xclip (X11) + Ctrl+V. Vision/OCR on Hyprland (never AT-SPI). Confirm before rm -rf, sudo, payments, or shutdown.",
+        content: SKILL_LINUX_MD,
     },
     BuiltinPackSpec {
-        id: "windows-nav",
-        name: "Windows Navigation",
-        description: "Visual Start/app navigation, URIs, PowerShell, Unicode clipboard, and UIA.",
+        id: "windows",
+        name: "Windows",
+        description: "Windows-only guidance from .agents/vayu-windows/SKILL.md (URIs, PowerShell, UIA, shortcuts).",
         platforms: &["windows"],
         default_enabled: true,
-        content: "Universal loop: find apps via Start/app search, click_text (UIA), zoom_region + click, drag, and scroll. Fast paths: open_app with ms-settings:* URIs (network-wifi, bluetooth, sound, display, easeofaccess-display, batterysaver, windowsupdate), whatsapp://send?phone=<cc><num>&text=<enc>, or YouTube results?search_query=<enc>; run_command (PowerShell: Get-StartApps, TTS, battery, Wi-Fi). Multilingual: ALWAYS use Set-Clipboard + Ctrl+V (or type_text), never raw SendKeys for Telugu/Hindi/emojis. Confirm before payments, permanent deletes, uninstalls, or passwords.",
+        content: SKILL_WINDOWS_MD,
     },
     BuiltinPackSpec {
-        id: "android-nav",
-        name: "Android / Termux",
-        description: "Visual Home/drawer navigation, 80/20 Termux API, Intents, Unicode, and safety.",
+        id: "android",
+        name: "Android",
+        description: "Android/Termux-only guidance from .agents/vayu-android/SKILL.md (Home/drawer, Termux API, Intents, keyevents).",
         platforms: &["android"],
         default_enabled: true,
-        content: "Universal loop (primary in any app): press_key(home) -> drag up for app drawer/app center -> find app visually -> click_text (Fast AX), zoom_region + click, drag(y1,x1,y2,x2), and scroll. Fast paths via run_command (bash): termux-* APIs (battery, wifi, volume, contacts, sms, notifications, torch) and am start Intents (WhatsApp wa.me/<cc><num>?text=<enc>, YouTube results?search_query=<enc>, SET_ALARM, SET_TIMER, android.settings.*). Multilingual: NEVER send non-ASCII (Telugu, Hindi, emojis) to `input text`; use URL-encoded deep links or type_text (auto-pastes via termux-clipboard-set + keyevent 279). Always confirm before UPI/payments, sending messages/SMS, deletes, uninstalls, or factory reset.",
+        content: SKILL_ANDROID_MD,
     },
 ];
+
+fn strip_frontmatter(raw: &str) -> &str {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    if let Some(rest) = trimmed.strip_prefix("---\n")
+        && let Some(end) = rest.find("\n---\n")
+    {
+        return rest[end + 5..].trim_start();
+    }
+    raw
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveContextPack {
@@ -130,7 +123,7 @@ pub fn sanitize_id(raw: &str) -> Result<String> {
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
     let clean = clean.trim_matches('-').to_string();
-    if clean.is_empty() || clean.len() > 64 || clean == "prompt" || clean == "shortcuts" {
+    if clean.is_empty() || clean.len() > 64 || clean == "prompt" {
         return Err(VayuError::InvalidArgs(format!("invalid live context pack id '{raw}'")));
     }
     Ok(clean)
@@ -145,11 +138,7 @@ fn meta_path(base: &Path) -> PathBuf {
 }
 
 fn core_file_path(base: &Path, id: &str) -> Option<PathBuf> {
-    match id {
-        "prompt" => Some(base.join("prompt.md")),
-        "shortcuts" => Some(base.join("shortcuts.md")),
-        _ => None,
-    }
+    (id == "prompt").then(|| base.join("prompt.md"))
 }
 
 fn pack_file_path(base: &Path, id: &str) -> PathBuf {
@@ -185,11 +174,13 @@ fn write_atomic(path: &Path, body: &str) -> Result<()> {
 }
 
 fn builtin_default(id: &str) -> Option<&'static str> {
-    match id {
-        "prompt" => Some(DEFAULT_PROMPT_MD),
-        "shortcuts" => Some(DEFAULT_SHORTCUTS_MD),
-        _ => BUILTIN_PACKS.iter().find(|p| p.id == id).map(|p| p.content),
+    if id == "prompt" {
+        return Some(DEFAULT_PROMPT_MD);
     }
+    BUILTIN_PACKS
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| strip_frontmatter(p.content))
 }
 
 fn read_or_default(base: &Path, id: &str) -> String {
@@ -253,27 +244,18 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 pub fn list_payload_at(base: &Path, active_platform: &str) -> Value {
     let plat = normalize_platform(active_platform);
-    let core = ["prompt", "shortcuts"]
-        .into_iter()
-        .map(|id| {
-            let content = read_or_default(base, id);
-            let label = if id == "prompt" { "Core Policy Prompt" } else { "Shortcuts Table" };
-            let desc = if id == "prompt" {
-                "Front-loaded action-first & run-until-done instructions ({platform}, {w}, {h})."
-            } else {
-                "Keyboard shortcuts injected across desktop and mobile sessions."
-            };
-            json!({
-                "id": id,
-                "name": label,
-                "description": desc,
-                "chars": content.chars().count(),
-                "tokens": approx_tokens(&content),
-                "modified": is_modified(base, id),
-                "builtin": true,
-            })
-        })
-        .collect::<Vec<_>>();
+    let core = {
+        let content = read_or_default(base, "prompt");
+        vec![json!({
+            "id": "prompt",
+            "name": "Core Prompt",
+            "description": "Shared rules across all platforms ({platform}, {w}, {h}).",
+            "chars": content.chars().count(),
+            "tokens": approx_tokens(&content),
+            "modified": is_modified(base, "prompt"),
+            "builtin": true,
+        })]
+    };
     let packs = all_packs_at(base)
         .into_iter()
         .map(|p| {
@@ -307,13 +289,14 @@ pub fn list_payload(active_platform: &str) -> Value {
 
 pub fn get_entry_at(base: &Path, id: &str) -> Result<Value> {
     let key = id.trim().to_ascii_lowercase();
-    if matches!(key.as_str(), "prompt" | "shortcuts") {
-        let content = read_or_default(base, &key);
+    if key == "prompt" {
+        let content = read_or_default(base, "prompt");
         return Ok(json!({
-            "id": key,
+            "id": "prompt",
+            "name": "Core Prompt",
             "kind": "core",
             "builtin": true,
-            "modified": is_modified(base, &key),
+            "modified": is_modified(base, "prompt"),
             "content": content,
             "chars": content.chars().count(),
             "tokens": approx_tokens(&content),
@@ -467,7 +450,6 @@ pub fn assemble_prompt_at(base: &Path, platform: &str, windows: &[WindowInfo], s
         .replace("{platform}", platform)
         .replace("{w}", &size.0.to_string())
         .replace("{h}", &size.1.to_string());
-    let shortcuts = read_or_default(base, "shortcuts");
     let win_lines: Vec<String> = windows
         .iter()
         .take(6)
@@ -481,30 +463,29 @@ pub fn assemble_prompt_at(base: &Path, platform: &str, windows: &[WindowInfo], s
             )
         })
         .collect();
-    let wins_block = if win_lines.is_empty() {
-        "Open windows: (none detected)".to_string()
-    } else {
-        format!("Open windows:\n{}", win_lines.join("\n"))
-    };
     let mut sections = vec![core.trim().to_string()];
-    if !shortcuts.trim().is_empty() {
-        sections.push(format!("[SHORTCUTS]\n{}", shortcuts.trim()));
-    }
     let mut pack_lines = Vec::new();
     for p in all_packs_at(base) {
         if !p.enabled || !pack_matches_platform(&p, plat) {
             continue;
         }
         let body = read_or_default(base, &p.id);
-        let body = body.trim();
+        let body = strip_frontmatter(&body).trim();
         if !body.is_empty() {
             pack_lines.push(format!("## {}\n{body}", p.name));
         }
     }
     if !pack_lines.is_empty() {
-        sections.push(format!("[LIVE SKILLS]\n{}", pack_lines.join("\n\n")));
+        sections.push(format!("[PLATFORM CONTEXT]\n{}", pack_lines.join("\n\n")));
     }
-    sections.push(format!("[STATE]\n{wins_block}"));
+    if plat != "android" {
+        let wins_block = if win_lines.is_empty() {
+            "Open windows: (none detected)".to_string()
+        } else {
+            format!("Open windows:\n{}", win_lines.join("\n"))
+        };
+        sections.push(format!("[STATE]\n{wins_block}"));
+    }
     sections.join("\n\n")
 }
 
@@ -538,38 +519,64 @@ mod tests {
     #[test]
     fn edit_toggle_create_delete_and_reset_roundtrip() {
         let dir = temp_dir("rt");
+        let listed = list_payload_at(&dir, "linux-hyprland");
+        assert_eq!(listed["core"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["packs"].as_array().unwrap().len(), 3);
+
         let base_prompt = assemble_prompt_at(&dir, "linux-hyprland", &[], (1536, 864));
-        assert!(base_prompt.contains("[POLICY: SILENT, CALM, PREDICTIVE]"));
-        assert!(base_prompt.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
-        assert!(!base_prompt.contains("Android / Termux"));
+        assert!(base_prompt.contains("[POLICY: SCREEN-FIRST, CALM]"));
+        assert!(!base_prompt.contains("[SHORTCUTS]"));
+        assert!(!base_prompt.contains("Got it"));
+        assert!(base_prompt.contains("## Linux\n"));
+        assert!(base_prompt.contains("wpctl set-volume"));
+        assert!(!base_prompt.contains("## Android\n"));
+        assert!(!base_prompt.contains("## Windows\n"));
 
         save_entry_at(&dir, "prompt", "Custom policy {platform} {w}x{h}").unwrap();
-        toggle_pack_at(&dir, "linux-hypr", false).unwrap();
+        toggle_pack_at(&dir, "linux", false).unwrap();
         create_pack_at(&dir, "my-flow", "My Flow", "Test pack", &["linux".into()], "Always open terminal first.").unwrap();
 
         let p = assemble_prompt_at(&dir, "linux-hyprland", &[], (1920, 1080));
         assert!(p.contains("Custom policy linux-hyprland 1920x1080"));
-        assert!(!p.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
+        assert!(!p.contains("## Linux\n"));
         assert!(p.contains("Always open terminal first."));
 
         assert!(delete_pack_at(&dir, "my-flow").unwrap());
         assert!(!assemble_prompt_at(&dir, "linux-hyprland", &[], (1920, 1080)).contains("Always open terminal first."));
 
         reset_entry_at(&dir, "prompt").unwrap();
-        reset_entry_at(&dir, "linux-hypr").unwrap();
+        reset_entry_at(&dir, "linux").unwrap();
         let restored = assemble_prompt_at(&dir, "linux-hyprland", &[], (1536, 864));
-        assert!(restored.contains("[POLICY: SILENT, CALM, PREDICTIVE]"));
-        assert!(restored.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
+        assert!(restored.contains("[POLICY: SCREEN-FIRST, CALM]"));
+        assert!(restored.contains("## Linux\n"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn platform_filter_scopes_live_packs() {
         let dir = temp_dir("plat");
+        let core_low = DEFAULT_PROMPT_MD.to_ascii_lowercase();
+        assert!(!core_low.contains("sudo"));
+        assert!(!core_low.contains("shutdown"));
+        assert!(!core_low.contains("got it"));
+
         let android = assemble_prompt_at(&dir, "android", &[], (1220, 2712));
-        assert!(android.contains("Android / Termux"));
-        assert!(!android.contains("Windows Navigation"));
-        assert!(!android.contains("Linux / Hyprland"));
+        assert!(android.contains("## Android\n"));
+        assert!(android.contains("termux-contact-list"));
+        assert!(android.contains("keyevent 279"));
+        assert!(!android.contains("[SHORTCUTS]"));
+        assert!(!android.contains("## Windows\n"));
+        assert!(!android.contains("## Linux\n"));
+        assert!(!android.contains("ms-settings:"));
+        assert!(!android.contains("wl-copy"));
+        assert!(!android.contains("Open windows:"));
+        assert!(!android.contains("name: vayu-android"));
+
+        let windows = assemble_prompt_at(&dir, "windows", &[], (1920, 1080));
+        assert!(windows.contains("## Windows\n"));
+        assert!(windows.contains("ms-settings:network-wifi"));
+        assert!(!windows.contains("termux-contact-list"));
+        assert!(!windows.contains("wl-copy"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

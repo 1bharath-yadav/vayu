@@ -9,10 +9,12 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
     let resp = match req.method.as_str() {
         "ping" => RpcResponse::ok(&req.id, json!({ "pong": true, "platform": state.platform.name() })),
         "state" => RpcResponse::ok(&req.id, state.snapshot_json()),
-        "pair_code" => {
-            let (code, expires_in_sec) = crate::daemon_auth::issue_pair_code();
-            RpcResponse::ok(&req.id, json!({ "code": code, "expires_in_sec": expires_in_sec }))
-        }
+        "pair_code" => match crate::daemon_auth::issue_pair_code() {
+            Ok((code, expires_in_sec)) => {
+                RpcResponse::ok(&req.id, json!({ "code": code, "expires_in_sec": expires_in_sec }))
+            }
+            Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+        },
         "pair_exchange" => {
             let code = req.params.get("code").and_then(Value::as_str).unwrap_or("");
             if !crate::daemon_auth::consume_pair_code(code) {
@@ -22,7 +24,10 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 state.cfg.daemon.auth_token.trim().to_string()
             } else {
                 let mut next = state.cfg.clone();
-                let minted = crate::daemon_auth::mint_bearer_token();
+                let minted = match crate::daemon_auth::mint_bearer_token() {
+                    Ok(t) => t,
+                    Err(e) => return Some(RpcResponse::err(&req.id, e.code(), e.to_string(), None)),
+                };
                 next.daemon.auth_token = minted.clone();
                 if let Err(e) = next.save() {
                     return Some(RpcResponse::err(&req.id, "io_error", format!("failed to persist token: {e}"), None));
@@ -317,14 +322,33 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
             }
         }
-        "get_agent_config" => RpcResponse::ok(
-            &req.id,
-            json!({
-                "default_backend": state.cfg.voice.default_backend,
-                "supported_agents": crate::agent::SUPPORTED_AGENTS,
-                "agents": state.cfg.agents,
-            }),
-        ),
+        "list_agent_models" => {
+            let agent = req
+                .params
+                .get("agent")
+                .and_then(Value::as_str)
+                .unwrap_or(&state.cfg.voice.default_backend)
+                .trim()
+                .to_ascii_lowercase();
+            let models = crate::agent_models::list_agent_models(&agent);
+            RpcResponse::ok(&req.id, json!({ "agent": agent, "models": models, "count": models.len() }))
+        }
+        "get_agent_config" => {
+            let installed: Vec<&str> = crate::agent::SUPPORTED_AGENTS
+                .iter()
+                .copied()
+                .filter(|a| vayu_core::env::find_binary(a).is_some())
+                .collect();
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "default_backend": state.cfg.voice.default_backend,
+                    "supported_agents": crate::agent::SUPPORTED_AGENTS,
+                    "installed_agents": installed,
+                    "agents": state.cfg.agents,
+                }),
+            )
+        }
         "set_agent_config" => {
             let mut next = state.cfg.clone();
             if let Err(e) = apply_agent_config_patch(&mut next, &req.params) {

@@ -136,20 +136,54 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             let req_id = req.params.get("req_id").and_then(Value::as_str).unwrap_or("").to_string();
             let confirm_id = req.params.get("confirm_id").and_then(Value::as_str).unwrap_or("").to_string();
             let device_id = req.params.get("device_id").and_then(Value::as_str).unwrap_or("local").to_string();
-            let approved = req.params.get("approved").and_then(Value::as_bool).unwrap_or(false);
+            let approved_in = req.params.get("approved").and_then(Value::as_bool).unwrap_or(false);
+            let decision_in = req.params.get("decision").and_then(Value::as_str);
+            let answer_in = req.params.get("answer").and_then(Value::as_str).map(String::from);
+            let parsed = crate::agent_permissions::PermissionDecision::from_wire(
+                decision_in,
+                approved_in,
+                answer_in.as_deref(),
+            );
+            let approved = parsed.is_allowed();
+            let dec_str = parsed.as_str().to_string();
             let key = if !confirm_id.is_empty() { confirm_id.as_str() } else { req_id.as_str() };
-            let outcome = state.broker.resolve_confirm(key, approved, &device_id, crate::sessions::now_ms());
-            let (final_approved, resolved_by, already_resolved, expired) = match outcome {
+            let outcome = state.broker.resolve_confirm_decision(
+                key,
+                approved,
+                &dec_str,
+                &device_id,
+                crate::sessions::now_ms(),
+            );
+            let (final_approved, final_dec, resolved_by, already_resolved, expired, rule_meta) = match outcome {
                 crate::daemon_broker::ConfirmOutcome::Resolved {
                     approved: prev_ok,
+                    decision,
                     resolved_by_device,
                     already_resolved,
-                } => (prev_ok, Some(resolved_by_device), already_resolved, false),
-                crate::daemon_broker::ConfirmOutcome::Expired => (false, Some("timeout".into()), false, true),
-                crate::daemon_broker::ConfirmOutcome::NotFound => (approved, Some(device_id.clone()), false, false),
+                    tool,
+                    target,
+                } => (prev_ok, decision, Some(resolved_by_device), already_resolved, false, (tool, target)),
+                crate::daemon_broker::ConfirmOutcome::Expired => {
+                    (false, "deny".into(), Some("timeout".into()), false, true, (None, None))
+                }
+                crate::daemon_broker::ConfirmOutcome::NotFound => {
+                    (approved, dec_str.clone(), Some(device_id.clone()), false, false, (None, None))
+                }
             };
+            if !already_resolved
+                && final_dec == "allow_always"
+                && let (Some(tool), Some(target)) = rule_meta
+                && !tool.trim().is_empty()
+                && !target.trim().is_empty()
+            {
+                let _ = crate::agent_permissions::record_allow_always(&tool, &target);
+            }
             let matched = if !already_resolved && let Some(tx) = state.pending_confirms.remove(&req_id) {
-                let _ = tx.send(final_approved);
+                let _ = tx.send(crate::daemon_broker::ConfirmReply {
+                    approved: final_approved,
+                    decision: final_dec.clone(),
+                    answer: answer_in,
+                });
                 true
             } else {
                 false
@@ -159,6 +193,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 approved: final_approved,
                 confirm_id: (!confirm_id.is_empty()).then_some(confirm_id.clone()),
                 resolved_by_device: resolved_by.clone(),
+                decision: Some(final_dec.clone()),
             });
             RpcResponse::ok(
                 &req.id,
@@ -167,12 +202,26 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                     "req_id": req_id,
                     "confirm_id": confirm_id,
                     "approved": final_approved,
+                    "decision": final_dec,
                     "matched": matched,
                     "already_resolved": already_resolved,
                     "expired": expired,
                     "resolved_by_device": resolved_by,
                 }),
             )
+        }
+        "list_permission_rules" => {
+            let rules = crate::agent_permissions::list_rules();
+            RpcResponse::ok(&req.id, json!({ "rules": rules, "count": rules.len() }))
+        }
+        "delete_permission_rule" => {
+            let Some(idx) = req.params.get("index").and_then(Value::as_u64).map(|v| v as usize) else {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "index is required", None));
+            };
+            match crate::agent_permissions::delete_rule(idx) {
+                Ok(removed) => RpcResponse::ok(&req.id, json!({ "ok": true, "removed": removed })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
         }
         "cancel_grace" => {
             let job_id = req.params.get("job_id").and_then(Value::as_str).unwrap_or("").trim();
@@ -187,16 +236,52 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 "state": if canceled { "canceled" } else { "not_pending" },
             }))
         }
-        "server_status" => RpcResponse::ok(
-            &req.id,
-            json!({
-                "online": true,
-                "bind_addr": state.cfg.server.bind_addr,
-                "token_ready": vayu_core::config::server_token_path().is_file() || !state.cfg.daemon.auth_token.is_empty(),
-                "nodes_count": state.broker.list_nodes().len(),
-                "seq": state.broker.current_seq(),
-            }),
-        ),
+        "server_status" => {
+            let auth_set = !state.cfg.daemon.auth_token.trim().is_empty();
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "online": true,
+                    "bind_addr": state.cfg.server.bind_addr,
+                    "tcp_bind": state.cfg.daemon.tcp_bind,
+                    "auth_mode": if auth_set { "bearer" } else { "open" },
+                    "token_ready": auth_set || vayu_core::config::server_token_path().is_file(),
+                    "nodes_count": state.broker.list_nodes().len(),
+                    "seq": state.broker.current_seq(),
+                }),
+            )
+        }
+        "set_daemon_auth" => {
+            let rotate = req.params.get("rotate").and_then(Value::as_bool).unwrap_or(false);
+            let mut next = state.cfg.clone();
+            let minted = if rotate {
+                match crate::daemon_auth::mint_bearer_token() {
+                    Ok(t) => {
+                        next.daemon.auth_token = t.clone();
+                        Some(t)
+                    }
+                    Err(e) => return Some(RpcResponse::err(&req.id, e.code(), e.to_string(), None)),
+                }
+            } else {
+                let raw = req.params.get("token").and_then(Value::as_str).unwrap_or("").trim();
+                next.daemon.auth_token = raw.to_string();
+                None
+            };
+            if let Err(e) = next.save() {
+                return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None));
+            }
+            let auth_set = !next.daemon.auth_token.trim().is_empty();
+            state.cfg = next;
+            let mut out = json!({
+                "ok": true,
+                "auth_mode": if auth_set { "bearer" } else { "open" },
+                "token_ready": auth_set,
+            });
+            if let Some(tok) = minted {
+                out["token"] = json!(tok);
+            }
+            RpcResponse::ok(&req.id, out)
+        }
         "server_nodes" => {
             let nodes = state.broker.list_nodes();
             RpcResponse::ok(&req.id, json!({ "count": nodes.len(), "nodes": nodes }))

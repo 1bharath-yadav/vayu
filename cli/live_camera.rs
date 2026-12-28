@@ -37,7 +37,7 @@ pub fn is_secret_path(path: &Path) -> bool {
 
 /// Auto-detect preferred webcam V4L2 device node on Linux (prefers `v4l2loopback` webcam
 /// alias like `IPU6 Webcam` or `/dev/video0`, skipping dummy/metadata nodes).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(feature = "live-ws", test)))]
 pub fn pick_camera_device(override_dev: Option<&str>) -> Result<String> {
     if let Some(d) = override_dev.map(str::trim).filter(|s| !s.is_empty()) {
         if d.starts_with("/dev/video") && Path::new(d).exists() {
@@ -67,6 +67,7 @@ pub fn pick_camera_device(override_dev: Option<&str>) -> Result<String> {
     Err(VayuError::NotFound("no camera device found under /dev/video*".into()))
 }
 
+#[cfg(any(all(target_os = "linux", feature = "live-ws"), test))]
 pub fn parse_preferred_v4l2_device(listing: &str) -> Option<String> {
     let mut header = String::new();
     let mut preferred: Option<String> = None;
@@ -96,7 +97,7 @@ pub fn parse_preferred_v4l2_device(listing: &str) -> Option<String> {
 
 /// Capture one JPEG via GStreamer `libcamerasrc` (required for Intel IPU6 / `ov02c10` laptops
 /// when no UVC or `v4l2loopback` device is loaded). Uses 12 frames so `IPASoft` auto-exposure settles.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", any(feature = "live-ws", test)))]
 fn capture_via_libcamera() -> Result<Vec<u8>> {
     if !vayu_core::env::has_binary("gst-launch-1.0") {
         return Err(VayuError::NotFound("gst-launch-1.0 not found (install gstreamer + gst-plugin-libcamera)".into()));
@@ -144,6 +145,7 @@ fn capture_via_libcamera() -> Result<Vec<u8>> {
 
 /// Parse Windows `ffmpeg -f dshow -list_devices true -i dummy` stderr lines and pick the
 /// first real webcam (`(video)`), preferring non-virtual cameras over OBS/virtual stubs.
+#[cfg(any(all(target_os = "windows", feature = "live-ws"), test))]
 pub fn parse_preferred_dshow_device(stderr: &str) -> Option<String> {
     let mut preferred: Option<String> = None;
     let mut fallback: Option<String> = None;
@@ -172,6 +174,7 @@ pub fn parse_preferred_dshow_device(stderr: &str) -> Option<String> {
 }
 
 /// Map optional camera hints (`"front"`, `"back"`, `"0"`, `"1"`) to Android camera IDs.
+#[cfg(any(all(target_os = "android", feature = "live-ws"), test))]
 pub fn parse_android_camera_id(override_dev: Option<&str>) -> String {
     match override_dev.unwrap_or("").trim().to_ascii_lowercase().as_str() {
         "front" | "selfie" | "user" | "1" => "1".into(),
@@ -185,6 +188,7 @@ pub fn parse_android_camera_id(override_dev: Option<&str>) -> String {
 /// - Linux: V4L2 UVC/loopback (`ffmpeg -f v4l2`) -> `libcamerasrc` (Intel IPU6 / `ov02c10`).
 /// - Windows: DirectShow (`ffmpeg -f dshow`).
 /// - Android (Termux): `termux-camera-photo` (`0` rear / `1` front fallback).
+#[cfg(any(feature = "live-ws", test))]
 pub fn capture_camera_jpeg(override_dev: Option<&str>) -> Result<Vec<u8>> {
     #[cfg(target_os = "linux")]
     {

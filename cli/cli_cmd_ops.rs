@@ -143,6 +143,38 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     audit::record_audit_with_args("act_draw", &shape, "ok", Some(json!({"shape": shape, "strokes": subpaths.len(), "points": total_pts})));
                     Ok((json!({ "ok": true, "shape": shape, "strokes": subpaths.len(), "points": total_pts }), vec![]))
                 }
+                ActCmd::Handwrite { text, x, y, w, h, style, align, speed, seed, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", "handwrite")?;
+                    }
+                    let subpaths = vayu_core::stroke_font::layout_handwriting(&text, (x, y, w, h), &style, &align, seed)?;
+                    let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
+                    let mut total_pts = 0usize;
+                    for sp in &subpaths {
+                        let timed: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(sp, spd, 2.0)
+                            .into_iter().map(|p| (p.x, p.y, p.dt_ms)).collect();
+                        total_pts += timed.len();
+                        backend.stroke_points(&timed)?;
+                    }
+                    audit::record_audit_with_args("act_handwrite", &style, "ok", Some(json!({"chars": text.chars().count(), "strokes": subpaths.len(), "points": total_pts})));
+                    Ok((json!({ "ok": true, "style": style, "strokes": subpaths.len(), "points": total_pts }), vec![]))
+                }
+                ActCmd::Math { latex, x, y, w, h, style, align, speed, yes } => {
+                    if !yes {
+                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", "math")?;
+                    }
+                    let subpaths = vayu_core::math_strokes::layout_math(&latex, (x, y, w, h), &style, &align)?;
+                    let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
+                    let mut total_pts = 0usize;
+                    for sp in &subpaths {
+                        let timed: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(sp, spd, 2.0)
+                            .into_iter().map(|p| (p.x, p.y, p.dt_ms)).collect();
+                        total_pts += timed.len();
+                        backend.stroke_points(&timed)?;
+                    }
+                    audit::record_audit_with_args("act_math", &style, "ok", Some(json!({"chars": latex.chars().count(), "strokes": subpaths.len(), "points": total_pts})));
+                    Ok((json!({ "ok": true, "style": style, "strokes": subpaths.len(), "points": total_pts }), vec![]))
+                }
                 ActCmd::Run { file, stdin } => {
                     let raw = if stdin {
                         use std::io::Read;

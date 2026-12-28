@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "artifacts": [
+    {
+      "id": "lan-sync",
+      "name": "LAN Sync",
+      "description": "Clipboard, files, ring, notifications, media over Wi-Fi & hotspot.",
+      "category": "Sync",
+      "version": "1.0.0",
+      "platforms": ["linux", "windows", "android"],
+      "tags": ["wifi", "hotspot", "clipboard", "files", "media", "ring", "notify"],
+      "path": "lan-sync",
+      "files": ["lan_sync.py"]
+    }
+  ]
+}

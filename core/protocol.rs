@@ -417,6 +417,14 @@ pub enum HudEvent {
         confirm_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expires_at_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        options: Option<Vec<String>>,
     },
     ConfirmResolved {
         req_id: String,
@@ -425,6 +433,8 @@ pub enum HudEvent {
         confirm_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_by_device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        decision: Option<String>,
     },
 }
 
@@ -471,6 +481,10 @@ mod tests {
                     reason: "matched risk pattern".into(),
                     confirm_id: Some("c-1".into()),
                     expires_at_ms: Some(123456),
+                    tool: Some("bash".into()),
+                    target: Some("rm foo".into()),
+                    kind: Some("permission".into()),
+                    options: None,
                 },
                 "confirm_request",
             ),
@@ -480,6 +494,7 @@ mod tests {
                     approved: true,
                     confirm_id: Some("c-1".into()),
                     resolved_by_device: Some("desktop".into()),
+                    decision: Some("allow_always".into()),
                 },
                 "confirm_resolved",
             ),

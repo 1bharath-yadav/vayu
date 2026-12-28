@@ -49,6 +49,8 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "set_swarm_config",
     "list_artifacts",
     "get_artifact",
+    "discover_artifacts",
+    "install_discovered_artifact",
     "install_artifact",
     "delete_artifact",
     "preview_artifact_job",
@@ -90,6 +92,16 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "set_route_config",
     "server_status",
     "resume_from_seq",
+    "abort",
+    "confirm_reply",
+    "export_config",
+    "get_app_config",
+    "list_files",
+    "pair_code",
+    "set_app_config",
+    "set_autostart",
+    "stage_attachment",
+    "toggle_hud",
 ];
 
 /// Return true if `method` is allowed over the Android bubble channel.
@@ -140,6 +152,62 @@ impl AndroidBackend {
         }
     }
 
+    /// Build JSON body for `POST 127.0.0.1:7880/gesture` (`dispatchGesture()`).
+    pub fn build_gesture_payload(pts: &[(i32, i32, u64)]) -> String {
+        let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
+        let arr: Vec<String> = pts.iter().map(|(x, y, _)| format!("[{x},{y}]")).collect();
+        format!("{{\"points\":[{}],\"duration_ms\":{dur_ms}}}", arr.join(","))
+    }
+
+    /// Build a single-shell `input motionevent DOWN/MOVE/UP` fallback command (Android 10+),
+    /// downsampling to `max_pts` so shell execution stays responsive.
+    pub fn build_motionevent_cmd(pts: &[(i32, i32, u64)], max_pts: usize) -> Option<String> {
+        if pts.len() < 2 {
+            return None;
+        }
+        let cap = max_pts.max(2);
+        let picked: Vec<(i32, i32)> = if pts.len() <= cap {
+            pts.iter().map(|&(x, y, _)| (x, y)).collect()
+        } else {
+            let last = pts.len() - 1;
+            (0..cap)
+                .map(|i| {
+                    let idx = (i * last) / (cap - 1);
+                    (pts[idx].0, pts[idx].1)
+                })
+                .collect()
+        };
+        let mut parts = Vec::with_capacity(picked.len() + 1);
+        parts.push(format!("input motionevent DOWN {} {}", picked[0].0, picked[0].1));
+        for &(x, y) in &picked[1..picked.len() - 1] {
+            parts.push(format!("input motionevent MOVE {x} {y}"));
+        }
+        let last = picked[picked.len() - 1];
+        parts.push(format!("input motionevent MOVE {} {}", last.0, last.1));
+        parts.push(format!("input motionevent UP {} {}", last.0, last.1));
+        Some(parts.join(" && "))
+    }
+
+    /// Send a smooth multi-point gesture via in-process `VayuAccessibilityService` (`127.0.0.1:7880/gesture`).
+    fn post_gesture_bridge(pts: &[(i32, i32, u64)]) -> Option<()> {
+        let body = Self::build_gesture_payload(pts);
+        let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
+        let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(dur_ms + 900)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let req = format!(
+            "POST /gesture HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(req.as_bytes()).ok()?;
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).ok()?;
+        let resp_body = Self::parse_http_ok_body(&raw)?;
+        resp_body.contains("\"ok\":true").then_some(())
+    }
+
     /// Fetch sub-30 ms XML hierarchy from the in-process Vayu AccessibilityService (`127.0.0.1:7880/dump`).
     fn fetch_fast_ax_bridge() -> Option<String> {
         let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
@@ -170,7 +238,7 @@ impl AndroidBackend {
 
     /// Run a privileged Android shell command via Termux self-ADB (`127.0.0.1:5555`),
     /// Shizuku (`rish`), root (`su -c`), or direct `sh -c`.
-    fn run_android_cmd(shell_cmd: &str) -> Result<Vec<u8>> {
+    pub fn run_android_cmd(shell_cmd: &str) -> Result<Vec<u8>> {
         let mut last_err = String::new();
         // 1. Prefer Termux self-ADB pinned on 127.0.0.1:5555 (zero extra app; survives Wi-Fi drops).
         if Self::has_tool("adb") {
@@ -576,6 +644,25 @@ impl PlatformBackend for AndroidBackend {
     fn drag(&self, x1: i32, y1: i32, x2: i32, y2: i32) -> Result<()> {
         Self::run_android_cmd(&format!("input swipe {x1} {y1} {x2} {y2} 300"))?;
         Ok(())
+    }
+
+    fn stroke_points(&self, pts: &[(i32, i32, u64)]) -> Result<()> {
+        if pts.len() < 2 {
+            return Ok(());
+        }
+        // Prefer in-process AccessibilityService.dispatchGesture() (~1-3 ms vsync-aligned smooth path).
+        if Self::post_gesture_bridge(pts).is_some() {
+            return Ok(());
+        }
+        // Fallback: single shell invocation batching downsampled `input motionevent` (Android 10+).
+        if let Some(cmd) = Self::build_motionevent_cmd(pts, 24) {
+            if Self::run_android_cmd(&cmd).is_ok() {
+                return Ok(());
+            }
+        }
+        let (x1, y1, _) = pts[0];
+        let (x2, y2, _) = pts[pts.len() - 1];
+        self.drag(x1, y1, x2, y2)
     }
 
     fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()> {

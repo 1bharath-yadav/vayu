@@ -133,6 +133,12 @@ pub fn resolve_action_argv_for_concept(
     if values.get("output").is_none_or(|s| s.is_empty()) && !default_output_path.is_empty() {
         values.insert("output".into(), default_output_path.to_string());
     }
+    if !values.contains_key("artifact_dir")
+        && let Some(clean_id) = crate::artifacts::sanitize_artifact_id(&manifest.id)
+    {
+        let dir = crate::artifacts::artifacts_dir_at(&vayu_core::config::state_dir()).join(clean_id);
+        values.insert("artifact_dir".into(), dir.to_string_lossy().into_owned());
+    }
 
     let mut argv = Vec::with_capacity(action.args.len() + dynamic_flags.len());
     for tpl in &action.args {

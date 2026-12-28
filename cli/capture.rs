@@ -1,14 +1,18 @@
 //! Shared `CaptureCoordinator` unifying overlay capture suspension across
 //! `vayu observe` (CLI subprocess via daemon RPC) and `cli/live_runner.rs` (in-process daemon).
 
+#[cfg(any(feature = "live-ws", test))]
 use std::sync::Arc;
 
 use serde_json::json;
+#[cfg(any(feature = "live-ws", test))]
 use tokio::sync::Mutex;
 use vayu_core::{CaptureTarget, CapturedFrame, Result, VayuError};
 use vayu_platform::PlatformBackend;
 
-use crate::daemon::{DaemonState, call_daemon, with_overlay_suspended};
+use crate::daemon::call_daemon;
+#[cfg(any(feature = "live-ws", test))]
+use crate::daemon::{DaemonState, with_overlay_suspended};
 
 /// Drop guard ensuring `resume_overlay` always fires over `vayu.sock` after a successful
 /// `suspend_overlay`, even if `capture_frame()` returns an error.
@@ -29,6 +33,7 @@ impl Drop for CliResumeGuard<'_> {
 
 /// Capture inside the daemon process, wrapping Linux captures with `with_overlay_suspended()`
 /// (`80 ms` fail-open, short-circuit when no annotations active, always resumes).
+#[cfg(any(feature = "live-ws", test))]
 pub async fn capture_with_daemon_state(
     state: &Arc<Mutex<DaemonState>>,
     target: CaptureTarget,

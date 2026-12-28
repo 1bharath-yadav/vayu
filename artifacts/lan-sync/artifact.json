@@ -1,0 +1,52 @@
+{
+  "id": "lan-sync",
+  "name": "LAN Sync",
+  "description": "Clipboard, files, ring, notifications, media over Wi-Fi & hotspot.",
+  "version": "1.0.0",
+  "category": "Sync",
+  "source": "discover",
+  "platforms": ["linux", "windows", "android"],
+  "share_accept": ["*/*"],
+  "requires": {
+    "bins": ["python3"],
+    "install_hint": "Requires Python 3 (stdlib only). Windows hotspot: allow TCP/UDP 47777 in Defender Firewall.",
+    "install_cmd": "command -v pkg >/dev/null 2>&1 && pkg install -y python || true"
+  },
+  "scopes": {
+    "projects": false,
+    "roots": ["downloads", "media:pick"],
+    "network": "any"
+  },
+  "fields": [
+    { "id": "peer", "label": "Peer IP or ID", "kind": "text", "default": "", "hint": "192.168.43.1" },
+    { "id": "pin", "label": "6-digit PIN", "kind": "text", "default": "", "hint": "482910" },
+    { "id": "text", "label": "Text", "kind": "text", "default": "" },
+    { "id": "file", "label": "File", "kind": "file", "default": "" },
+    { "id": "cmd", "label": "Command", "kind": "select", "default": "play_pause", "options": ["play_pause", "next", "prev", "vol_up", "vol_down", "mute"] },
+    { "id": "title", "label": "Title", "kind": "text", "default": "Vayu" },
+    { "id": "body", "label": "Message", "kind": "text", "default": "" },
+    { "id": "duration", "label": "Seconds", "kind": "number", "default": "10", "min": 1, "max": 60 },
+    { "id": "patch", "label": "Config JSON", "kind": "text", "default": "{}" }
+  ],
+  "actions": [
+    { "id": "status", "label": "Status", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "status"], "progress": "json" },
+    { "id": "scan", "label": "Scan", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "scan"], "progress": "json" },
+    { "id": "peers", "label": "Peers", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "peers"], "progress": "json" },
+    { "id": "daemon-start", "label": "Start Daemon", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "daemon-start"], "progress": "json" },
+    { "id": "daemon-stop", "label": "Stop Daemon", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "daemon-stop"], "progress": "json" },
+    { "id": "config-get", "label": "Get Config", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "config-get"], "progress": "json" },
+    { "id": "config-set", "label": "Save Config", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "config-set", "--json", "{patch}"], "progress": "json" },
+    { "id": "pin-new", "label": "New PIN", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "pin-new"], "progress": "json" },
+    { "id": "pair", "label": "Pair", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "pair", "--peer", "{peer}", "--pin", "{pin}"], "progress": "json" },
+    { "id": "unpair", "label": "Unpair", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "unpair", "--peer", "{peer}"], "progress": "json" },
+    { "id": "clip-send", "label": "Send Clipboard", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "clip-send", "--peer", "{peer}", "--text", "{text}"], "progress": "json" },
+    { "id": "clip-pull", "label": "Pull Clipboard", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "clip-pull", "--peer", "{peer}"], "progress": "json" },
+    { "id": "file-send", "label": "Send File", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "file-send", "--peer", "{peer}", "--file", "{file}"], "progress": "json" },
+    { "id": "ring", "label": "Ring", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "ring", "--peer", "{peer}", "--duration", "{duration}"], "progress": "json" },
+    { "id": "ring-stop", "label": "Stop Ring", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "ring-stop", "--peer", "{peer}"], "progress": "json" },
+    { "id": "media", "label": "Media", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "media", "--peer", "{peer}", "--cmd", "{cmd}"], "progress": "json" },
+    { "id": "notify", "label": "Notify", "bin": "python3", "args": ["{artifact_dir}/lan_sync.py", "notify", "--peer", "{peer}", "--title", "{title}", "--body", "{body}"], "progress": "json" }
+  ],
+  "concepts": [],
+  "has_html": true
+}

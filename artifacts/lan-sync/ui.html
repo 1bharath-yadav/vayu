@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>LAN Sync</title>
+<style>
+  :root{
+    --base:#1e1e2e;--mantle:#181825;--crust:#11111b;
+    --s0:#313244;--s1:#45475a;--s2:#585b70;
+    --text:#cdd6f4;--sub1:#bac2de;--sub0:#a6adc8;--ov0:#6c7086;
+    --mauve:#cba6f7;--blue:#89b4fa;--lav:#b4befe;--sapph:#74c7ec;
+    --teal:#94e2d5;--green:#a6e3a1;--peach:#fab387;--yellow:#f9e2af;--red:#f38ba8;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;width:100%;max-width:100%;overflow-x:hidden;background:var(--base);color:var(--text);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  .wrap{width:100%;max-width:760px;margin:0 auto;padding:12px 12px 32px;display:flex;flex-direction:column;gap:12px}
+  .top{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--mantle);border:1px solid var(--s0);border-radius:16px}
+  .brand{display:flex;align-items:center;gap:9px;flex:1;min-width:0}
+  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,rgba(203,166,247,.25),rgba(137,180,250,.22));border:1px solid rgba(203,166,247,.35);display:grid;place-items:center;color:var(--mauve);flex-shrink:0}
+  .brand-name{font-size:16px;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
+  .meta-ip{font-size:11px;color:var(--sub0);font-family:ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button{font:inherit;color:inherit;border:0;cursor:pointer;background:none}
+  .icon-btn{width:36px;height:36px;border-radius:11px;background:var(--s0);color:var(--text);display:grid;place-items:center;border:1px solid var(--s1);flex-shrink:0}
+  .icon-btn:active{transform:scale(.95)}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--s1);background:var(--s0);color:var(--text);white-space:nowrap}
+  .pill.on{background:rgba(166,227,161,.16);border-color:rgba(166,227,161,.45);color:var(--green)}
+  .pill.off{background:rgba(243,139,168,.12);border-color:rgba(243,139,168,.35);color:var(--red)}
+  .pill.primary{background:var(--mauve);border-color:var(--mauve);color:var(--crust)}
+  .pill.blue{background:rgba(137,180,250,.18);border-color:rgba(137,180,250,.45);color:var(--blue)}
+  .pill.peach{background:rgba(250,179,135,.16);border-color:rgba(250,179,135,.4);color:var(--peach)}
+  .pill.danger{background:rgba(243,139,168,.15);border-color:rgba(243,139,168,.4);color:var(--red)}
+  .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+  .tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:var(--mantle);border:1px solid var(--s0);padding:5px;border-radius:14px}
+  .tab{display:flex;align-items:center;justify-content:center;gap:6px;padding:8px 6px;border-radius:10px;color:var(--sub0);font-size:12px;font-weight:600}
+  .tab.active{background:var(--s0);color:var(--mauve);box-shadow:inset 0 0 0 1px var(--s1)}
+  .card{background:var(--mantle);border:1px solid var(--s0);border-radius:16px;padding:13px;display:flex;flex-direction:column;gap:10px}
+  .sec{font-size:11px;font-weight:700;letter-spacing:.7px;color:var(--ov0);text-transform:uppercase;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .row{display:flex;align-items:center;gap:8px;min-width:0}
+  .row.wrap-r{flex-wrap:wrap}
+  .grow{flex:1;min-width:0}
+  .peer{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--base);border:1px solid var(--s0);border-radius:12px;cursor:pointer}
+  .peer.sel{border-color:var(--mauve);background:rgba(203,166,247,.08)}
+  .os-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--s0);color:var(--sapph);flex-shrink:0}
+  .pname{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pip{font-size:11px;color:var(--sub0);font-family:ui-monospace,monospace}
+  input,select,textarea{width:100%;background:var(--base);color:var(--text);border:1px solid var(--s1);border-radius:10px;padding:9px 11px;font:inherit;outline:none}
+  input:focus,select:focus,textarea:focus{border-color:var(--mauve)}
+  textarea{min-height:76px;resize:vertical}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .deck-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:14px 8px;border-radius:13px;background:var(--base);border:1px solid var(--s0);color:var(--text);font-size:12px;font-weight:600}
+  .deck-btn.main{background:linear-gradient(135deg,rgba(203,166,247,.25),rgba(137,180,250,.22));border-color:rgba(203,166,247,.5);color:var(--mauve)}
+  .deck-btn.ring{background:rgba(250,179,135,.14);border-color:rgba(250,179,135,.4);color:var(--peach)}
+  .deck-btn.stop{background:rgba(243,139,168,.14);border-color:rgba(243,139,168,.4);color:var(--red)}
+  .deck-btn:active{transform:scale(.96)}
+  .kv{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--s0)}
+  .kv:last-child{border-bottom:0;padding-bottom:0}
+  .kv-l{font-size:13px;color:var(--sub1);font-weight:500}
+  .switch{width:42px;height:24px;border-radius:999px;background:var(--s1);position:relative;flex-shrink:0;transition:.15s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--text);transition:.15s}
+  .switch.on{background:var(--mauve)}
+  .switch.on::after{left:21px;background:var(--crust)}
+  .pin-box{font:700 22px/1 ui-monospace,monospace;letter-spacing:6px;color:var(--yellow);background:var(--base);border:1px solid rgba(249,226,175,.35);padding:10px 14px;border-radius:12px;text-align:center}
+  .toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:var(--crust);color:var(--text);border:1px solid var(--s1);padding:8px 14px;border-radius:999px;font-size:12px;font-weight:600;opacity:0;pointer-events:none;transition:.18s;z-index:20;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toast.show{opacity:1}
+  .hide{display:none!important}
+  svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div>
+      <div class="grow">
+        <div class="brand-name">LAN Sync</div>
+        <div class="meta-ip" id="myMeta">…</div>
+      </div>
+    </div>
+    <button class="pill off" id="daemonBtn"><span class="dot"></span><span id="daemonLbl">Off</span></button>
+    <button class="icon-btn" id="scanBtn" title="Scan"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></button>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="devices"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="14" height="10" rx="2"/><rect x="16" y="10" width="6" height="11" rx="1.5"/><path d="M6 17h6"/></svg><span>Peers</span></button>
+    <button class="tab" data-tab="share"><svg viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/></svg><span>Share</span></button>
+    <button class="tab" data-tab="control"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>Control</span></button>
+    <button class="tab" data-tab="settings"><svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="10" cy="18" r="2"/></svg><span>Config</span></button>
+  </div>
+
+  <section id="tab-devices" class="card">
+    <div class="sec"><span>Devices</span><button class="pill blue" id="pinGenBtn">New PIN</button></div>
+    <div id="pinRow" class="pin-box hide"></div>
+    <div id="peerList" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="sec" style="margin-top:4px"><span>Pair / Direct IP</span></div>
+    <div class="row">
+      <input id="manualIp" placeholder="192.168.43.1">
+      <input id="pairPin" placeholder="PIN" style="max-width:110px">
+      <button class="pill primary" id="pairBtn">Pair</button>
+    </div>
+  </section>
+
+  <section id="tab-share" class="hide" style="display:flex;flex-direction:column;gap:12px">
+    <div class="card">
+      <div class="sec"><span>Clipboard</span><span id="clipAutoBadge" class="pip">Manual</span></div>
+      <textarea id="clipText" placeholder="Text or link…"></textarea>
+      <div class="row">
+        <button class="pill primary grow" style="justify-content:center" id="clipSendBtn"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>Send</button>
+        <button class="pill blue grow" style="justify-content:center" id="clipPullBtn"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>Pull</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="sec"><span>Files</span><span id="saveDirLbl" class="pip"></span></div>
+      <div class="row">
+        <input id="filePath" placeholder="/path/to/file">
+        <button class="icon-btn" id="pickFileBtn"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+      </div>
+      <button class="pill primary" style="justify-content:center" id="fileSendBtn"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Send File</button>
+    </div>
+    <div class="card">
+      <div class="sec"><span>Notify</span></div>
+      <div class="row">
+        <input id="notifTitle" placeholder="Title" style="max-width:120px">
+        <input id="notifBody" placeholder="Message">
+        <button class="pill blue" id="notifSendBtn">Push</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-control" class="hide" style="display:flex;flex-direction:column;gap:12px">
+    <div class="card">
+      <div class="sec"><span>Media</span></div>
+      <div class="grid3">
+        <button class="deck-btn" data-media="prev"><svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>Prev</button>
+        <button class="deck-btn main" data-media="play_pause"><svg viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>Play</button>
+        <button class="deck-btn" data-media="next"><svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>Next</button>
+        <button class="deck-btn" data-media="vol_down"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="16" y1="12" x2="21" y2="12"/></svg>Vol −</button>
+        <button class="deck-btn" data-media="mute"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>Mute</button>
+        <button class="deck-btn" data-media="vol_up"><svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="18" y1="9" x2="18" y2="15"/><line x1="15" y1="12" x2="21" y2="12"/></svg>Vol +</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="sec"><span>Ring Device</span></div>
+      <div class="grid2">
+        <button class="deck-btn ring" id="ringBtn"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>Ring</button>
+        <button class="deck-btn stop" id="ringStopBtn"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-settings" class="hide" style="display:flex;flex-direction:column;gap:12px">
+    <div class="card">
+      <div class="sec"><span>Daemon & Network</span></div>
+      <div class="kv"><span class="kv-l">Daemon mode</span><button class="switch" id="sw-daemon"></button></div>
+      <div class="kv"><span class="kv-l">Auto-reconnect</span><button class="switch" id="sw-reconn"></button></div>
+      <div class="kv"><span class="kv-l">Termux wake-lock</span><button class="switch" id="sw-wake"></button></div>
+      <div class="kv"><span class="kv-l">Require pairing</span><button class="switch" id="sw-reqpair"></button></div>
+      <div class="grid3">
+        <div><div class="pip">Device name</div><input id="c-name"></div>
+        <div><div class="pip">Port</div><input id="c-port" type="number"></div>
+        <div><div class="pip">Heartbeat s</div><input id="c-hb" type="number"></div>
+      </div>
+      <div class="grid2">
+        <div><div class="pip">Discovery</div><select id="c-disc"><option value="auto">auto</option><option value="broadcast">broadcast</option><option value="gateway">gateway</option><option value="manual">manual</option></select></div>
+        <div><div class="pip">Manual IPs (comma)</div><input id="c-manual" placeholder="192.168.43.1"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec"><span>Clipboard</span></div>
+      <div class="kv"><span class="kv-l">Auto-send (opt-in)</span><button class="switch" id="sw-clip-out"></button></div>
+      <div class="kv"><span class="kv-l">Auto-receive</span><button class="switch" id="sw-clip-in"></button></div>
+      <div class="grid3">
+        <div><div class="pip">Poll ms</div><input id="c-clip-poll" type="number"></div>
+        <div><div class="pip">Max chars</div><input id="c-clip-max" type="number"></div>
+        <div><div class="pip">Filter</div><select id="c-clip-filt"><option value="all">all</option><option value="text">text</option><option value="urls">urls</option></select></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec"><span>Files</span></div>
+      <div class="kv"><span class="kv-l">Auto-accept</span><button class="switch" id="sw-file-auto"></button></div>
+      <div class="kv"><span class="kv-l">Verify SHA-256</span><button class="switch" id="sw-file-sha"></button></div>
+      <div><div class="pip">Save directory</div><input id="c-file-dir"></div>
+      <div class="grid2">
+        <div><div class="pip">Overwrite</div><select id="c-file-ow"><option value="rename">rename</option><option value="overwrite">overwrite</option><option value="skip">skip</option></select></div>
+        <div><div class="pip">Max MB</div><input id="c-file-max" type="number"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec"><span>Ring · Media · Notify</span></div>
+      <div class="kv"><span class="kv-l">Vibrate on ring</span><button class="switch" id="sw-vibe"></button></div>
+      <div class="kv"><span class="kv-l">Mirror notifications out</span><button class="switch" id="sw-notif-out"></button></div>
+      <div class="kv"><span class="kv-l">Show incoming notify</span><button class="switch" id="sw-notif-in"></button></div>
+      <div class="grid3">
+        <div><div class="pip">Ring sec</div><input id="c-ring-dur" type="number"></div>
+        <div><div class="pip">Ring vol %</div><input id="c-ring-vol" type="number"></div>
+        <div><div class="pip">Vol step %</div><input id="c-media-step" type="number"></div>
+      </div>
+      <div class="grid2">
+        <div><div class="pip">Notify poll sec</div><input id="c-notif-poll" type="number"></div>
+        <div><div class="pip">Notify max chars</div><input id="c-notif-max" type="number"></div>
+      </div>
+    </div>
+
+    <button class="pill primary" style="justify-content:center;padding:11px" id="saveCfgBtn">Save Config</button>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { running: false, peers: [], selPeers: new Set(["all"]), cfg: null };
+
+function toast(msg) {
+  const el = $('toast'); el.textContent = msg; el.classList.add('show');
+  clearTimeout(window._t); window._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+async function run(action, params = {}) {
+  const res = await window.vayu.invoke(action, params);
+  if (res.error) throw new Error(res.error);
+  const id = res.job?.id;
+  if (!id) return res;
+  for (let i = 0; i < 80; i++) {
+    const j = (await window.vayu.job(id)).job;
+    if (!j) break;
+    if (j.status !== 'running') {
+      const txt = (j.logs || []).join('\n').trim();
+      try { return JSON.parse(txt.split('\n').pop()); } catch { return { ok: j.status === 'done', raw: txt }; }
+    }
+    await new Promise(r => setTimeout(r, 180));
+  }
+  throw new Error('timeout');
+}
+
+function setSw(id, v) { $(id).classList.toggle('on', !!v); }
+function getSw(id) { return $(id).classList.contains('on'); }
+function activePeer() {
+  if (state.selPeers.has("all")) return "all";
+  const arr = [...state.selPeers].filter(Boolean);
+  return arr.length ? arr.join(",") : $('manualIp').value.trim();
+}
+function targetLabel(r) {
+  if (r.count > 1) return `${r.ok_count}/${r.count} devices`;
+  return r.ok ? 'Done' : (r.error || r.result?.error || 'Failed');
+}
+
+function osIcon(os) {
+  if (os === 'android') return '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><line x1="11" y1="18" x2="13" y2="18"/></svg>';
+  if (os === 'windows') return '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>';
+  return '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+}
+
+function peerBadge(p) {
+  if (!p.paired) return `<span class="pill blue" style="padding:3px 9px;font-size:11px">Pair</span>`;
+  if (p.status === 'key_mismatch') return `<span class="pill danger" style="padding:3px 9px;font-size:11px"><span class="dot"></span>Key miss</span>`;
+  if (p.online === false || p.status === 'offline') return `<span class="pill peach" style="padding:3px 9px;font-size:11px"><span class="dot"></span>Offline</span>`;
+  const lat = p.latency_ms != null ? ` ${p.latency_ms}ms` : '';
+  return `<span class="pill on" style="padding:3px 9px;font-size:11px"><span class="dot"></span>Live${lat}</span>`;
+}
+
+function renderPeers() {
+  const box = $('peerList'); box.innerHTML = '';
+  const paired = state.peers.filter(p => p.paired);
+  if (paired.length > 0) {
+    const bar = document.createElement('div');
+    bar.className = 'row wrap-r';
+    const allBtn = document.createElement('button');
+    allBtn.className = 'pill ' + (state.selPeers.has('all') ? 'primary' : '');
+    allBtn.textContent = `All (${paired.length})`;
+    allBtn.onclick = () => { state.selPeers = new Set(['all']); renderPeers(); };
+    bar.appendChild(allBtn);
+    for (const p of paired) {
+      const b = document.createElement('button');
+      const on = !state.selPeers.has('all') && state.selPeers.has(p.id);
+      b.className = 'pill ' + (on ? 'primary' : '');
+      b.textContent = p.name || p.id;
+      b.onclick = () => {
+        if (state.selPeers.has('all')) state.selPeers = new Set([p.id]);
+        else if (state.selPeers.has(p.id)) { state.selPeers.delete(p.id); if (!state.selPeers.size) state.selPeers.add('all'); }
+        else state.selPeers.add(p.id);
+        renderPeers();
+      };
+      bar.appendChild(b);
+    }
+    box.appendChild(bar);
+  }
+  if (!state.peers.length) {
+    box.innerHTML = '<div class="pip" style="text-align:center;padding:12px">No devices — tap Scan or enter IP</div>';
+    return;
+  }
+  for (const p of state.peers) {
+    const key = p.paired ? p.id : p.ip;
+    const sel = p.paired && (state.selPeers.has('all') || state.selPeers.has(p.id));
+    const d = document.createElement('div');
+    d.className = 'peer' + (sel ? ' sel' : '');
+    d.innerHTML = `<div class="os-ico">${osIcon(p.os)}</div><div class="grow"><div class="pname">${p.name || p.id}</div><div class="pip">${p.ip || ''}</div></div>${peerBadge(p)}` +
+      (p.paired ? `<button class="icon-btn" data-ring="${p.id}" style="width:30px;height:30px" title="Ring"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/></svg></button><button class="icon-btn" data-unp="${p.id}" style="width:30px;height:30px;color:var(--red)" title="Revoke"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>` : '');
+    d.onclick = e => {
+      if (e.target.closest('[data-unp]') || e.target.closest('[data-ring]')) return;
+      $('manualIp').value = p.ip || '';
+      if (p.paired) { state.selPeers = new Set([p.id]); }
+      renderPeers();
+    };
+    const rg = d.querySelector('[data-ring]');
+    if (rg) rg.onclick = async e => {
+      e.stopPropagation();
+      const r = await run('ring', { peer: p.id, duration: $('c-ring-dur').value || '10' });
+      toast(targetLabel(r));
+    };
+    const u = d.querySelector('[data-unp]');
+    if (u) u.onclick = async e => {
+      e.stopPropagation();
+      await run('unpair', { peer: p.id });
+      state.selPeers.delete(p.id);
+      if (!state.selPeers.size) state.selPeers.add('all');
+      toast('Revoked'); refresh();
+    };
+    box.appendChild(d);
+  }
+}
+
+function hydrateCfg(c) {
+  if (!c) return;
+  state.cfg = c;
+  setSw('sw-daemon', c.daemon_mode);
+  setSw('sw-reconn', c.auto_reconnect !== false);
+  setSw('sw-wake', c.wake_lock);
+  setSw('sw-reqpair', c.security?.require_pairing);
+  $('c-name').value = c.device_name || '';
+  $('c-port').value = c.port || 47777;
+  $('c-hb').value = c.heartbeat_sec || 5;
+  $('c-disc').value = c.discovery_mode || 'auto';
+  $('c-manual').value = (c.manual_peers || []).join(', ');
+  setSw('sw-clip-out', c.clipboard?.auto_send);
+  setSw('sw-clip-in', c.clipboard?.auto_receive);
+  $('c-clip-poll').value = c.clipboard?.poll_ms || 1500;
+  $('c-clip-max').value = c.clipboard?.max_chars || 65536;
+  $('c-clip-filt').value = c.clipboard?.filter || 'all';
+  $('clipAutoBadge').textContent = c.clipboard?.auto_send ? 'Auto-send ON' : 'Manual';
+  setSw('sw-file-auto', c.files?.auto_accept);
+  setSw('sw-file-sha', c.files?.verify_sha256);
+  $('c-file-dir').value = c.files?.save_dir || '';
+  $('saveDirLbl').textContent = (c.files?.save_dir || '').split('/').pop() || 'lan-sync';
+  $('c-file-ow').value = c.files?.overwrite || 'rename';
+  $('c-file-max').value = c.files?.max_mb || 2048;
+  setSw('sw-vibe', c.ring?.vibrate);
+  setSw('sw-notif-out', c.notify?.mirror_out);
+  setSw('sw-notif-in', c.notify?.show_incoming);
+  $('c-ring-dur').value = c.ring?.duration_sec || 10;
+  $('c-ring-vol').value = c.ring?.volume_pct || 100;
+  $('c-media-step').value = c.media?.vol_step || 10;
+  $('c-notif-poll').value = c.notify?.poll_sec || 4;
+  $('c-notif-max').value = c.notify?.max_len || 240;
+}
+
+async function refresh() {
+  try {
+    const st = await run('status');
+    state.running = !!st.running;
+    const db = $('daemonBtn');
+    db.className = 'pill ' + (state.running ? 'on' : 'off');
+    $('daemonLbl').textContent = state.running ? 'On' : 'Off';
+    $('myMeta').textContent = `${st.device_name || ''} · ${(st.ips || [])[0] || 'no-ip'}:${st.port || 47777}`;
+    if (st.pin) { $('pinRow').textContent = st.pin; $('pinRow').classList.remove('hide'); }
+    else { $('pinRow').classList.add('hide'); }
+    hydrateCfg(st.config);
+    const pr = await run('peers');
+    state.peers = (pr.peers || []).map(p => ({ ...p, paired: true }));
+    renderPeers();
+  } catch (e) { toast(e.message); }
+}
+
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
+  ['devices', 'share', 'control', 'settings'].forEach(k => $('tab-' + k).classList.toggle('hide', k !== b.dataset.tab));
+});
+document.querySelectorAll('.switch').forEach(s => s.onclick = () => s.classList.toggle('on'));
+
+$('daemonBtn').onclick = async () => {
+  const act = state.running ? 'daemon-stop' : 'daemon-start';
+  await run(act); toast(state.running ? 'Daemon stopped' : 'Daemon started'); refresh();
+};
+$('scanBtn').onclick = async () => {
+  toast('Scanning…');
+  const r = await run('scan');
+  state.peers = r.peers || [];
+  renderPeers();
+  toast(`${state.peers.length} device(s)`);
+};
+$('pinGenBtn').onclick = async () => {
+  const r = await run('pin-new');
+  $('pinRow').textContent = r.pin || ''; $('pinRow').classList.remove('hide');
+  toast('PIN ready');
+};
+$('pairBtn').onclick = async () => {
+  const peer = $('manualIp').value.trim(), pin = $('pairPin').value.trim();
+  if (!peer || !pin) return toast('Enter IP + PIN');
+  const r = await run('pair', { peer, pin });
+  toast(r.ok ? 'Paired' : (r.result?.error || 'Pair failed'));
+  if (r.ok) refresh();
+};
+$('clipSendBtn').onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  const r = await run('clip-send', { peer, text: $('clipText').value });
+  toast(targetLabel(r));
+};
+$('clipPullBtn').onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  const r = await run('clip-pull', { peer });
+  if (r.ok && r.result?.text != null) $('clipText').value = r.result.text;
+  toast(r.ok ? 'Pulled' : 'Failed');
+};
+$('pickFileBtn').onclick = async () => {
+  if (window.vayu?.pickFile) {
+    const paths = await window.vayu.pickFile('*/*', false);
+    if (paths?.[0]) $('filePath').value = paths[0];
+  }
+};
+$('fileSendBtn').onclick = async () => {
+  const peer = activePeer(), file = $('filePath').value.trim();
+  if (!peer || !file) return toast('Peer + file required');
+  const r = await run('file-send', { peer, file });
+  toast(targetLabel(r));
+};
+$('notifSendBtn').onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  const r = await run('notify', { peer, title: $('notifTitle').value || 'Vayu', body: $('notifBody').value });
+  toast(targetLabel(r));
+};
+document.querySelectorAll('[data-media]').forEach(b => b.onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  const r = await run('media', { peer, cmd: b.dataset.media });
+  toast(r.count > 1 ? targetLabel(r) : (r.ok ? b.dataset.media : 'Failed'));
+});
+$('ringBtn').onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  const r = await run('ring', { peer, duration: $('c-ring-dur').value || '10' });
+  toast(targetLabel(r));
+};
+$('ringStopBtn').onclick = async () => {
+  const peer = activePeer(); if (!peer) return toast('Select peer');
+  await run('ring-stop', { peer }); toast('Stopped');
+};
+$('saveCfgBtn').onclick = async () => {
+  const patch = {
+    device_name: $('c-name').value.trim() || 'vayu-device',
+    port: Number($('c-port').value) || 47777,
+    daemon_mode: getSw('sw-daemon'),
+    auto_reconnect: getSw('sw-reconn'),
+    heartbeat_sec: Number($('c-hb').value) || 5,
+    wake_lock: getSw('sw-wake'),
+    discovery_mode: $('c-disc').value,
+    manual_peers: $('c-manual').value.split(',').map(x => x.trim()).filter(Boolean),
+    security: { require_pairing: getSw('sw-reqpair') },
+    clipboard: { auto_send: getSw('sw-clip-out'), auto_receive: getSw('sw-clip-in'), poll_ms: Number($('c-clip-poll').value) || 1500, max_chars: Number($('c-clip-max').value) || 65536, filter: $('c-clip-filt').value },
+    files: { auto_accept: getSw('sw-file-auto'), verify_sha256: getSw('sw-file-sha'), save_dir: $('c-file-dir').value.trim(), overwrite: $('c-file-ow').value, max_mb: Number($('c-file-max').value) || 2048 },
+    ring: { vibrate: getSw('sw-vibe'), duration_sec: Number($('c-ring-dur').value) || 10, volume_pct: Number($('c-ring-vol').value) || 100 },
+    media: { vol_step: Number($('c-media-step').value) || 10 },
+    notify: { mirror_out: getSw('sw-notif-out'), show_incoming: getSw('sw-notif-in'), poll_sec: Number($('c-notif-poll').value) || 4, max_len: Number($('c-notif-max').value) || 240 },
+  };
+  await run('config-set', { patch: JSON.stringify(patch) });
+  toast('Saved'); refresh();
+};
+
+refresh();
+setInterval(() => {
+  if (document.visibilityState === 'visible') {
+    run('peers').then(pr => {
+      if (pr?.peers) {
+        const byId = Object.fromEntries(pr.peers.map(x => [x.id, { ...x, paired: true }]));
+        const merged = state.peers.filter(x => !x.paired);
+        state.peers = [...Object.values(byId), ...merged];
+        renderPeers();
+      }
+    }).catch(() => {});
+  }
+}, 5000);
+</script>
+</body>
+</html>

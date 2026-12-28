@@ -11,7 +11,18 @@
     }
 
     #[test]
-    fn tcp_blocks_desktop_methods_and_allows_bubble() {
+    fn tcp_uses_opencode_single_auth_model() {
+        // When auth_token is unset, TCP runs open (OpenCode model, warning emitted on bind).
+        let mut open_st = DaemonState::new(Config::default());
+        let open_req = RpcRequest {
+            id: "open1".into(),
+            method: "state".into(),
+            params: json!({}),
+            token: None,
+        };
+        assert!(dispatch_rpc(&mut open_st, &open_req, true).ok);
+
+        // When auth_token is set, missing/wrong token is rejected on TCP...
         let mut st = paired_state(Config::default());
         let unauth_req = RpcRequest {
             id: "0".into(),
@@ -23,6 +34,7 @@
         assert!(!unauth_resp.ok);
         assert_eq!(unauth_resp.error.unwrap().code, "unauthorized");
 
+        // ...and valid token grants full API access with no forbidden_tcp allowlist.
         let ok_req = RpcRequest {
             id: "1".into(),
             method: "state".into(),
@@ -31,15 +43,26 @@
         };
         assert!(dispatch_rpc(&mut st, &ok_req, true).ok);
 
-        let deny_req = RpcRequest {
+        let win_req = RpcRequest {
             id: "2".into(),
             method: "windows".into(),
             params: json!({}),
             token: Some(TEST_TCP_TOKEN.into()),
         };
-        let resp = dispatch_rpc(&mut st, &deny_req, true);
-        assert!(!resp.ok);
-        assert_eq!(resp.error.unwrap().code, "forbidden_tcp");
+        let resp = dispatch_rpc(&mut st, &win_req, true);
+        // Either succeeds or fails with platform error, never forbidden_tcp.
+        assert_ne!(resp.error.as_ref().map(|e| e.code.as_str()), Some("forbidden_tcp"));
+
+        // `server_status` exposes auth_mode accurately.
+        let status_req = RpcRequest {
+            id: "3".into(),
+            method: "server_status".into(),
+            params: json!({}),
+            token: Some(TEST_TCP_TOKEN.into()),
+        };
+        let status = dispatch_rpc(&mut st, &status_req, true);
+        assert!(status.ok);
+        assert_eq!(status.result.unwrap()["auth_mode"], "bearer");
     }
 
     #[test]
@@ -66,13 +89,9 @@
     }
 
     #[test]
-    fn tcp_prompt_gate_requires_opt_in_or_token() {
+    fn tcp_prompt_gate_follows_opencode_auth_model() {
         let cfg = Config::default();
-        assert!(!is_tcp_prompt_allowed(&cfg));
-
-        let mut opt_in = Config::default();
-        opt_in.daemon.allow_tcp_prompt = true;
-        assert!(is_tcp_prompt_allowed(&opt_in));
+        assert!(is_tcp_prompt_allowed(&cfg));
 
         let mut tokenized = Config::default();
         tokenized.daemon.auth_token = "tok".into();
@@ -385,7 +404,7 @@
             false,
         );
         assert_eq!(resp.result.unwrap()["matched"], true);
-        assert_eq!(rx.try_recv(), Ok(true));
+        assert_eq!(rx.try_recv().unwrap().approved, true);
     }
 
     #[test]

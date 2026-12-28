@@ -11,7 +11,6 @@ use tokio::sync::{broadcast, oneshot};
 use vayu_core::config::Config;
 use vayu_core::fsm::VoiceFsm;
 use vayu_core::protocol::{HudEvent, OverlayShape, RpcRequest, RpcResponse};
-use vayu_platform::android::is_bubble_method_allowed;
 use vayu_platform::{PlatformBackend, default_backend};
 
 const MAX_SESSION_TURNS: usize = 10;
@@ -40,10 +39,11 @@ pub struct DaemonState {
     pub active_annotations: HashMap<String, Option<Instant>>,
     pub suspend_ack_seq: u64,
     pub pending_suspend_acks: HashMap<u64, oneshot::Sender<()>>,
-    pub pending_confirms: HashMap<String, oneshot::Sender<bool>>,
+    pub pending_confirms: HashMap<String, oneshot::Sender<crate::daemon_broker::ConfirmReply>>,
     pub readiness_cache: Option<Value>,
     pub live_running: bool,
     pub live_camera_on: bool,
+    #[allow(dead_code)]
     pub live_zoom_bounds: Option<[f32; 4]>,
     pub live_stop_tx: Option<oneshot::Sender<()>>,
     pub live_ctx_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
@@ -288,38 +288,20 @@ impl DaemonState {
 
 pub use crate::daemon_config::*;
 pub use crate::daemon_runtime::{call_daemon, run_daemon, stop_daemon};
+#[cfg(any(feature = "live-ws", test))]
 pub use crate::daemon_server::with_overlay_suspended;
 
-pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> RpcResponse {
-    // Only `pair_exchange` may run unauthenticated over TCP (it proves possession of a 6-digit
-    // single-use code with brute-force rate limiting). All other TCP RPCs fail closed.
-    let auth_ok = if req.method == "pair_exchange" {
-        true
-    } else if is_tcp {
-        verify_tcp_token(&state.cfg, req.token.as_deref())
-    } else {
-        verify_token(&state.cfg, req.token.as_deref())
-    };
+pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, _is_tcp: bool) -> RpcResponse {
+    // OpenCode server model: single auth gate (optional server password / bearer token).
+    // Once authenticated (or when no password is set), all RPC methods are available identically
+    // over Unix socket and TCP. `pair_exchange` stays exempt (single-use rate-limited code).
+    let auth_ok = req.method == "pair_exchange" || verify_token(&state.cfg, req.token.as_deref());
     if !auth_ok {
         return RpcResponse::err(
             &req.id,
             "unauthorized",
-            "pairing required: missing or invalid bearer token",
-            Some("Run `vayu pair --remote` on your computer and enter the 6-digit code in Vayu.".into()),
-        );
-    }
-
-    if is_tcp && req.method != "pair_exchange" && !is_bubble_method_allowed(&req.method) {
-        let hint = if req.method == "prompt" {
-            "Start daemon with `vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt` or set VAYU_DAEMON_TOKEN."
-        } else {
-            "Desktop input and window RPCs are restricted to local Unix socket."
-        };
-        return RpcResponse::err(
-            &req.id,
-            "forbidden_tcp",
-            format!("method '{}' is not allowed over TCP", req.method),
-            Some(hint.into()),
+            "missing or invalid bearer token",
+            Some("Enter the server password/token in Settings → Device or pair via `vayu pair --remote`.".into()),
         );
     }
 

@@ -16,24 +16,27 @@ use crate::daemon::DaemonState;
 
 pub const ARTIFACT_HTTP_PORT: u16 = 7881;
 const MAX_HTTP_REQ_BYTES: usize = 64 * 1024;
+const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn generate_session_token() -> String {
     let mut buf = [0u8; 16];
-    #[cfg(unix)]
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut buf);
-    }
-    if buf.iter().all(|&b| b == 0) {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(1);
-        let pid = std::process::id() as u128;
-        let mixed = nanos ^ (pid << 64) ^ 0x9e37_79b9_7f4a_7c15_u128;
-        buf = mixed.to_le_bytes();
-    }
+    crate::daemon_auth::try_csprng_bytes(&mut buf)
+        .expect("OS CSPRNG required to start artifact loopback HTTP server");
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn is_allowed_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    h == format!("127.0.0.1:{ARTIFACT_HTTP_PORT}") || h == format!("localhost:{ARTIFACT_HTTP_PORT}")
+}
+
+fn is_allowed_origin(origin: &str) -> bool {
+    let o = origin.trim().to_ascii_lowercase();
+    o == format!("http://127.0.0.1:{ARTIFACT_HTTP_PORT}") || o == format!("http://localhost:{ARTIFACT_HTTP_PORT}")
+}
+
+fn is_cross_site_fetch(val: &str) -> bool {
+    val.trim().eq_ignore_ascii_case("cross-site")
 }
 
 pub fn artifact_http_url(id: &str, token: &str) -> String {
@@ -163,7 +166,11 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
     let mut raw = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
-        let n = stream.read(&mut chunk).await?;
+        let n = match tokio::time::timeout(HTTP_READ_TIMEOUT, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return write_resp(&mut stream, "408 Request Timeout", "text/plain", b"timeout").await,
+        };
         if n == 0 {
             return Ok(());
         }
@@ -195,7 +202,11 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
         return write_resp(&mut stream, "413 Payload Too Large", "text/plain", b"too large").await;
     }
     while raw.len() < header_end + content_len {
-        let n = stream.read(&mut chunk).await?;
+        let n = match tokio::time::timeout(HTTP_READ_TIMEOUT, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => return Err(e),
+            Err(_) => return write_resp(&mut stream, "408 Request Timeout", "text/plain", b"timeout").await,
+        };
         if n == 0 {
             break;
         }
@@ -203,12 +214,21 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
     }
     let body_bytes = &raw[header_end..(header_end + content_len).min(raw.len())];
 
-    if let Some(origin) = headers.get("origin") {
-        let ok_origin = origin == &format!("http://127.0.0.1:{ARTIFACT_HTTP_PORT}")
-            || origin == &format!("http://localhost:{ARTIFACT_HTTP_PORT}");
-        if !ok_origin {
-            return write_resp(&mut stream, "403 Forbidden", "text/plain", b"forbidden origin").await;
-        }
+    // DNS rebinding & CSRF guards (matching OpenCode loopback server invariants).
+    if let Some(host) = headers.get("host")
+        && !is_allowed_host(host)
+    {
+        return write_resp(&mut stream, "403 Forbidden", "text/plain", b"forbidden host").await;
+    }
+    if let Some(sfs) = headers.get("sec-fetch-site")
+        && is_cross_site_fetch(sfs)
+    {
+        return write_resp(&mut stream, "403 Forbidden", "text/plain", b"forbidden cross-site request").await;
+    }
+    if let Some(origin) = headers.get("origin")
+        && !is_allowed_origin(origin)
+    {
+        return write_resp(&mut stream, "403 Forbidden", "text/plain", b"forbidden origin").await;
     }
 
     let expected_tok = {
@@ -352,6 +372,53 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
                 ("200 OK", json!({ "pushed": pushed, "tokens": pv["tokens"], "chars": pv["chars"] }))
             }
             _ => ("404 Not Found", json!({ "error": "unknown live-ctx endpoint" })),
+        };
+        return write_json(&mut stream, status, body).await;
+    }
+
+    if path.starts_with("/api/memory/") {
+        let req: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+        let base = vayu_core::config::dots_dir();
+        let (status, body) = match (method, path) {
+            ("GET", "/api/memory/dots") => {
+                let dots = crate::dots::list_dots_at(&base);
+                ("200 OK", json!({ "dots": dots }))
+            }
+            ("GET", "/api/memory/list") => {
+                let dot = query.get("dot").map(String::as_str).unwrap_or(crate::dots::FIRSTMATE_ID);
+                let q = query.get("q").map(String::as_str).unwrap_or("");
+                let entries = crate::dot_memory::search_memory_at(&base, dot, q, false, 120);
+                let summary = crate::dots::dot_dir_at(&base, dot)
+                    .and_then(|d| std::fs::read_to_string(d.join("summary.md")).ok())
+                    .unwrap_or_default();
+                ("200 OK", json!({ "dot": dot, "entries": entries, "summary": summary }))
+            }
+            ("POST", "/api/memory/add") => {
+                let dot = req.get("dot").and_then(Value::as_str).unwrap_or(crate::dots::FIRSTMATE_ID);
+                let text = req.get("text").and_then(Value::as_str).unwrap_or("");
+                let kind = req.get("kind").and_then(Value::as_str).unwrap_or("fact");
+                let pinned = req.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+                match crate::dot_memory::append_memory_at(&base, dot, text, kind, "memory-studio", pinned, None) {
+                    Ok(res) => ("200 OK", json!({ "ok": true, "record": res.record, "redacted": res.redacted })),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/memory/forget") => {
+                let dot = req.get("dot").and_then(Value::as_str).unwrap_or(crate::dots::FIRSTMATE_ID);
+                let id = req.get("id").and_then(Value::as_str).unwrap_or("");
+                match crate::dot_memory::forget_memory_at(&base, dot, id) {
+                    Ok(ok) => ("200 OK", json!({ "ok": ok })),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            ("POST", "/api/memory/rebuild") => {
+                let dot = req.get("dot").and_then(Value::as_str).unwrap_or(crate::dots::FIRSTMATE_ID);
+                match crate::dot_memory::rebuild_summary_at(&base, dot) {
+                    Ok(p) => ("200 OK", json!({ "ok": true, "path": p.to_string_lossy() })),
+                    Err(e) => ("400 Bad Request", json!({ "error": e.to_string() })),
+                }
+            }
+            _ => ("404 Not Found", json!({ "error": "unknown memory endpoint" })),
         };
         return write_json(&mut stream, status, body).await;
     }
@@ -529,5 +596,19 @@ mod tests {
         assert!(out.contains("savePreset"));
         assert!(out.contains("pickFile"));
         assert!(out.contains(&tok));
+    }
+
+    #[test]
+    fn loopback_host_origin_and_fetch_site_guards() {
+        assert!(is_allowed_host("127.0.0.1:7881"));
+        assert!(is_allowed_host("localhost:7881"));
+        assert!(!is_allowed_host("evil.example:7881"));
+        assert!(!is_allowed_host("127.0.0.1:9999"));
+        assert!(is_allowed_origin("http://127.0.0.1:7881"));
+        assert!(is_allowed_origin("http://localhost:7881"));
+        assert!(!is_allowed_origin("null"));
+        assert!(!is_allowed_origin("https://evil.example"));
+        assert!(is_cross_site_fetch("cross-site"));
+        assert!(!is_cross_site_fetch("same-origin"));
     }
 }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vayu_core::WindowInfo;
+#[cfg(feature = "live-ws")]
 use vayu_core::config::Config;
 use vayu_core::scrub::{is_denied_memory_source, scrub_memory_text};
 use vayu_core::{Result, VayuError};
@@ -49,56 +50,90 @@ pub fn window_snapshot_json(windows: &[WindowInfo]) -> Value {
 /// Builds the Gemini Live `system_instruction` strictly from the dedicated Live Context
 /// artifact store (`~/.local/state/vayu/live-context/`). CLI-agent skills (`Plugins -> Skills`)
 /// are intentionally excluded so they apply only to coding/CLI agents.
+#[cfg(feature = "live-ws")]
 pub fn build_live_system_prompt(_cfg: &Config, platform: &str, windows: &[WindowInfo], size: (u32, u32)) -> String {
     crate::live_context_store::assemble_prompt(platform, windows, size)
 }
 
-/// Strict scheme allowlist (`http://`, `https://`, `mailto:`). Blocks `javascript:`, `file:`,
-/// `data:`, control chars, and Windows shell metacharacters.
+fn is_safe_deep_link(lower: &str) -> bool {
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("ms-settings:")
+        || lower.starts_with("whatsapp://")
+        || lower.starts_with("tel:")
+}
+
+/// Strict scheme allowlist (`http://`, `https://`, `mailto:`, `ms-settings:`, `whatsapp://`, `tel:`).
+/// Blocks `javascript:`, `file:`, `data:`, control chars, and shell metacharacters.
+/// Allows `&` strictly as a query-parameter separator after `?` (`key=value&...`).
 pub fn validate_safe_url(raw: &str) -> Result<String> {
     let s = raw.trim();
-    if s.is_empty() || s.chars().any(|c| c.is_control() || matches!(c, '&' | '|' | '^' | ';' | '`' | '<' | '>')) {
+    if s.is_empty() || s.chars().any(|c| c.is_control() || matches!(c, '|' | '^' | ';' | '`' | '<' | '>')) {
         return Err(VayuError::InvalidArgs("URL contains invalid control or shell characters".into()));
     }
-    let lower = s.to_ascii_lowercase();
-    let allowed = lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:");
-    if !allowed {
-        return Err(VayuError::Denied(format!("disallowed URL scheme in '{s}' (only http/https/mailto allowed)")));
+    let (head, query) = s.split_once('?').unwrap_or((s, ""));
+    if head.contains('&') {
+        return Err(VayuError::InvalidArgs("URL contains invalid '&' outside query string".into()));
     }
-    if lower.starts_with("http://") || lower.starts_with("https://") {
+    if !query.is_empty() && !query.split('&').all(|kv| !kv.is_empty() && kv.contains('=')) {
+        return Err(VayuError::InvalidArgs("malformed URL query string".into()));
+    }
+    let lower = s.to_ascii_lowercase();
+    if !is_safe_deep_link(&lower) {
+        return Err(VayuError::Denied(format!(
+            "disallowed URL scheme in '{s}' (allowed: http/https/mailto/ms-settings/whatsapp/tel)"
+        )));
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("whatsapp://") {
         let rest = s.split_once("://").map(|(_, r)| r).unwrap_or("");
         if rest.is_empty() || rest.starts_with('/') || rest.contains(' ') {
-            return Err(VayuError::InvalidArgs("malformed http(s) URL".into()));
+            return Err(VayuError::InvalidArgs("malformed URL".into()));
         }
     }
     Ok(s.to_string())
 }
 
-/// Opens a validated URL without invoking a shell (`xdg-open`, `rundll32`, `am start`).
+#[cfg(target_os = "android")]
+fn sh_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Opens a validated URL/URI without shell injection (`xdg-open`, `rundll32`, `termux-open-url` / Self-ADB `am start`).
 pub fn open_url_safe(raw: &str) -> Result<String> {
     let url = validate_safe_url(raw)?;
     #[cfg(target_os = "linux")]
-    let mut cmd = {
-        let mut c = Command::new("xdg-open");
-        c.arg(&url);
-        c
-    };
+    {
+        Command::new("xdg-open").arg(&url)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| VayuError::Runtime(format!("failed to open URL: {e}")))?;
+        return Ok(url);
+    }
     #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = Command::new("rundll32.exe");
-        c.args(["url.dll,FileProtocolHandler", &url]);
-        c
-    };
+    {
+        Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &url])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| VayuError::Runtime(format!("failed to open URL: {e}")))?;
+        return Ok(url);
+    }
     #[cfg(target_os = "android")]
-    let mut cmd = {
-        let mut c = Command::new("am");
-        c.args(["start", "--user", "0", "-a", "android.intent.action.VIEW", "-d", &url]);
-        c
-    };
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| VayuError::Runtime(format!("failed to open URL: {e}")))?;
-    Ok(url)
+    {
+        if vayu_core::env::has_binary("termux-open-url")
+            && Command::new("termux-open-url").arg(&url)
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                .spawn()
+                .is_ok()
+        {
+            return Ok(url);
+        }
+        let q = sh_single_quote(&url);
+        vayu_platform::android::AndroidBackend::run_android_cmd(
+            &format!("am start --user 0 -a android.intent.action.VIEW -d {q}"),
+        )?;
+        return Ok(url);
+    }
 }
 
 /// Fuzzy-matches a window by app class, title, or id (case-insensitive substring scoring).
@@ -134,10 +169,19 @@ pub fn open_app_and_wait(backend: &dyn PlatformBackend, target: &str) -> Result<
     if t.is_empty() {
         return Err(VayuError::InvalidArgs("target is required".into()));
     }
-    if t.contains("://") || t.to_ascii_lowercase().starts_with("mailto:") {
+    let low = t.to_ascii_lowercase();
+    if t.contains("://") || is_safe_deep_link(&low) {
         let url = open_url_safe(t)?;
+        if backend.name() == "android" {
+            return Ok(json!({ "ok": true, "opened_url": url }));
+        }
         let wins = backend.list_windows().unwrap_or_default();
         return Ok(json!({ "ok": true, "opened_url": url, "windows": window_snapshot_json(&wins) }));
+    }
+    // Android exposes no desktop window list API; launch immediately via Self-ADB/rish/su.
+    if backend.name() == "android" {
+        spawn_app_no_shell(t)?;
+        return Ok(json!({ "ok": true, "action": "launched", "target": t }));
     }
     let wins = backend.list_windows().unwrap_or_default();
     if let Some(w) = find_window_fuzzy(&wins, t) {
@@ -193,25 +237,61 @@ fn spawn_app_no_shell(target: &str) -> Result<()> {
     }
     #[cfg(target_os = "windows")]
     {
-        Command::new("rundll32.exe").args(["shell32.dll,Control_RunDLL", target.trim()])
-            .spawn().map_err(|e| VayuError::Runtime(format!("launch failed: {e}")))?;
-        return Ok(());
+        let exe = match low.as_str() {
+            "chrome" | "google chrome" => "chrome.exe",
+            "edge" => "msedge.exe",
+            "notepad" => "notepad.exe",
+            "explorer" | "files" => "explorer.exe",
+            "calculator" | "calc" => "calc.exe",
+            "settings" => {
+                Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", "ms-settings:home"])
+                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+                    .spawn().map_err(|e| VayuError::Runtime(format!("launch failed: {e}")))?;
+                return Ok(());
+            }
+            _ => target.trim(),
+        };
+        if Command::new(exe)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+        return Err(VayuError::NotFound(format!(
+            "app '{target}' not directly executable; use run_command with Get-StartApps or Start-Process"
+        )));
     }
     #[cfg(target_os = "android")]
     {
+        if low.starts_with("android.settings.") || low.starts_with("android.intent.action.") {
+            let q = sh_single_quote(target.trim());
+            vayu_platform::android::AndroidBackend::run_android_cmd(&format!("am start --user 0 -a {q}"))?;
+            return Ok(());
+        }
         let pkg = match low.as_str() {
-            "chrome" => "com.android.chrome",
+            "chrome" | "browser" => "com.android.chrome",
             "whatsapp" => "com.whatsapp",
             "youtube" => "com.google.android.youtube",
             "settings" => "com.android.settings",
             "telegram" => "org.telegram.messenger",
             "instagram" => "com.instagram.android",
+            "camera" => "com.android.camera",
+            "phone" | "dialer" => "com.google.android.dialer",
+            "messages" | "sms" => "com.google.android.apps.messaging",
+            "gallery" | "photos" => "com.google.android.apps.photos",
             _ => target.trim(),
         };
-        Command::new("am").args(["start", "--user", "0", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", pkg])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| VayuError::Runtime(format!("android launch failed: {e}")))?;
+        let q = sh_single_quote(pkg);
+        let cmd = format!(
+            "ACT=$(cmd package resolve-activity --brief {q} | tail -n 1); \
+             if [ -n \"$ACT\" ] && [ \"$ACT\" != \"No activity found\" ]; then \
+               am start --user 0 -n \"$ACT\"; \
+             else \
+               monkey -p {q} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; \
+             fi"
+        );
+        vayu_platform::android::AndroidBackend::run_android_cmd(&cmd)?;
         return Ok(());
     }
 }
@@ -296,6 +376,24 @@ pub fn is_safe_readonly_argv(argv: &[String]) -> bool {
         "ls" | "pwd" | "whoami" | "date" | "uname" | "uptime" => true,
         "cat" | "head" | "tail" | "wc" => has_file_operand(args),
         "rg" => !args.iter().any(|a| a == "--pre" || a.starts_with("--pre=")),
+        "fd" => !args.iter().any(|a| {
+            matches!(a.as_str(), "-x" | "--exec" | "-X" | "--exec-batch")
+                || a.starts_with("--exec=")
+                || a.starts_with("--exec-batch=")
+        }),
+        "fzf" => {
+            let filter_mode = args
+                .iter()
+                .any(|a| a == "-f" || a == "--filter" || a.starts_with("--filter=") || (a.starts_with("-f") && a.len() > 2));
+            let unsafe_opt = args.iter().any(|a| {
+                a.starts_with("--preview")
+                    || a.starts_with("--bind")
+                    || a.starts_with("--listen")
+                    || a.starts_with("--execute")
+                    || a.starts_with("--reload")
+            });
+            filter_mode && !unsafe_opt
+        }
         "git" => {
             let sub = args.first().map(String::as_str).unwrap_or("");
             let bad = args.iter().any(|a| a == "--ext-diff" || a == "-c" || a.starts_with("--exec") || a.starts_with("--upload-pack"));
@@ -374,6 +472,9 @@ mod tests {
         assert!(validate_safe_url("https://example.com/docs").is_ok());
         assert!(validate_safe_url("http://127.0.0.1:7878").is_ok());
         assert!(validate_safe_url("mailto:a@b.com").is_ok());
+        assert!(validate_safe_url("ms-settings:network-wifi").is_ok());
+        assert!(validate_safe_url("whatsapp://send?phone=911234567890&text=Hi").is_ok());
+        assert!(validate_safe_url("tel:+911234567890").is_ok());
         assert!(validate_safe_url("javascript:alert(1)").is_err());
         assert!(validate_safe_url("file:///etc/passwd").is_err());
         assert!(validate_safe_url("https://x.com/&whoami").is_err());
@@ -412,6 +513,17 @@ mod tests {
         assert!(!is_safe_readonly_argv(&cat_dash));
         let cat_ok = split_argv_no_shell("cat README.md").unwrap();
         assert!(is_safe_readonly_argv(&cat_ok));
+
+        let fd_ok = split_argv_no_shell("fd -i report .").unwrap();
+        assert!(is_safe_readonly_argv(&fd_ok));
+        let fd_exec = split_argv_no_shell("fd -x rm").unwrap();
+        assert!(!is_safe_readonly_argv(&fd_exec));
+        let fzf_ok = split_argv_no_shell("fzf --filter=chrome").unwrap();
+        assert!(is_safe_readonly_argv(&fzf_ok));
+        let fzf_tui = split_argv_no_shell("fzf").unwrap();
+        assert!(!is_safe_readonly_argv(&fzf_tui));
+        let fzf_prev = split_argv_no_shell("fzf --filter=a --preview=id").unwrap();
+        assert!(!is_safe_readonly_argv(&fzf_prev));
     }
 
     #[test]

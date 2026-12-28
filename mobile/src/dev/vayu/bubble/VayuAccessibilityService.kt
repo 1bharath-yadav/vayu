@@ -1,9 +1,14 @@
 package dev.vayu.bubble
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * In-process AccessibilityService serving the active window hierarchy as XML
@@ -24,6 +29,7 @@ class VayuAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         isRunning = true
         LocalBridgeServer.axDumper = { dumpActiveWindowXml() }
+        LocalBridgeServer.gestureRunner = { pts, durationMs -> dispatchStrokeGesture(pts, durationMs) }
         LocalBridgeServer.ensureStarted(this)
     }
 
@@ -35,14 +41,47 @@ class VayuAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         LocalBridgeServer.axDumper = null
+        LocalBridgeServer.gestureRunner = null
         isRunning = false
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         LocalBridgeServer.axDumper = null
+        LocalBridgeServer.gestureRunner = null
         isRunning = false
         super.onDestroy()
+    }
+
+    private fun dispatchStrokeGesture(pts: List<Pair<Float, Float>>, durationMs: Long): Boolean {
+        if (pts.isEmpty()) return false
+        val path = Path()
+        path.moveTo(pts[0].first, pts[0].second)
+        if (pts.size == 1) {
+            path.lineTo(pts[0].first + 0.5f, pts[0].second + 0.5f)
+        } else {
+            for (i in 1 until pts.size) {
+                path.lineTo(pts[i].first, pts[i].second)
+            }
+        }
+        val clampedMs = durationMs.coerceIn(20L, 4000L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, clampedMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        val ok = AtomicBoolean(false)
+        val done = CountDownLatch(1)
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                ok.set(true)
+                done.countDown()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                ok.set(false)
+                done.countDown()
+            }
+        }, null)
+        if (!dispatched) return false
+        done.await(clampedMs + 600L, TimeUnit.MILLISECONDS)
+        return ok.get()
     }
 
     private fun dumpActiveWindowXml(): String {

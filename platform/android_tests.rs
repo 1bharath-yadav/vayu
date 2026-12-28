@@ -149,3 +149,18 @@
         let err = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found";
         assert_eq!(AndroidBackend::parse_http_ok_body(err), None);
     }
+
+    #[test]
+    fn builds_gesture_payload_and_downsampled_motionevent_cmd() {
+        let pts: Vec<(i32, i32, u64)> = (0..10).map(|i| (i * 10, 100 + i * 5, 12)).collect();
+        let body = AndroidBackend::build_gesture_payload(&pts);
+        assert!(body.contains("\"points\":[[0,100],[10,105]"));
+        assert!(body.contains("\"duration_ms\":120"));
+
+        let cmd = AndroidBackend::build_motionevent_cmd(&pts, 4).expect("cmd");
+        assert!(cmd.starts_with("input motionevent DOWN 0 100"));
+        assert!(cmd.contains("input motionevent MOVE 90 145"));
+        assert!(cmd.ends_with("input motionevent UP 90 145"));
+        assert_eq!(cmd.matches("input motionevent ").count(), 5);
+        assert!(AndroidBackend::build_motionevent_cmd(&[(1, 2, 0)], 4).is_none());
+    }

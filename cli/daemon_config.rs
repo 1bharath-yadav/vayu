@@ -93,20 +93,18 @@ pub(crate) fn verify_token(cfg: &Config, provided: Option<&str>) -> bool {
     }
 }
 
-/// Fail-closed token check for TCP connections: ALWAYS requires a non-empty paired bearer token.
+/// OpenCode server model: TCP uses the same optional server password check as local IPC.
+/// When `auth_token` is set, callers must present a matching bearer token (constant-time).
+#[allow(dead_code)]
 pub(crate) fn verify_tcp_token(cfg: &Config, provided: Option<&str>) -> bool {
-    let expected = cfg.daemon.auth_token.trim();
-    if expected.is_empty() {
-        return false;
-    }
-    match provided.map(str::trim) {
-        Some(tok) if !tok.is_empty() => constant_time_eq(tok, expected),
-        _ => false,
-    }
+    verify_token(cfg, provided)
 }
 
-pub fn is_tcp_prompt_allowed(cfg: &Config) -> bool {
-    cfg.daemon.allow_tcp_prompt || !cfg.daemon.auth_token.is_empty()
+/// OpenCode server model: once authenticated (or in open mode with startup warning),
+/// `prompt` is allowed over TCP without a separate `--allow-prompt` gate.
+#[allow(dead_code)]
+pub fn is_tcp_prompt_allowed(_cfg: &Config) -> bool {
+    true
 }
 
 pub(crate) fn preview_for_hud(text: &str) -> String {

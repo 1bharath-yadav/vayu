@@ -70,36 +70,64 @@ pub fn reset_pair_failures() {
     }
 }
 
-fn csprng_u64() -> u64 {
+/// Fail-closed OS CSPRNG byte fill (Unix `/dev/urandom`, Windows `BCryptGenRandom`).
+/// Never falls back to timestamps or PIDs.
+pub fn try_csprng_bytes(buf: &mut [u8]) -> vayu_core::Result<()> {
     #[cfg(unix)]
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+    {
         use std::io::Read;
-        let mut buf = [0u8; 8];
-        if f.read_exact(&mut buf).is_ok() {
-            return u64::from_le_bytes(buf);
-        }
+        let mut f = std::fs::File::open("/dev/urandom")
+            .map_err(|e| vayu_core::VayuError::Runtime(format!("OS CSPRNG unavailable (/dev/urandom): {e}")))?;
+        f.read_exact(buf)
+            .map_err(|e| vayu_core::VayuError::Runtime(format!("OS CSPRNG read failed: {e}")))?;
+        return Ok(());
     }
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64 ^ (std::process::id() as u64).rotate_left(17))
-        .unwrap_or(482_913)
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(alg: *mut core::ffi::c_void, buf: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let len = u32::try_from(buf.len())
+            .map_err(|_| vayu_core::VayuError::InvalidArgs("CSPRNG request too large".into()))?;
+        let status = unsafe { BCryptGenRandom(core::ptr::null_mut(), buf.as_mut_ptr(), len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if status != 0 {
+            return Err(vayu_core::VayuError::Runtime(format!("OS CSPRNG failed (BCryptGenRandom NTSTATUS {status:#x})")));
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = buf;
+        Err(vayu_core::VayuError::Unsupported("OS CSPRNG unavailable on this platform".into()))
+    }
 }
 
-/// Mints a random 128-bit hex bearer token for paired clients.
-pub fn mint_bearer_token() -> String {
-    format!("{:016x}{:016x}", csprng_u64(), csprng_u64())
+fn csprng_u64() -> vayu_core::Result<u64> {
+    let mut buf = [0u8; 8];
+    try_csprng_bytes(&mut buf)?;
+    Ok(u64::from_le_bytes(buf))
+}
+
+/// Mints a random 128-bit hex bearer token for paired clients (fail-closed OS CSPRNG).
+pub fn mint_bearer_token() -> vayu_core::Result<String> {
+    let mut buf = [0u8; 16];
+    try_csprng_bytes(&mut buf)?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Generates a short-lived single-use 6-digit pairing code (valid for 5 minutes).
-pub fn issue_pair_code() -> (String, u64) {
-    let code = format!("{:06}", csprng_u64() % 1_000_000);
-    if let Ok(mut slot) = pair_slot().lock() {
-        *slot = Some(ActivePairCode {
-            code: code.clone(),
-            expires_at: Instant::now() + PAIR_CODE_TTL,
-        });
-    }
-    (code, PAIR_CODE_TTL.as_secs())
+pub fn issue_pair_code() -> vayu_core::Result<(String, u64)> {
+    let code = format!("{:06}", csprng_u64()? % 1_000_000);
+    let mut slot = pair_slot()
+        .lock()
+        .map_err(|_| vayu_core::VayuError::Runtime("pairing slot lock poisoned".into()))?;
+    *slot = Some(ActivePairCode {
+        code: code.clone(),
+        expires_at: Instant::now() + PAIR_CODE_TTL,
+    });
+    Ok((code, PAIR_CODE_TTL.as_secs()))
 }
 
 /// Constant-time single-use verification of a 6-digit pairing code (rate-limited).
@@ -134,6 +162,7 @@ pub fn consume_pair_code(provided: &str) -> bool {
     ok
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthCheckResult {
     pub allowed: bool,
@@ -142,6 +171,7 @@ pub struct AuthCheckResult {
     pub user_login: Option<String>,
 }
 
+#[cfg(test)]
 fn header_ci<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     headers
         .iter()
@@ -150,6 +180,7 @@ fn header_ci<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str>
         .filter(|v| !v.is_empty())
 }
 
+#[cfg(test)]
 fn extract_bearer(headers: &[(String, String)]) -> Option<&str> {
     let raw = header_ci(headers, "authorization")?;
     let rest = raw.strip_prefix("Bearer ").or_else(|| raw.strip_prefix("bearer "))?;
@@ -159,6 +190,7 @@ fn extract_bearer(headers: &[(String, String)]) -> Option<&str> {
 
 /// Validates an incoming HTTP/WebSocket upgrade on TCP against Funnel, bearer token,
 /// and Tailscale Serve identity rules.
+#[cfg(test)]
 pub fn authorize_tcp_upgrade(
     cfg: &Config,
     peer_ip: IpAddr,
@@ -275,7 +307,7 @@ mod tests {
 
     #[test]
     fn pair_code_is_six_digits_and_single_use() {
-        let (code, ttl) = issue_pair_code();
+        let (code, ttl) = issue_pair_code().expect("csprng pair code");
         assert_eq!(code.len(), 6);
         assert!(code.bytes().all(|b| b.is_ascii_digit()));
         assert_eq!(ttl, 300);

@@ -16,8 +16,6 @@ use crate::live_runner::{CONFIRM_TIMEOUT_SEC, ToolTier, classify_tool, extract_n
 
 const MAX_CLICK_FRAME_AGE_MS: u64 = 900;
 
-pub use crate::live_tool_defs::default_live_tools;
-
 /// Capture full display via shared `CaptureCoordinator` (`with_overlay_suspended` on Linux),
 /// optionally burning the `[0..1000]` border ruler and a post-click crosshair onto the JPEG.
 pub async fn capture_live_frame_with_marker(
@@ -68,11 +66,15 @@ pub async fn request_confirmation(
             reason,
             confirm_id: Some(ticket.confirm_id),
             expires_at_ms: Some(ticket.expires_at_ms),
+            tool: None,
+            target: None,
+            kind: Some("permission".into()),
+            options: None,
         });
         rx
     };
     match tokio::time::timeout(timeout, rx).await {
-        Ok(Ok(approved)) => approved,
+        Ok(Ok(reply)) => reply.approved,
         _ => {
             let mut st = state.lock().await;
             st.pending_confirms.remove(&req_id);
@@ -102,9 +104,27 @@ fn parse_mouse_button(raw: Option<&str>) -> MouseButton {
 
 /// Execute one live tool call without blocking incoming audio.
 /// Returns `(tool_response_json, optional_frame_to_send)`.
+#[cfg(test)]
 pub async fn dispatch_live_tool<F>(
     state: Arc<Mutex<DaemonState>>,
     encoder: Arc<Mutex<LiveFrameEncoder>>,
+    name: &str,
+    args: Value,
+    on_delegation_done: F,
+) -> (Value, Option<LiveFrame>)
+where
+    F: FnOnce(String) + Send + 'static,
+{
+    let har = Arc::new(Mutex::new(crate::live_harness::HarnessTracker::default()));
+    let sig = crate::live_harness::action_signature(name, &args);
+    dispatch_live_tool_harnessed(state, encoder, har, &sig, name, args, on_delegation_done).await
+}
+
+pub async fn dispatch_live_tool_harnessed<F>(
+    state: Arc<Mutex<DaemonState>>,
+    encoder: Arc<Mutex<LiveFrameEncoder>>,
+    harness: Arc<Mutex<crate::live_harness::HarnessTracker>>,
+    action_sig: &str,
     name: &str,
     args: Value,
     on_delegation_done: F,
@@ -230,15 +250,27 @@ where
                     Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
                     Err(e) => json!({ "ok": false, "error": e.to_string() }),
                 };
-                (out, None)
+                let ok = out.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                let frame = if ok {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    capture_live_frame(&state, &encoder, true).await.ok().flatten()
+                } else {
+                    None
+                };
+                (out, frame)
             }
             "focus_window" => {
                 let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim().to_string();
                 let res = tokio::task::spawn_blocking(move || {
                     let be = vayu_platform::default_backend();
-                    let wins = be.list_windows().unwrap_or_default();
+                    if be.name() == "android" {
+                        return Err(VayuError::Unsupported(
+                            "focus_window is unsupported on android; use open_app or press_key('recents')/('home')".into(),
+                        ));
+                    }
+                    let wins = be.list_windows()?;
                     if target.is_empty() || target.eq_ignore_ascii_case("list") {
-                        return Ok::<_, VayuError>(crate::live_context::window_snapshot_json(&wins));
+                        return Ok(crate::live_context::window_snapshot_json(&wins));
                     }
                     let Some(w) = crate::live_context::find_window_fuzzy(&wins, &target) else {
                         return Ok(json!({ "ok": false, "error": format!("no window matching '{target}'"), "windows": crate::live_context::window_snapshot_json(&wins) }));
@@ -256,12 +288,24 @@ where
                     Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
                     Err(e) => json!({ "ok": false, "error": e.to_string() }),
                 };
-                (out, None)
+                let frame = if out.get("focused").is_some() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    capture_live_frame(&state, &encoder, true).await.ok().flatten()
+                } else {
+                    None
+                };
+                (out, frame)
             }
             "switch_workspace" => {
                 let target = args.get("target").and_then(Value::as_str).unwrap_or("").trim().to_string();
                 let res = tokio::task::spawn_blocking(move || {
                     let be = vayu_platform::default_backend();
+                    if be.name() != "linux-hyprland" && !be.name().starts_with("linux") {
+                        return Err(VayuError::Unsupported(format!(
+                            "switch_workspace is unsupported on {}",
+                            be.name()
+                        )));
+                    }
                     be.switch_workspace(&target)?;
                     let wins = be.list_windows().unwrap_or_default();
                     Ok::<_, VayuError>(json!({ "ok": true, "workspace": target, "windows": crate::live_context::window_snapshot_json(&wins) }))
@@ -272,7 +316,13 @@ where
                     Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
                     Err(e) => json!({ "ok": false, "error": e.to_string() }),
                 };
-                (out, None)
+                let frame = if out.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    capture_live_frame(&state, &encoder, true).await.ok().flatten()
+                } else {
+                    None
+                };
+                (out, frame)
             }
             "delegate_task" => {
                 let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -379,20 +429,24 @@ where
                 if let Ok(pre) = capture_with_daemon_state(&state, CaptureTarget::Screen).await {
                     let drift = encoder.lock().await.assess_click_drift(&pre, target, MAX_CLICK_FRAME_AGE_MS);
                     if let Ok(d) = drift && d.stale {
-                        let grid = state.lock().await.cfg.live.coordinate_grid;
-                        let spec = grid.then(|| vayu_perception::GridOverlaySpec::full_with_click(target.0, target.1));
-                        let fresh = encoder.lock().await.encode_with_overlay(&pre, true, spec.as_ref()).ok().flatten();
-                        return (
-                            json!({
-                                "ok": false,
-                                "stale_frame": true,
-                                "frame_age_ms": d.age_ms,
-                                "global_dirty_pct": (d.global_dirty_pct * 10.0).round() / 10.0,
-                                "local_dirty_pct": (d.local_dirty_pct * 10.0).round() / 10.0,
-                                "note": "Screen changed since last frame; fresh frame attached with proposed crosshair. Re-check coordinates and retry click or click_text."
-                            }),
-                            fresh,
-                        );
+                        let (streak, relax) = harness.lock().await.record_stale(action_sig);
+                        if !relax {
+                            let grid = state.lock().await.cfg.live.coordinate_grid;
+                            let spec = grid.then(|| vayu_perception::GridOverlaySpec::full_with_click(target.0, target.1));
+                            let fresh = encoder.lock().await.encode_with_overlay(&pre, true, spec.as_ref()).ok().flatten();
+                            return (
+                                json!({
+                                    "ok": false,
+                                    "stale_frame": true,
+                                    "stale_streak": streak,
+                                    "frame_age_ms": d.age_ms,
+                                    "global_dirty_pct": (d.global_dirty_pct * 10.0).round() / 10.0,
+                                    "local_dirty_pct": (d.local_dirty_pct * 10.0).round() / 10.0,
+                                    "note": "Screen changed since last frame; fresh frame attached with proposed crosshair. Re-check coordinates and retry click or click_text."
+                                }),
+                                fresh,
+                            );
+                        }
                     }
                 }
             }
@@ -482,6 +536,43 @@ where
                             Some((x2, y2)),
                         ))
                     }
+                    "draw_canvas" => {
+                        let kind = args_clone.get("kind").and_then(Value::as_str).unwrap_or("circle").trim().to_ascii_lowercase();
+                        let nx = args_clone.get("x").and_then(Value::as_f64).unwrap_or(300.0) as f32;
+                        let ny = args_clone.get("y").and_then(Value::as_f64).unwrap_or(300.0) as f32;
+                        let nw = args_clone.get("w").and_then(Value::as_f64).unwrap_or(350.0) as f32;
+                        let nh = args_clone.get("h").and_then(Value::as_f64).unwrap_or(220.0) as f32;
+                        let (lx, ly) = vayu_perception::norm_to_logical(nx, ny, (lw, lh));
+                        let (lw_px, lh_px) = (nw.clamp(10.0, 1000.0) * 0.001 * lw as f32, nh.clamp(10.0, 1000.0) * 0.001 * lh as f32);
+                        let style = args_clone.get("style").and_then(Value::as_str).unwrap_or(if kind == "math" { "tech" } else { "neat" });
+                        let align = args_clone.get("align").and_then(Value::as_str).unwrap_or("center");
+                        let text = args_clone.get("text").or_else(|| args_clone.get("latex")).and_then(Value::as_str).unwrap_or("");
+                        let spd = vayu_core::cursor_geom::CursorSpeed::parse(
+                            args_clone.get("speed").and_then(Value::as_str).unwrap_or("balanced"),
+                        );
+                        let subpaths = match kind.as_str() {
+                            "handwrite" => vayu_core::stroke_font::layout_handwriting(text, (lx as f64, ly as f64, lw_px as f64, lh_px as f64), style, align, 42)?,
+                            "math" => vayu_core::math_strokes::layout_math(text, (lx as f64, ly as f64, lw_px as f64, lh_px as f64), style, align)?,
+                            _ => {
+                                let x2 = args_clone.get("x2").and_then(Value::as_f64).map(|v| vayu_perception::norm_to_logical(v as f32, 0.0, (lw, lh)).0 as f64);
+                                let y2 = args_clone.get("y2").and_then(Value::as_f64).map(|v| vayu_perception::norm_to_logical(0.0, v as f32, (lw, lh)).1 as f64);
+                                let sides = args_clone.get("sides").and_then(Value::as_u64).unwrap_or(5) as usize;
+                                vayu_core::cursor_geom::build_shape_subpaths(&kind, lx as f64, ly as f64, lw_px as f64, lh_px as f64, x2, y2, sides, 0.0, 180.0, &[])?
+                            }
+                        };
+                        let mut total_pts = 0usize;
+                        for sp in &subpaths {
+                            let timed: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(sp, spd, 2.0)
+                                .into_iter().map(|p| (p.x, p.y, p.dt_ms)).collect();
+                            total_pts += timed.len();
+                            backend.stroke_points(&timed)?;
+                        }
+                        Ok::<_, VayuError>((
+                            json!({ "ok": true, "kind": kind, "strokes": subpaths.len(), "points": total_pts }),
+                            Some((nx + nw * 0.5, ny + nh * 0.5)),
+                            Some(((lx + lw_px * 0.5).round() as i32, (ly + lh_px * 0.5).round() as i32)),
+                        ))
+                    }
                     "type_text" => {
                         let t = args_clone.get("text").and_then(Value::as_str).unwrap_or("");
                         backend.type_text(t)?;
@@ -540,7 +631,13 @@ where
                 .await
                 .ok()
                 .flatten();
-            (payload, verify_frame)
+            let mut out = payload;
+            if let (Some(obj), Some(vf)) = (out.as_object_mut(), verify_frame.as_ref()) {
+                let changed = vf.dirty_count >= vayu_perception::DEFAULT_MIN_DIRTY_TILES;
+                obj.insert("screen_changed".into(), json!(changed));
+                obj.insert("dirty_tiles".into(), json!(vf.dirty_count));
+            }
+            (out, verify_frame)
         }
     }
 }

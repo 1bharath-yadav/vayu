@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Agent Memory</title>
+<style>
+  :root {
+    --bg: #151515; --surface: #1f1f1f; --surface-alt: #262626;
+    --border: #2e2e2e; --text: #ececec; --muted: #9a9a9a;
+    --white: #ffffff; --ink: #141414; --mint: #7ee0b5;
+    --amber: #f5b74c; --red: #f26d6d; --accent: #7ab7ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; max-width: 100%; overflow-x: hidden;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { width: 100%; max-width: 760px; margin: 0 auto; padding: 12px 14px 36px; overflow-x: hidden; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; min-width: 0; }
+  .top > div:first-child { min-width: 0; flex: 1 1 140px; }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; word-break: break-word; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-alt); color: var(--text);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .btn.primary { background: var(--white); color: var(--ink); border-color: transparent; }
+  .btn.danger { color: var(--red); border-color: rgba(242,109,109,.35); background: transparent; }
+  .btn.sm { padding: 4px 10px; font-size: 11.5px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; margin-bottom: 10px; min-width: 0; max-width: 100%; overflow: hidden;
+  }
+  .label { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; }
+  input[type="text"], select, textarea {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 11px; font: 13px/1.4 inherit; outline: none;
+  }
+  textarea { min-height: 76px; resize: vertical; }
+  .item {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 10px; border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface-alt); margin-bottom: 7px;
+  }
+  .item:last-child { margin-bottom: 0; }
+  .item .meta { min-width: 0; flex: 1; }
+  .item .txt { font-size: 13px; word-break: break-word; }
+  .item .sub { margin-top: 4px; font-size: 11px; }
+  .pill {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); text-transform: uppercase; margin-right: 4px;
+  }
+  .pill.pin { color: var(--amber); border-color: rgba(245,183,76,.4); }
+  .pill.kind { color: var(--accent); border-color: rgba(122,183,255,.35); }
+  pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px;
+    font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 260px; overflow: auto;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: #232323; border: 1px solid var(--border); border-radius: 999px;
+    padding: 7px 14px; font-size: 12px; display: none; z-index: 99;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="title">Memory</div>
+      <div class="sub" id="statusSub">Loading…</div>
+    </div>
+    <div class="row">
+      <select id="dotSel" style="width:auto;min-width:130px"></select>
+      <button class="btn" id="rebuildBtn">Rebuild summary</button>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label">Add memory</div>
+    <textarea id="addText" placeholder="Save a fact, preference, rule, or decision…"></textarea>
+    <div class="row" style="margin-top:8px;justify-content:space-between">
+      <div class="row">
+        <select id="addKind" style="width:auto">
+          <option value="fact">fact</option>
+          <option value="pref">pref</option>
+          <option value="rule">rule</option>
+          <option value="decision">decision</option>
+        </select>
+        <label class="row sub" style="cursor:pointer"><input type="checkbox" id="addPin"> Pinned</label>
+      </div>
+      <button class="btn primary" id="addBtn">Save</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px;justify-content:space-between">
+      <div class="label" style="margin:0">Active entries (<span id="count">0</span>)</div>
+      <input type="text" id="searchIn" placeholder="Filter…" style="max-width:220px;padding:5px 10px">
+    </div>
+    <div id="list"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px;justify-content:space-between">
+      <div class="label" style="margin:0">summary.md</div>
+      <button class="btn sm" id="toggleSumBtn">Show</button>
+    </div>
+    <pre id="sumPre" class="hidden"></pre>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const Q = location.search || "";
+const $ = id => document.getElementById(id);
+let curDot = "firstmate";
+
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = "none", 2200);
+}
+async function api(path, opts) {
+  const sep = path.includes("?") ? "&" : "?";
+  const url = Q ? `${path}${sep}${Q.slice(1)}` : path;
+  const r = await fetch(url, opts);
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+function post(path, body) {
+  return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+function esc(s) {
+  return String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+}
+
+async function loadDots() {
+  const d = await api("/api/memory/dots");
+  const dots = d.dots || [];
+  const sel = $("dotSel");
+  sel.innerHTML = dots.map(x => `<option value="${esc(x.id)}">${esc(x.name || x.id)} (${x.mem_count || 0})</option>`).join("");
+  if (dots.some(x => x.id === curDot)) sel.value = curDot;
+  else if (dots[0]) curDot = dots[0].id;
+}
+
+async function loadMemory() {
+  const q = $("searchIn").value.trim();
+  const d = await api(`/api/memory/list?dot=${encodeURIComponent(curDot)}&q=${encodeURIComponent(q)}`);
+  const rows = d.entries || [];
+  $("count").textContent = rows.length;
+  $("statusSub").textContent = `${curDot} · ${rows.length} active`;
+  $("sumPre").textContent = d.summary || "(empty — click Rebuild summary)";
+  $("list").innerHTML = rows.length ? rows.map(r => `
+    <div class="item">
+      <div class="meta">
+        <div class="txt">${esc(r.text)}</div>
+        <div class="sub">
+          ${r.pinned ? '<span class="pill pin">pinned</span>' : ''}
+          <span class="pill kind">${esc(r.kind)}</span>
+          <span>${esc(r.source || "manual")}</span>
+        </div>
+      </div>
+      <button class="btn danger sm" data-id="${esc(r.id)}">Forget</button>
+    </div>
+  `).join("") : '<div class="sub">No matching memories.</div>';
+  document.querySelectorAll("#list button[data-id]").forEach(b => {
+    b.onclick = async () => {
+      try {
+        await post("/api/memory/forget", { dot: curDot, id: b.dataset.id });
+        toast("Forgotten");
+        await loadMemory(); await loadDots();
+      } catch (e) { toast(e.message); }
+    };
+  });
+}
+
+$("dotSel").onchange = async () => { curDot = $("dotSel").value; await loadMemory(); };
+$("refreshBtn").onclick = async () => { await loadDots(); await loadMemory(); toast("Refreshed"); };
+$("searchIn").oninput = () => { clearTimeout(searchIn._t); searchIn._t = setTimeout(loadMemory, 180); };
+$("toggleSumBtn").onclick = () => {
+  const hidden = $("sumPre").classList.toggle("hidden");
+  $("toggleSumBtn").textContent = hidden ? "Show" : "Hide";
+};
+$("addBtn").onclick = async () => {
+  const text = $("addText").value.trim();
+  if (!text) return toast("Enter memory text");
+  try {
+    const r = await post("/api/memory/add", { dot: curDot, text, kind: $("addKind").value, pinned: $("addPin").checked });
+    $("addText").value = ""; $("addPin").checked = false;
+    toast(r.redacted ? "Saved (secrets redacted)" : "Saved");
+    await loadMemory(); await loadDots();
+  } catch (e) { toast(e.message); }
+};
+$("rebuildBtn").onclick = async () => {
+  try {
+    await post("/api/memory/rebuild", { dot: curDot });
+    toast("Rebuilt summary.md");
+    await loadMemory();
+  } catch (e) { toast(e.message); }
+};
+
+(async () => {
+  try { await loadDots(); await loadMemory(); }
+  catch (e) { $("statusSub").textContent = "Error: " + e.message; }
+})();
+</script>
+</body>
+</html>
