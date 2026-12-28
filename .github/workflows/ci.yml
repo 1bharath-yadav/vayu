@@ -19,9 +19,9 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
-      - name: Enforce max file depth <= 3 (excluding mobile/)
+      - name: Enforce max file depth <= 3 (excluding mobile/ and site/)
         run: |
-          bad=$(find . -not -path './.git*' -not -path './target*' -not -path './ui/target*' -not -path './mobile*' -type f | awk -F/ 'NF>4{print}')
+          bad=$(find . -not -path './.git*' -not -path './target*' -not -path './ui/target*' -not -path './mobile*' -not -path './site*' -type f | awk -F/ 'NF>4{print}')
           if [ -n "$bad" ]; then
             echo "Files exceed depth 3:"
             echo "$bad"

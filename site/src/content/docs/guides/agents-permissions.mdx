@@ -1,0 +1,66 @@
+---
+title: Agents, live permissions & saved rules
+description: Connect coding agents, discover live models, respond to approval prompts, and manage persistent glob rules.
+---
+
+Vayu talks to local coding agent CLIs over native stdio bridges without spawning a separate Node server. Each adapter streams typed NDJSON events (`chunk`, `thought`, `tool_call`, `usage`, `confirm_request`, `confirm_resolved`) directly to the daemon, chat UI, and floating HUD.
+
+## Supported agents
+
+| Agent | Transport | Model discovery (`list_agent_models`) |
+| --- | --- | --- |
+| `codex` | `codex app-server` JSON-RPC | Reads `~/.codex/models_cache.json` |
+| `opencode` | `opencode acp` | Runs `opencode models` |
+| `omp` | `omp acp` | Runs `omp models` |
+| `agy` | `agy acp` | Runs `agy models` |
+| `claude` | `claude` `stream-json` | Built-in aliases (`fable`, `opus`, `sonnet`, `haiku`) |
+
+`get_agent_config` returns `installed_agents` by probing `PATH`. The UI model picker shows only installed agents (falling back to the full list when none are detected).
+
+## Live permission dock
+
+When an agent requests command execution, file modification, permission escalation, or user input, the daemon creates a `ConfirmBroker` ticket and pushes a `confirm_request` event over both the Unix socket and any active TCP prompt stream.
+
+In `vayu-ui` and the Android app, the approval dock shows:
+
+- Prompt title (for example `Allow this command?`)
+- Target command or path inside a wrapped monospace block
+- Right-aligned actions: **Deny**, **Allow always**, and **Allow once**
+
+Multi-choice questions (`kind: "question"`) render selectable option buttons instead of binary allow/deny actions.
+
+On the floating HUD, pending approvals show `Once`, `Always`, and `Deny` directly on the overlay card.
+
+### Process safety
+
+Every agent subprocess runs in its own Unix process group. Aborting a turn calls `kill_child_group` (`kill(-pid, 9)`) so orphaned background shells do not keep running, drains all pending confirms as `deny`, and reads `stderr` on a background thread so pipes cannot deadlock.
+
+## Saved permission rules
+
+Choosing **Allow always** saves a persistent wildcard rule to:
+
+```text
+~/.local/state/vayu/permission_rules.json
+```
+
+Rules match `(tool, target)` using zero-dependency `*` and `?` globs with `\` escapes. Evaluation is **last-match-wins**:
+
+```json
+[
+  { "tool": "bash", "target": "git status*", "allow": true },
+  { "tool": "bash", "target": "rm -rf *", "allow": false }
+]
+```
+
+Manage rules from **Settings → Safety → Saved permission rules** (Refresh / Remove) or via daemon RPC:
+
+```bash
+vayu daemon call list_permission_rules
+vayu daemon call delete_permission_rule --params '{"index":0}'
+```
+
+## Streaming footer & token counts
+
+While responding, the chat row displays a spinner, agent name, elapsed time, and a **Stop** button (`Working · codex · 1.4s`). After settling, the footer displays copy/quote actions, agent name, elapsed duration, and per-turn output tokens (`codex · 1.4s · 34 tok`). For Codex, Vayu reads `/tokenUsage/last` rather than cumulative `/tokenUsage/total`.
+
+Tool calls and thought blocks start collapsed behind a chevron disclosure showing the short tool label. Click a row to expand full arguments and output.

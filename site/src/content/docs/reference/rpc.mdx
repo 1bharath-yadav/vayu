@@ -1,0 +1,38 @@
+---
+title: Daemon RPC & security
+description: Unix socket and TCP RPC methods, authentication, allowlists, and process isolation.
+---
+
+Desktop RPC listens on `$XDG_RUNTIME_DIR/vayu.sock` (`0600`) on Linux and `$TMPDIR/vayu.sock` on Termux.
+
+TCP RPC (`vayu daemon start --tcp 127.0.0.1:7878`) uses newline-delimited JSON with bearer authentication (`VAYU_DAEMON_TOKEN` or `[daemon].auth_token`). Calling `vayu pair --remote` prints a single-use 6-digit pairing code exchanged through `pair_exchange`.
+
+## Security rules
+
+- Window management and raw desktop input RPC calls reject TCP requests with `forbidden_tcp`.
+- `prompt` over TCP requires `--allow-prompt` or a valid bearer token.
+- `run_command` in Live Reflex sessions runs vetted read-only commands without shell expansion and blocks traversal and credential paths. Everything else prompts for confirmation.
+- Artifacts execute actions strictly via parameterized `argv[]` and validate `..` traversal.
+
+## Key RPC methods
+
+| Group | Methods |
+| --- | --- |
+| Core & auth | `ping`, `state`, `pair_code`, `pair_exchange`, `set_daemon_auth`, `resume_from_seq`, `server_status`, `server_nodes` |
+| HUD & voice | `listen`, `stop`, `hide`, `show`, `toggle_hud`, `abort`, `interrupt`, `steer`, `cancel_grace` |
+| Permissions | `confirm_reply`, `list_permission_rules`, `delete_permission_rule`, `safety_status`, `safety_check` |
+| Agents & models | `get_agent_config`, `set_agent_config`, `list_agent_models`, `agent_login` |
+| Sessions | `get_history`, `list_sessions`, `switch_session`, `delete_session`, `rename_session`, `pin_session`, `update_session_memory`, `search_sessions`, `export_session`, `reset_session` |
+| Projects & skills | `list_projects`, `get_project`, `create_project`, `update_project`, `delete_project`, `list_skills`, `toggle_skill`, `install_skill`, `delete_skill` |
+| Swarm & Dots | `swarm`, `swarm_link`, `get_swarm_config`, `set_swarm_config`, `list_dots`, `get_dot`, `create_dot`, `update_dot` |
+| Catalog & system | `get_catalog`, `install_catalog_item`, `self_update`, `get_system_info`, `check_readiness`, `get_app_config`, `set_app_config`, `get_autostart`, `set_autostart`, `export_config` |
+| Artifacts & jobs | `list_artifacts`, `get_artifact`, `install_artifact`, `discover_artifacts`, `install_discovered_artifact`, `delete_artifact`, `save_artifact_preset`, `delete_artifact_preset`, `install_artifact_dep`, `artifact_storage`, `clean_artifact_storage`, `list_jobs`, `get_job`, `cancel_job` |
+| Live & overlay | `live_status`, `live_stop`, `live_camera`, `live_push_frame`, `live_send_file`, `get_live_config`, `set_live_config`, `set_api_key`, `draw`, `clear_overlay`, `overlay_status`, `overlay_suspended`, `resume_overlay` |
+| Attachments | `stage_attachment`, `list_files`, `windows` |
+
+Test any method from the shell:
+
+```bash
+vayu daemon call ping
+vayu daemon call list_agent_models --params '{"agent":"codex"}'
+```

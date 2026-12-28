@@ -1,0 +1,107 @@
+---
+title: Artifacts & bundles
+description: Package real CLI workflows as shareable JSON/HTML bundles executed via parameterized argv[].
+---
+
+Vayu Artifacts wrap local CLI tools (Linux, Windows, or Termux) inside a shareable directory:
+
+- **`artifact.json`** (required, max 128 KB): manifest, concepts, presets, parameterized `argv[]` actions, declared install scripts, optional `share_accept` MIME globs, and `platforms`.
+- **`ui.html`** + optional assets (max 512 KB per asset, 2 MB served): served identically to Android System WebView and Chrome via the loopback HTTP+SSE server on `127.0.0.1:7881`.
+
+Storage paths:
+
+- Installed bundles: `~/.local/state/vayu/artifacts/<id>/`
+- Saved custom presets: `~/.local/state/vayu/artifacts/presets/<id>.json`
+- Job history (last 20): `~/.local/state/vayu/artifacts/jobs.json`
+- Android shared inbox: `/storage/emulated/0/Download/Vayu/shared/`
+
+## Security contract
+
+- Actions execute strictly via parameterized `argv[]`, never `/bin/sh -c`.
+- Every executable referenced by an action must appear in `requires.bins`.
+- Install scripts live inside the artifact manifest (`requires.install_cmd` / `requires.install_cmds`). Clicking **Install** runs only the declared script through `install_artifact_dep`.
+- `file`, `folder`, `project`, and `output_dir` reject `..` traversal.
+- `package` and `service` fields accept only `[A-Za-z0-9-_+.]`.
+- Multi-asset serving (`GET /a/<id>/<asset>`) enforces canonical directory containment, a MIME allowlist, and `X-Content-Type-Options: nosniff`.
+
+## Built-in artifacts
+
+| ID | Category | Highlights |
+| --- | --- | --- |
+| `termux-home` | System | Real `uname -r`, RAM/disk meters, IPs, ports, `runit` services, backup/restore, storage cleanup. |
+| `ffmpeg-studio` | Media | 6 concepts × 4 presets, `share_accept: video/*, audio/*`. |
+| `audio-cleaner` | Media | GTCRN `sherpa-onnx` speech denoiser + FFmpeg, `share_accept: audio/*`. |
+| `yt-dlp-grab` | Media | Live format picker, M4A audio extract, `bv*+ba/b` default, `share_accept: text/plain`. |
+| `pocket-projects` | Dev | Git inspect + `cargo check` / `cargo test`. |
+| `sherpa-onnx-studio` | Inference | Parakeet/Whisper STT, Kokoro-82M (54 voices), Piper TTS, Silero VAD, model import. |
+| `ollama-studio` | Inference | STT/TTS with live `/api/show` voices (39 on `lfm3-omni:latest`), inspect, GGUF/Modelfile import. |
+| `whisper-cpp-studio` | Inference | Transcribe audio and import GGML `.bin` models. |
+
+## Manifest shape
+
+Supported field kinds: `file`, `folder`, `project`, `text`, `number`, `select`, `toggle`, `extra_flags`.
+
+Supported progress parsers: `lines`, `ffmpeg`, `yt-dlp`, `json` (untruncated stdout up to 256 KB; stderr separated into `stderr_logs[]`).
+
+Batch rename tokens: `{name}`, `{stem}`, `{preset}`, `{index}` (`001`..), `{ext}`.
+
+```json
+{
+  "id": "my-tool",
+  "name": "My Tool",
+  "description": "One-line summary.",
+  "category": "Media",
+  "platforms": ["linux", "windows", "android"],
+  "share_accept": ["video/*"],
+  "requires": {
+    "bins": ["ffmpeg"],
+    "install_cmds": { "ffmpeg": "pkg install -y ffmpeg" }
+  },
+  "fields": [
+    { "id": "input", "label": "Input file", "kind": "file", "group": "core", "required": true },
+    { "id": "crf", "label": "CRF", "kind": "number", "flag": "-crf", "group": "core", "min": 0, "max": 51 }
+  ],
+  "actions": [
+    {
+      "id": "encode-mp4",
+      "label": "Render MP4",
+      "bin": "ffmpeg",
+      "args": ["-y", "-i", "{input}", "{flags}", "-progress", "pipe:1", "{output}"],
+      "progress": "ffmpeg",
+      "output_ext": "mp4"
+    }
+  ],
+  "concepts": [
+    {
+      "id": "transcode",
+      "label": "Transcode",
+      "description": "Codecs, CRF, bitrate caps",
+      "actions": ["encode-mp4"],
+      "fields": ["input", "crf"],
+      "presets": [
+        { "id": "web-mp4", "label": "Web MP4", "description": "Balanced H.264", "action": "encode-mp4", "values": { "crf": "23" } }
+      ]
+    }
+  ],
+  "has_html": false
+}
+```
+
+## `window.vayu` JS bridge
+
+HTML artifacts call the same loopback API in Android WebView and Chrome:
+
+```js
+const info = await window.vayu.artifact();
+const job = await window.vayu.invoke('encode-mp4', { crf: 23 }, {
+  concept_id: 'transcode',
+  inputs: ['/sdcard/Download/in.mp4'],
+  output_dir: '/sdcard/Download/out',
+  rename_template: '{stem}-{preset}.{ext}',
+});
+const es = window.vayu.streamJob(job.id, ({ job }) => console.log(job.progress));
+```
+
+Android-only helpers (`pickFile`, `openFile`, `shareFile`) are safe no-ops in desktop browsers.
+
+See the full HTTP endpoint table in `docs/artifacts.md` inside the repository.

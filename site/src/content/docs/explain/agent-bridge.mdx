@@ -1,0 +1,28 @@
+---
+title: Agent bridge design
+description: Why Vayu uses native stdio adapters and ConfirmBroker instead of a separate Node/TS bridge server.
+---
+
+Vayu connects directly to coding agent CLIs over native stdio pipes (`codex app-server`, `opencode acp`, `omp acp`, `agy acp`, `claude` `stream-json`). All adapters normalize events into `AgentEvent` and route approvals through one `ConfirmBroker` on the daemon.
+
+## Why native stdio over an external server
+
+- Zero extra Node/TS bridge process running alongside the Rust daemon.
+- Single auth boundary across Unix socket and TCP RPC (OpenCode-style bearer token).
+- Process-group cleanup (`kill(-pid, 9)`) and background `stderr` draining live once in `cli/agent_stream.rs`.
+- Reconnect replay uses the daemon's `event_ring` + `resume_from_seq`.
+
+## Current bridge status
+
+| Capability | Status |
+| --- | --- |
+| Session persistence & resume | Built (`sessions/*.json`) |
+| Structured elicitation (`kind: "question"`) | Built (chat UI + HUD + Codex `requestUserInput`) |
+| Reconnect & replay | Built (`event_ring` + `resume_from_seq`) |
+| Approval concurrency | Built (`ConfirmBroker` first-writer-wins + TTL) |
+| Persistent `allow_always` rules | Built (`permission_rules.json` glob store + Settings → Safety UI) |
+| Crash / orphan cleanup | Built (`configure_process_group`, `kill_child_group`, `drain_stderr_bg`) |
+| Mid-turn steering (`turn/steer`) | Planned |
+| Live file diffs & undo | Planned |
+
+See the full 18-gap comparison against `opencode serve` and ACP v1/v2 in `docs/agent-bridge.md`.

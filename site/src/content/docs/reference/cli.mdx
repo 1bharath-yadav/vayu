@@ -1,0 +1,156 @@
+---
+title: CLI reference
+description: Every vayu subcommand, flag, output format, and exit code.
+---
+
+Running `vayu` with no arguments prints a compact live dashboard (`bin`, `platform`, `daemon`, `swarm`, `voice`, and next-step hints).
+
+## Output contract
+
+- Default stdout is compact **TOON** text. Pass the global `--json` flag anywhere for machine-readable JSON.
+- Exit codes: `0` success (including idempotent no-ops), `1` runtime error, `2` usage/flag error.
+
+## Status, pairing & windows
+
+```bash
+vayu status
+vayu pair [--remote]
+vayu windows [--fields id,app,title,ws,focused] [--limit 100]
+vayu workspace active | switch <target>
+vayu window focus <id> | close <id> | move <id> <workspace> [--follow]
+```
+
+## Observation (`observe`)
+
+```bash
+vayu observe \
+  [--target screen|window:<id>] \
+  [--cell A1..H8] \
+  [--region A1:C4] \
+  [--find <substring>] \
+  [--fields id,label,cell,neighbor] \
+  [--limit 60] \
+  [--dhash] \
+  [--ascii] \
+  [--deep] \
+  [--wait-text <text> --timeout-ms 5000] \
+  [--raw] \
+  [--no-ax] \
+  [--save out.png]
+```
+
+- `--deep` runs local VLM grounding (`llama-mtmd-cli` + `mmproj*.gguf`) when installed.
+- `--no-ax` skips the Android/Windows accessibility tree fast path and forces vision/OCR only.
+
+## Input & canvas (`act`, `draw`)
+
+```bash
+vayu act click <x> <y> [--button left|right|middle] [--clicks 1] [--yes]
+vayu act dblclick <x> <y> [--button left|right|middle] [--yes]
+vayu act drag <x1> <y1> <x2> <y2> [--yes]
+vayu act scroll <x> <y> --dx 0 --dy -3
+vayu act type "<text>" [--yes]
+vayu act press <key> [--yes]
+vayu act combo <mod+key> [--yes]
+vayu act paste "<text>" [--yes]
+vayu act click-text "<label>" [--button left|right|middle] [--yes]
+vayu act run --file macro.json | --stdin
+```
+
+Direct-canvas Minimum Jerk strokes:
+
+```bash
+vayu act draw <rect|circle|ellipse|arc|poly|line|arrow|polyline|pen|bezier> \
+  [--x 200 --y 200 --w 160 --h 120 --x2 X2 --y2 Y2 --sides 5 --start-deg 0 --end-deg 180 --points JSON --speed balanced] [--yes]
+
+vayu act handwrite "<text>" [--x 120 --y 200 --w 480 --h 120 --style neat|tech|script --align left|center|right --speed balanced --seed 42] [--yes]
+
+vayu act math "<latex>" [--x 120 --y 200 --w 480 --h 160 --style tech|neat|script --align center --speed balanced] [--yes]
+```
+
+Click-through overlay annotations (normalized `[0..1000]`):
+
+```bash
+vayu draw <box|circle|arrow|underline|text|badge|pointer> \
+  [--x 100 --y 100 --w 200 --h 80 --label "" --color "#D97757" --id ID --ttl-ms 5000]
+vayu draw --clear [--id ID]
+```
+
+## Agents, projects & skills
+
+```bash
+vayu ask "<prompt>" [--agent codex|claude|opencode|omp|agy] [--project <id>] [--timeout 120]
+
+vayu project list
+vayu project get <id>
+vayu project create --name <name> [--cwd <dir>] [--instructions <text>] [--agent <agent>]
+vayu project update <id> [--name N] [--cwd D] [--instructions T] [--agent A]
+vayu project delete <id>
+
+vayu skills list
+vayu skills enable <id>
+vayu skills disable <id>
+vayu skills add --name <name> --file SKILL.md [--description <text>]
+vayu skills remove <id>
+```
+
+## Swarm, Dots & server
+
+```bash
+vayu swarm server [--ensure]
+vayu swarm ls [--fields id,agent,status,stalled]
+vayu swarm spawn <id> --task "<desc>" [--agent <agent>] [--repo .]
+vayu swarm peek <id> [--lines 40] [--full]
+vayu swarm send <id> "<text>"
+vayu swarm keys <id> <keys>
+vayu swarm wait <id> [--timeout 60]
+vayu swarm view <id> <name> [title] [body] [--clear]
+vayu swarm stop <id> [--force]
+vayu swarm link <from> <to>
+
+vayu dot ls [--fields ...]
+vayu dot create --id <id> [--name N] [--role R] [--agent A] [--project P...] [--skill S...]
+vayu dot show <id>
+vayu dot delete <id>
+vayu dot bind <id> <project>
+vayu dot unbind <id> <project>
+vayu dot mem ls <id> [--query Q] [--pinned] [--limit 20] [--full]
+vayu dot mem add <id> --text "<text>" [--kind fact] [--source manual] [--pin]
+vayu dot mem forget <id> <mem_id>
+vayu dot mem rebuild <id>
+
+vayu server init | status | nodes | serve-hint
+```
+
+## Voice, Live & routing
+
+```bash
+vayu voice status
+vayu voice filter "<text>"
+vayu voice stt [file] [--provider auto|whisper|sarvam]
+vayu voice tts "<text>" --out <path>
+
+vayu live start | stop | status
+vayu route status
+vayu route set [--mic-target firstmate] [--grace-ms 1800] [--speak-reply true|false]
+```
+
+## Daemon, HUD, safety & setup
+
+```bash
+vayu daemon start [--tcp 127.0.0.1:7878] [--allow-prompt]
+vayu daemon stop | status | abort | interrupt
+vayu daemon steer "<note>"
+vayu daemon call <method> [--params '{}']
+
+vayu hud status | show | hide | toggle | listen | stop
+vayu safety status | rules
+vayu safety check [--app X] [--title T] [--cmd Y] [--text Z]
+vayu audit [tail|compile] [--limit 20]
+
+vayu config path | show | init [--force]
+vayu warm
+vayu stream
+vayu setup [hooks] [--claude] [--codex] [--opencode] [--systemd] [--hypr] [--models] [--check]
+vayu skill [--check SKILL.md]
+```

@@ -33,7 +33,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
 
 ## App Surfaces, Artifacts & Workspace Matrix
 
-Every daemon shares the same core RPC surface (see `BUBBLE_ALLOWLIST_METHODS` in `platform/android.rs`, `cli/daemon.rs`, and [artifacts.md](artifacts.md)); UI surfaces differ by platform:
+Every daemon shares the same core RPC surface using OpenCode's single-auth model (optional server password / bearer token checked in `cli/daemon.rs`; once authenticated, or in open mode with a startup warning, every RPC is available over Unix socket and TCP; see [artifacts.md](artifacts.md)). UI surfaces differ by platform:
 
 | Feature / Subsystem | Linux (CLI + `vayu-ui`) | Windows (CLI) | Android / Termux (CLI + APK `dev.vayu.bubble`) |
 | --- | :---: | :---: | :---: |

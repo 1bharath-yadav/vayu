@@ -1,0 +1,50 @@
+---
+title: Desktop app & overlay HUD
+description: Run vayu-ui on Linux, switch themes, manage the close-to-tray HUD, and take headless snapshots.
+---
+
+`vayu-ui` is the desktop application and floating overlay HUD built on [anomalyco/rune](https://github.com/anomalyco/rune). It compiles from the same `ui/` crate as the Android library (`libvayu_ui.so`) and talks to the `vayu` daemon over Unix socket or TCP RPC.
+
+## Run modes
+
+| Command | Behavior |
+| --- | --- |
+| `vayu-ui` | Main desktop window (`1180×780`), floating overlay HUD, and system tray (`StatusNotifierItem`). |
+| `vayu-ui --hud-only` | Windowless accessory mode with only the floating orb overlay and tray lifecycle. |
+| `vayu-ui --no-hud` | Main desktop window without attaching the floating overlay. |
+| `vayu-ui --tab <name> --snap out.png` | Headless PNG render of a view (used for UI verification). |
+| `vayu-ui --theme <black\|white\|system>` | Override the active theme at startup. |
+
+Closing the main window hides to the system tray instead of killing the overlay. Use the tray **Quit** action to exit cleanly.
+
+## Views
+
+- **Chat / Swarm**: toggle in the top bar between streamed agent chat (collapsible tool and thought disclosures, settled footer with model, elapsed time, and output tokens) and the live swarm graph with lightning communication pulses.
+- **Projects**: create, edit, and delete saved projects (`cwd`, instructions, default agent) with linked chat sessions.
+- **Plugins & Skills**: enable or disable built-in primary skills (`vayu-linux`, `vayu-windows`, `vayu-android`), upload local `SKILL.md` files, or remove on-demand skills.
+- **Artifacts**: browse built-in and installed artifacts, open concepts and presets, preview commands, inspect dependencies, and run batch jobs with rename templates.
+- **Settings**: organized into `Setup`, `Device`, `Agents`, `Swarm`, `Voice`, `Live`, `Safety`, `API Keys`, `Readiness`, `Shortcuts`, and `About`.
+
+## Themes
+
+Select **System**, **Black** (warm charcoal `#111111` / `#20201F`), or **White** (warm alabaster `#F7F5F0` / `#FFFFFF`) with terracotta accent `#D97757`. Preferences persist in `UiPrefs`.
+
+## Floating HUD behavior
+
+- Uses `OverlayInput::Regions` so transparent padding around the orb stays click-through.
+- Drag the orb to any screen edge or corner; `(hud_x, hud_y)` persists between runs.
+- Text pills open based on quadrant (top-center opens below, top-right opens down-left, bottom-left opens up-right).
+- Voice waveform capsules track live mic RMS levels via `HudEvent::Level`.
+- Pending agent approvals render directly on the HUD with `Once`, `Always`, and `Deny` buttons (plus multi-choice option buttons for structured questions).
+
+## Headless verification flags
+
+Pass `--snap <out.png>` with any demo tab name:
+
+`chat`, `projects`, `plugins`, `artifacts`, `settings-about`, `settings-safety`, `settings-readiness`, `settings-apikeys`, `settings-shortcuts`, `settings-voice`, `settings-live`, `settings-agents`, `settings-swarm`, `settings-device`, `settings-setup`.
+
+```bash
+vayu-ui --tab settings-safety --theme black --snap /tmp/safety.png
+vayu-ui --hud-only --snap /tmp/hud.png
+vayu-ui --annotate-demo --snap /tmp/annotate.png
+```

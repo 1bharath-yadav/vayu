@@ -1,0 +1,199 @@
+/* Vayu Starlight theme — mirrors ui/theme.rs (warm charcoal dark, warm alabaster light, #D97757 accent). */
+
+:root {
+  --sl-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", sans-serif;
+  --sl-font-mono: "JetBrains Mono", "Berkeley Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Accent (terracotta from Vayu UI) */
+  --sl-color-accent-low: #3a1f16;
+  --sl-color-accent: #d97757;
+  --sl-color-accent-high: #f2b7a1;
+
+  /* Dark palette (#111111 / #20201F / #262626 / #2F2F2F / #ECECE9 / #9A9A95) */
+  --sl-color-white: #faf9f5;
+  --sl-color-gray-1: #ecece9;
+  --sl-color-gray-2: #c9c8c2;
+  --sl-color-gray-3: #9a9a95;
+  --sl-color-gray-4: #5a5a56;
+  --sl-color-gray-5: #2f2f2f;
+  --sl-color-gray-6: #20201f;
+  --sl-color-black: #111111;
+
+  --sl-color-bg: #111111;
+  --sl-color-bg-nav: #161615;
+  --sl-color-bg-sidebar: #141413;
+  --sl-color-bg-inline-code: #262626;
+  --sl-color-hairline: #2f2f2f;
+  --sl-color-hairline-light: #262626;
+  --sl-color-hairline-shade: #2f2f2f;
+
+  --sl-content-width: 50rem;
+  --sl-sidebar-width: 17.5rem;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #f7e4dc;
+  --sl-color-accent: #b85333;
+  --sl-color-accent-high: #6f2d19;
+
+  /* Light palette (#F7F5F0 / #EDEAE2 / #FFFFFF / #D8D3C7 / #1C1B18 / #66635C) */
+  --sl-color-white: #141413;
+  --sl-color-gray-1: #1c1b18;
+  --sl-color-gray-2: #3d3b36;
+  --sl-color-gray-3: #66635c;
+  --sl-color-gray-4: #8f8a7f;
+  --sl-color-gray-5: #d8d3c7;
+  --sl-color-gray-6: #edeae2;
+  --sl-color-gray-7: #f7f5f0;
+  --sl-color-black: #ffffff;
+
+  --sl-color-bg: #f7f5f0;
+  --sl-color-bg-nav: #edeae2;
+  --sl-color-bg-sidebar: #f2efe8;
+  --sl-color-bg-inline-code: #e7e3da;
+  --sl-color-hairline: #d8d3c7;
+  --sl-color-hairline-light: #e2ddd2;
+  --sl-color-hairline-shade: #d8d3c7;
+}
+
+/* Crisp header and sidebar */
+header.header {
+  border-bottom: 1px solid var(--sl-color-hairline);
+}
+
+.site-title {
+  gap: 0.55rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.site-title img {
+  height: 1.5rem;
+  width: 1.5rem;
+}
+
+/* Clean splash hero */
+.hero {
+  padding-block: clamp(2.5rem, 6vw, 4.75rem);
+  gap: clamp(1.5rem, 4vw, 3rem);
+}
+
+.hero h1 {
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  line-height: 1.06;
+}
+
+.hero .tagline {
+  color: var(--sl-color-gray-3);
+  font-size: clamp(1rem, 1.8vw, 1.18rem);
+  max-width: 38rem;
+}
+
+.hero img {
+  filter: drop-shadow(0 12px 32px rgba(217, 119, 87, 0.16));
+}
+
+.action.primary {
+  background: var(--sl-color-accent);
+  border-color: var(--sl-color-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.action.primary:hover {
+  filter: brightness(1.08);
+}
+
+/* Cards & code blocks */
+.card {
+  background: var(--sl-color-gray-6);
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 0.875rem;
+  transition: border-color 140ms ease;
+}
+
+:root[data-theme="light"] .card {
+  background: #ffffff;
+}
+
+.card:hover {
+  border-color: var(--sl-color-accent);
+}
+
+.sl-link-card {
+  background: var(--sl-color-gray-6);
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 0.75rem;
+}
+
+:root[data-theme="light"] .sl-link-card {
+  background: #ffffff;
+}
+
+.sl-link-card:hover {
+  border-color: var(--sl-color-accent);
+}
+
+.expressive-code pre {
+  border: 1px solid var(--sl-color-hairline);
+  border-radius: 0.75rem;
+}
+
+/* Dense readable reference tables */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.sl-markdown-content th {
+  text-align: left;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--sl-color-gray-3);
+  border-bottom: 1px solid var(--sl-color-hairline);
+}
+
+.sl-markdown-content td {
+  border-bottom: 1px solid var(--sl-color-hairline-light);
+  vertical-align: top;
+}
+
+/* Compact home install strip */
+.vayu-install-strip {
+  margin-top: 0.5rem;
+  margin-bottom: 2rem;
+}
+
+.vayu-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0 2rem;
+}
+
+.vayu-metric {
+  border: 1px solid var(--sl-color-hairline);
+  background: var(--sl-color-gray-6);
+  border-radius: 0.75rem;
+  padding: 0.9rem 1rem;
+}
+
+:root[data-theme="light"] .vayu-metric {
+  background: #ffffff;
+}
+
+.vayu-metric strong {
+  display: block;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+  color: var(--sl-color-white);
+}
+
+.vayu-metric span {
+  font-size: 0.82rem;
+  color: var(--sl-color-gray-3);
+}

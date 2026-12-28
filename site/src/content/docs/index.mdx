@@ -1,0 +1,98 @@
+---
+title: Vayu
+description: Cross-platform Rust automation CLI, daemon, and Rune UI for Linux, Windows, and Android.
+template: splash
+hero:
+  title: Control Linux, Windows, and Android from one Rust binary.
+  tagline: Grounded screen capture, safety-gated input, coding agent swarms, live permissions, voice STT/TTS, and shareable Termux/desktop artifacts. Compact TOON output by default, JSON on demand.
+  image:
+    file: ../../assets/vayu.svg
+    alt: Vayu Chakra emblem
+  actions:
+    - text: Get started
+      link: /vayu/start/install/
+      icon: right-arrow
+      variant: primary
+    - text: CLI reference
+      link: /vayu/reference/cli/
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/1bharath-yadav/vayu
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+
+<div class="vayu-install-strip">
+  <Tabs>
+    <TabItem label="Linux / Termux">
+      ```bash
+      curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+      ```
+    </TabItem>
+    <TabItem label="Windows (PowerShell)">
+      ```powershell
+      irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
+      ```
+    </TabItem>
+    <TabItem label="Arch Linux (AUR)">
+      ```bash
+      git clone https://github.com/1bharath-yadav/vayu.git
+      cd vayu/packaging/vayu-bin
+      makepkg -si
+      ```
+    </TabItem>
+    <TabItem label="From source">
+      ```bash
+      cargo build --release -p vayu-cli --features live-ws
+      cargo build --release --manifest-path ui/Cargo.toml
+      ```
+    </TabItem>
+  </Tabs>
+</div>
+
+<div class="vayu-metrics">
+  <div class="vayu-metric">
+    <strong>~10 MB RSS</strong>
+    <span>Idle daemon memory on Linux x86_64</span>
+  </div>
+  <div class="vayu-metric">
+    <strong>~41 MB RSS</strong>
+    <span>Idle Rune desktop app (`vayu-ui`)</span>
+  </div>
+  <div class="vayu-metric">
+    <strong>~11 MB APK</strong>
+    <span>Zero-Gradle Android Rune build</span>
+  </div>
+  <div class="vayu-metric">
+    <strong>v0.5.9</strong>
+    <span>Linux, Windows CLI, Termux bionic, APK</span>
+  </div>
+</div>
+
+<CardGrid>
+  <Card title="Grounded observation & input" icon="laptop">
+    Captures screens with `grim`, GDI, or Android `screencap`. Pairs accessibility trees with Tesseract OCR and `A1..H8` grid cells. Clicks text by label or runs normalized JSON batch macros.
+  </Card>
+  <Card title="Agents & live permissions" icon="approve-check">
+    Streams `codex`, `claude`, `opencode`, `omp`, and `agy` over native stdio bridges. Routes command approvals and multi-choice questions to the chat dock and floating HUD with persistent glob rules.
+  </Card>
+  <Card title="Swarm & Dots" icon="puzzle">
+    Spawns coding agent workers in isolated Git worktrees via `herdr` or `tmux`. Tracks stall states, emits HUD lightning pulses, and stores scrubbed memories per Dot.
+  </Card>
+  <Card title="Voice & Live Reflex" icon="microphone">
+    Runs offline STT/TTS/VAD through `sherpa-onnx`, native Ollama audio discovery, or Sarvam AI cloud Indic speech. Supports bidirectional Gemini Live WebSocket sessions (`--features live-ws`).
+  </Card>
+</CardGrid>
+
+## Jump to a section
+
+<CardGrid>
+  <LinkCard title="Install & Update" description="Prebuilt binaries, mise, AUR vayu-bin, Termux bionic, and source builds." href="/vayu/start/install/" />
+  <LinkCard title="Quick start" description="Verify setup, run the daemon, observe a screen, and ask an agent." href="/vayu/start/quickstart/" />
+  <LinkCard title="Desktop app & HUD" description="Rune UI tabs, themes, close-to-tray lifecycle, and headless snaps." href="/vayu/guides/desktop-app/" />
+  <LinkCard title="Android & Termux" description="APK install, Self-ADB pairing, runit service, and Unicode paste." href="/vayu/guides/android-termux/" />
+  <LinkCard title="Agents & live permissions" description="Model discovery, approval dock, and permission_rules.json globs." href="/vayu/guides/agents-permissions/" />
+  <LinkCard title="CLI reference" description="All subcommands, flags, TOON/JSON modes, and exit codes." href="/vayu/reference/cli/" />
+</CardGrid>

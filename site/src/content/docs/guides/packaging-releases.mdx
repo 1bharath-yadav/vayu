@@ -1,0 +1,53 @@
+---
+title: Releases & packaging
+description: Release assets produced by GitHub Actions, AUR PKGBUILD, .deb packages, Termux bionic cross-builds, and docs deployment.
+---
+
+Tagging `v*` triggers `.github/workflows/release.yml`, which compiles every binary with `--features live-ws`, publishes artifacts to GitHub Releases, and generates `SHA256SUMS.txt` and `B2SUMS.txt`.
+
+## Release assets (`v0.5.9`)
+
+| Asset | Platform | Contents |
+| --- | --- | --- |
+| `vayu-0.5.9-x86_64-unknown-linux-gnu.tar.gz` | Linux `x86_64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
+| `vayu_0.5.9_amd64.deb` | Debian/Ubuntu `amd64` | Installs binaries, user unit, desktop entry, hicolor icons |
+| `vayu-0.5.9-aarch64-unknown-linux-gnu.tar.gz` | Linux `aarch64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
+| `vayu_0.5.9_arm64.deb` | Debian/Ubuntu `arm64` | Installs binaries, user unit, desktop entry, hicolor icons |
+| `vayu-0.5.9-aarch64-linux-android.tar.gz` | Termux bionic `arm64` | Standalone `vayu` CLI/daemon (API 26, no `glibc-runner`) |
+| `vayu-0.5.9-x86_64-pc-windows-msvc.zip` | Windows `x86_64` | `vayu.exe` CLI/daemon |
+| `vayu-0.5.9-android.apk` | Android `arm64-v8a` | Zero-Gradle Rune APK (`dev.vayu.bubble`, `< 15 MiB` gate) |
+| `SHA256SUMS.txt`, `B2SUMS.txt` | All | Checksums for all release assets |
+
+## CI checks (`.github/workflows/ci.yml`)
+
+Every push and PR to `main` runs three jobs:
+
+1. **Backend tests & Windows cross-check**: enforces max file depth `<= 3` (excluding `mobile/` and `site/`), runs `bash -n ops/*.sh mobile/build.sh`, validates `ops/models.json` with `jq`, executes `cargo test --workspace`, checks `--features live-ws`, runs `vayu skill --check SKILL.md`, and cross-checks `x86_64-pc-windows-gnu`.
+2. **Rune UI overlay check (Linux)**: `cargo check --manifest-path ui/Cargo.toml`.
+3. **Android APK build check**: builds `mobile/build.sh --mode rune --abi arm64-v8a`, verifies APK size is under `15 MiB`, confirms `libvayu_ui.so` uses `ZIP_DEFLATED`, and verifies `extractNativeLibs=true`.
+
+## Arch Linux AUR (`packaging/vayu-bin`)
+
+`packaging/vayu-bin/PKGBUILD` downloads the Linux `.tar.gz` release, verifies `b2sums_x86_64` / `b2sums_aarch64`, and installs:
+
+- `/usr/bin/vayu` and `/usr/bin/vayu-ui`
+- `/usr/lib/systemd/user/vayu.service`
+- `/usr/share/applications/vayu-ui.desktop`
+- `/usr/share/icons/hicolor/{scalable,16..512}/apps/vayu.*`
+
+`vayu-bin.install` enables and restarts `vayu.service` on install/upgrade and disables it on removal when a user D-Bus socket is available.
+
+## GitHub Pages docs (`.github/workflows/docs.yml`)
+
+Changes under `site/**`, `README.md`, or `.github/workflows/docs.yml` build the Starlight site with `npm ci && npm run build` and deploy `site/dist` to GitHub Pages.
+
+On a new repository, enable it once under **GitHub → Settings → Pages → Source: GitHub Actions**.
+
+Local preview:
+
+```bash
+cd site
+npm ci
+npm run dev      # http://localhost:4321/vayu/
+npm run build    # outputs site/dist/
+```

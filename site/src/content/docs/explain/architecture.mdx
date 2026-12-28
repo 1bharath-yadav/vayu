@@ -1,0 +1,32 @@
+---
+title: Architecture
+description: Flat depth <= 3 Rust workspace layout, unified daemon bus, and shared Rune UI.
+---
+
+Vayu keeps one Rust backend with compile-time-gated platform adapters (`PlatformBackend`) and zero Python runtime requirement.
+
+## Repository layout (`depth <= 3`)
+
+Every tracked backend file sits at most three levels below the repo root (`crates/<name>/src/lib.rs` is avoided in favor of flat `lib.rs` / `main.rs` entry points). CI enforces this rule automatically (excluding `mobile/` and `site/`).
+
+| Path | Responsibility |
+| --- | --- |
+| `core/` | Config (`~/.config/vayu/config.toml`), TOON/JSON output, safety policy, voice FSM, RPC protocol, cursor geometry, secret scrubbing. |
+| `platform/` | Adapters for Linux (Hyprland IPC, Wayland, X11), Windows (`windows-sys`), and Android (ADB, Shizuku `rish`, `su`). |
+| `perception/` | FNV-1a tile diffing, dHash, `A1..H8` ASCII layout maps, `0..1000` coordinate grid overlay, OCR/VLM adapters, AX fusion. |
+| `voice/` | `sherpa-onnx`, Ollama audio, Sarvam REST via `curl`, Unicode/Indic TTS text filtering. |
+| `live/` | Gemini Live WebSocket client behind `--features live-ws` (excluded from default workspace). |
+| `swarm/` | Atomic `swarm.json` registry, `herdr` (protocol 22) and `tmux` backends, Git/`treehouse` worktrees. |
+| `cli/` | `vayu` binary, unified daemon hub, `ConfirmBroker`, `agent_permissions.rs`, `agent_models.rs`, Dots memory, artifact HTTP+SSE server. |
+| `ui/` | Shared `anomalyco/rune` UI compiled as desktop `vayu-ui` (with `StatusNotifierItem` tray) and Android `libvayu_ui.so`. |
+| `mobile/` | Zero-Gradle Kotlin APK host (`dev.vayu.bubble`) providing bubble overlay, STT/TTS, QR scanner, WebView, and fast AX service. |
+| `ops/` | Cross-platform installers (`install.sh`, `install-linux.sh`, `install-termux.sh`, `install-windows.ps1`) and `models.json`. |
+| `packaging/` | AUR `vayu-bin/PKGBUILD`, `vayu.service`, `vayu-ui.desktop`, and icons. |
+| `benchmarks/` | Latency, perception, and voice benchmarks. |
+
+## Build & dependency choices
+
+- **Zero C TLS crates:** Local audio endpoints use stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS requests invoke `curl`.
+- **Lean Tokio features:** Cherry-picked (`rt`, `rt-multi-thread`, `net`, `io-util`, `time`, `process`, `macros`, `sync`, `signal`) instead of `full`.
+- **Pure Rust Hyprland IPC:** Uses `UnixStream` + `serde_json` (~60 LOC), keeping the entire codebase MIT-licensed.
+- **Separated `ui/` crate:** Excluded from the root workspace so `cargo test --workspace` finishes in seconds without Wayland/Vulkan headers.

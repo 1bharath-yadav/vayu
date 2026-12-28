@@ -1,0 +1,176 @@
+---
+title: Config reference
+description: Every section and default value in ~/.config/vayu/config.toml plus VAYU_* environment overrides.
+---
+
+Default path: `~/.config/vayu/config.toml` (or `$XDG_CONFIG_HOME/vayu/config.toml`, `%APPDATA%\vayu\config.toml` on Windows). Manage it with `vayu config path`, `vayu config show` (redacts secrets), and `vayu config init [--force]`.
+
+## Core sections
+
+```toml
+[gate]
+mode = "smart"
+patterns = ["delete", "remove", "send", "submit", "publish", "purchase", "sudo", "rm -rf"]
+allow_apps = []
+deny_apps = ["1password", "bitwarden", "keepassxc", "pinentry"]
+deny_titles = ["pinentry", "unlock keyring", "polkit", "password"]
+deny_titles_browser = ["sign in", "log in", "two-factor", "checkout", "bank"]
+strict_exit = false
+prompt_timeout_sec = 30
+
+[execution]
+action_speed = "fast"
+
+[observe]
+full_screen = false
+
+[warm]
+omp = "warm"          # warm | lazy | off
+codex = "lazy"
+opencode = "off"
+claude = "off"
+ptts = "lazy"
+perception = "warm"
+
+[lease]
+ttl_sec = 900
+min_mem_mb = 2048
+
+[hud]
+emblem_size = 56
+
+[stream]
+enabled = true
+fps = 2.0
+max_keyframes = 60
+ttl_sec = 30
+max_memory_mb = 16
+post_turn_tail_sec = 8
+history_scale = "960x540"
+history_format = "jpeg"
+history_quality = 78
+strip_grid = "2x2"
+min_diff_tiles = 1
+```
+
+## Swarm & server
+
+```toml
+[swarm]
+backend = "auto"                  # auto | herdr | tmux
+default_agent = "omp"
+worktree_tool = "auto"            # auto | git | treehouse
+role = "firstmate"                # solo | captain | firstmate
+default_delivery_mode = "direct-PR" # direct-PR | local-only | no-mistakes
+default_yolo = false
+branch_prefix = "fm/"
+calm = false
+calm_ship = "boat"                # boat | spaceship
+supervision_model = ""
+supervision_effort = ""
+fast_wake = true
+wait_no_turns = true
+orphan_terminal_alarms = true
+progress_sweep_sec = 120
+max_workers = 3
+min_avail_gb = 2
+min_disk_gb = 10
+stall_sec = 300
+startup_memory_budget = 7500
+preferred_provider = ""
+shared_quota = false
+dispatch_rules = []
+default_profiles = []
+
+[daemon]
+tcp_bind = ""
+auth_token = ""
+lease_ttl_sec = 900
+allow_tcp_prompt = false
+
+[server]
+bind_addr = "127.0.0.1:7878"
+unix_socket_path = ""
+allowed_tailscale_users = []
+allowed_tailscale_caps = ["vayu/admin", "vayu/actuate", "vayu/read"]
+confirm_ttl_sec = 60
+event_ring_size = 512
+ws_ping_sec = 18
+
+[route]
+mic_target = "firstmate"
+mic_grace_ms = 1800
+mic_speak_reply = true
+live_strict_fail_loud = true
+```
+
+## Voice, TTS & Live
+
+```toml
+[voice]
+default_backend = "omp"           # "codex" on Android
+fallback_backend = "omp"          # "codex" on Android
+model = ""
+tools = "bash"
+sandbox = "false"
+auto_approve = false
+duplex = true
+earcon = false
+audio_profile = ""
+vad = "auto"
+vad_start_prob = 0.62
+vad_end_prob = 0.35
+stt_provider = "sherpa-onnx"
+stt_language = "auto"
+transcript_wait_sec = 3.0
+sarvam_stt_model = "saaras:v4"
+sarvam_stt_mode = "codemix"
+sarvam_stt_language_code = "unknown"
+
+[tts]
+provider = "sherpa-onnx"
+host = "127.0.0.1"
+port = 8880
+voice = "default"
+sarvam_model = "bulbul:v4-flash"
+sarvam_language_code = "te-IN"
+sarvam_speaker = ""
+
+[live]
+enabled = false
+provider = "gemini"
+model = "gemini-4-live"
+thinking_level = "minimal"
+max_frame_edge = 1024
+jpeg_quality = 75
+default_ttl_ms = 5000
+post_action_delay_ms = 200
+proactive_video = false
+coordinate_grid = true
+duplex_mode = "half_duplex"
+```
+
+## Per-agent & per-app overrides
+
+`[agents.omp]`, `[agents.codex]`, `[agents.opencode]`, `[agents.claude]`, and `[agents.agy]` hold agent-specific flags (`model`, `effort`/`thinking`, `approval_policy`/`permission_mode`, `sandbox`, `extra_args`). These fields map directly to **Settings → Agents** in `vayu-ui` and the Android app.
+
+`[apps.<name>]` overrides `action_speed` and `instructions` for a specific application.
+
+## Environment overrides
+
+| Variable | Overrides |
+| --- | --- |
+| `VAYU_SWARM_BACKEND` | `swarm.backend` |
+| `VAYU_SWARM_AGENT` | `swarm.default_agent` |
+| `VAYU_SWARM_MAX_WORKERS` | `swarm.max_workers` (min `1`) |
+| `VAYU_STT_PROVIDER` | `voice.stt_provider` |
+| `VAYU_TRANSCRIPT_WAIT_SEC` | `voice.transcript_wait_sec` (clamped `0..15`) |
+| `VAYU_TTS_PROVIDER` | `tts.provider` |
+| `VAYU_ACTION_SPEED` | `execution.action_speed` |
+| `VAYU_DAEMON_TCP` | `daemon.tcp_bind` |
+| `VAYU_DAEMON_TOKEN` | `daemon.auth_token` |
+| `VAYU_ALLOW_TCP_PROMPT` | `daemon.allow_tcp_prompt` |
+| `VAYU_LIVE_ENABLED` | `live.enabled` |
+| `VAYU_LIVE_PROVIDER` | `live.provider` |
+| `VAYU_LIVE_MODEL` | `live.model` |
+| `VAYU_LIVE_PROACTIVE_VIDEO` | `live.proactive_video` |

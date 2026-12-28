@@ -1,0 +1,70 @@
+---
+title: Swarm & Dots
+description: Run coding agent workers in isolated Git worktrees and keep scoped, scrubbed memories per Dot.
+---
+
+Vayu's swarm subsystem adapts workflows from [Firstmate](https://github.com/kunchenguid/firstmate): an atomic worker registry (`~/.local/state/vayu/swarm.json`), persistent terminal panes, and isolated Git worktrees (or `treehouse` when `treehouse.toml` exists).
+
+## Backends
+
+| Backend | Used when | Notes |
+| --- | --- | --- |
+| `herdr` | `herdr.sock` is live (protocol 22) | Creates a dedicated `vayu-swarm` workspace, subscribes to AF_UNIX push events, and sets/clears agent views. |
+| `tmux` | Fallback on Linux and Termux | Works without Herdr. |
+
+Configure `[swarm].backend = "auto" | "herdr" | "tmux"` in `config.toml` or set `VAYU_SWARM_BACKEND`.
+
+## Basic swarm workflow
+
+```bash
+# Ensure backend is running
+vayu swarm server --ensure
+
+# Spawn an isolated worker in a Git worktree
+vayu swarm spawn w1 --task "Add parser unit tests" --agent codex --repo .
+
+# Inspect registered workers and stall flags (>= 300s default)
+vayu swarm ls --fields id,agent,status,stalled
+
+# Peek output, send follow-up text, or wait until completion
+vayu swarm peek w1 --lines 40
+vayu swarm send w1 "Run cargo test after editing"
+vayu swarm keys w1 Enter
+vayu swarm wait w1 --timeout 120
+
+# Trigger a HUD lightning link pulse between two nodes
+vayu swarm link firstmate w1
+
+# Stop worker and clean up worktree
+vayu swarm stop w1
+```
+
+## Dots & memory
+
+Dots are persistent agent identities. `firstmate` is mandatory and protected from deletion; specialist Dots bind many-to-many to saved projects and skills.
+
+Each Dot owns an append-only, secret-scrubbed `memory.jsonl` plus a materialized `summary.md`.
+
+```bash
+vayu dot ls
+vayu dot create --id docs-bot --name "Docs Bot" --agent codex --project vayu
+vayu dot bind docs-bot vayu
+
+vayu dot mem add docs-bot --text "Prefer compact TOON examples" --kind fact --pin
+vayu dot mem ls docs-bot --query "TOON"
+vayu dot mem rebuild docs-bot
+vayu dot mem forget docs-bot <mem_id>
+```
+
+## Tailscale-private server plane
+
+Prepare a bearer-authenticated control plane for multi-device access:
+
+```bash
+vayu server init
+vayu server status
+vayu server nodes
+vayu server serve-hint
+```
+
+`vayu server serve-hint` prints copy-ready `tailscale serve` commands without exposing ports to the public internet.

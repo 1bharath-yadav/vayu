@@ -1,0 +1,92 @@
+---
+title: Quick start
+description: Run your first Vayu status check, screen observation, input action, and agent prompt.
+---
+
+This guide assumes you already installed `vayu` using [Install & Update](/vayu/start/install/).
+
+## 1. Check readiness
+
+Run `vayu` with no arguments for the live dashboard, or probe installed runtimes and models explicitly:
+
+```bash
+vayu
+vayu status
+vayu setup --models
+```
+
+Output defaults to compact TOON text. Add `--json` to any command for JSON.
+
+## 2. Initialize config and start the daemon
+
+Create `~/.config/vayu/config.toml` and start the local daemon:
+
+```bash
+vayu config init
+vayu daemon start
+vayu daemon status
+```
+
+On Linux with systemd, `vayu-bin` and `.deb` packages install `/usr/lib/systemd/user/vayu.service`. Use `systemctl --user status vayu.service` to check it.
+
+To connect a phone or remote client over TCP, start the daemon with `--tcp` and generate a single-use 6-digit pairing code:
+
+```bash
+vayu daemon start --tcp 127.0.0.1:7878
+vayu pair --remote
+```
+
+## 3. Observe the screen and click by text
+
+Capture an ASCII layout map with OCR labels and `A1..H8` grid cells:
+
+```bash
+vayu observe --ascii --limit 40
+vayu observe --find "Save"
+```
+
+Click a visible button by label in one turn:
+
+```bash
+vayu act click-text "Save"
+```
+
+To test the safety gate without clicking:
+
+```bash
+vayu safety check --app "firefox" --cmd "rm -rf /tmp/test"
+```
+
+## 4. Ask a coding agent
+
+Send a prompt to any installed CLI agent (`codex`, `claude`, `opencode`, `omp`, or `agy`):
+
+```bash
+vayu ask "Summarize the layout of this repository" --agent codex
+```
+
+To run inside a saved project directory with project instructions:
+
+```bash
+vayu project create --name demo --cwd "$PWD" --agent codex
+vayu ask "List failing tests" --project demo
+```
+
+## 5. Open the desktop UI
+
+On Linux, launch the Rune desktop app (it attaches the floating HUD overlay and system tray by default):
+
+```bash
+vayu-ui
+```
+
+Useful flags:
+
+- `vayu-ui --hud-only`: run only the floating orb overlay in tray/accessory mode.
+- `vayu-ui --no-hud`: open the main window without the floating overlay.
+
+## Next steps
+
+- Configure your phone in [Android & Termux](/vayu/guides/android-termux/).
+- Review live approvals and glob rules in [Agents & live permissions](/vayu/guides/agents-permissions/).
+- Look up every flag in the [CLI reference](/vayu/reference/cli/).

@@ -1,0 +1,72 @@
+---
+title: Voice & Live Reflex
+description: Configure local sherpa-onnx, Ollama audio, Sarvam cloud speech, and Gemini Live WebSocket sessions.
+---
+
+Vayu supports local offline voice pipelines and realtime cloud WebSocket voice/vision sessions from the same config file.
+
+## Voice backends
+
+| Provider | Role | Notes |
+| --- | --- | --- |
+| `sherpa-onnx` | STT + TTS + VAD + denoise | Primary default across Linux, Windows, and Android. Zero Python daemon. Pin `v1.13.8` on Termux (later builds removed bundled `espeak-ng`). |
+| `ollama` | STT + TTS | Queries `/api/show` for `"audio"` / `"speech"` capabilities and live voice lists (for example 39 voices on `lfm3-omni:latest`). Calls `/v1/audio/transcriptions` and `/v1/audio/speech`. |
+| `sarvam` | Cloud STT + TTS | Indic and code-mix support (`saaras:v4` / `bulbul:v4-flash`, default `te-IN`). Calls HTTPS REST via `curl` with zero C TLS crates. |
+| `silero-vad` | VAD | Uses `silero_vad.onnx` (16 kHz mono input). |
+| `moonshine` | Offline English STT | Installed inside `~/.local/share/vayu/venv` via `uv`. |
+| `whisper-cli` | Optional STT fallback | `--provider whisper` with GGML `.bin` models. |
+
+Runtime flags, voice selectors, and model import formats live inside the **Inference** artifacts (`sherpa-onnx-studio`, `ollama-studio`, `whisper-cpp-studio`). **Settings → Voice** points to the active artifact rather than duplicating flags.
+
+### Quick voice commands
+
+```bash
+vayu voice status
+vayu voice filter "Check https://example.com and run `vayu status` — నమస్కారం"
+vayu voice stt sample.wav --provider auto
+vayu voice tts "Hello from Vayu" --out /tmp/reply.wav
+```
+
+`vayu voice filter` strips markdown and URLs while keeping Indic and Unicode scripts intact.
+
+### Transcript grace window
+
+Before dispatching a finalized voice transcript to an agent, Vayu waits `transcript_wait_sec` (default `3.0` seconds) so you can continue speaking. Override it in `[voice]` or with `VAYU_TRANSCRIPT_WAIT_SEC`.
+
+## Live Reflex (Gemini Live WebSocket)
+
+When built with `--features live-ws`, `vayu` maintains a bidirectional Gemini Live session (`gemini-4-live` default) that accepts audio chunks, screen frames, and tool calls.
+
+### Enable and run
+
+1. Set `GEMINI_API_KEY` in your environment (or add it under **Settings → API Keys**).
+2. Enable `[live]` in `~/.config/vayu/config.toml`:
+
+```toml
+[live]
+enabled = true
+provider = "gemini"
+model = "gemini-4-live"
+thinking_level = "minimal"
+coordinate_grid = true
+max_frame_edge = 1024
+jpeg_quality = 75
+post_action_delay_ms = 200
+proactive_video = false
+duplex_mode = "half_duplex"
+```
+
+3. Control the session from the CLI or UI:
+
+```bash
+vayu live status
+vayu live start
+vayu live stop
+```
+
+### Live safety & targeting
+
+- Read-only shell commands run without shell expansion; traversal and credential paths are blocked.
+- Mutating actions request confirmation in the HUD before running.
+- Outgoing frames stamp a lightweight 0–1000 border ruler overlay (post-hash so static grid lines never trigger dirty frames) and verify clicks with a magenta crosshair frame after `post_action_delay_ms`.
+- See [Perception & coordinates](/vayu/explain/perception/) for full coordinate space details.

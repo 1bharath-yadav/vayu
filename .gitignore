@@ -18,5 +18,8 @@ __pycache__/
 .ruff_cache/
 .cache/
 /benchmarks/results/*.tmp
+/site/node_modules/
+/site/dist/
+/site/.astro/
 *.swp
 *~

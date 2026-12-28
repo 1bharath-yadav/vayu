@@ -1,0 +1,93 @@
+---
+title: Android & Termux setup
+description: Install the Rune APK, Termux bionic CLI, runit daemon, Self-ADB wireless pairing, and Android coding agents.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Android combines two parts:
+
+1. **`dev.vayu.bubble` APK**: the Rune UI app (`libvayu_ui.so`), floating voice bubble, continuous `SpeechRecognizer` / `TextToSpeech` bridge, QR scanner, WebView artifact host, and in-process fast AccessibilityService (`127.0.0.1:7880`).
+2. **Termux bionic `vayu` CLI & daemon**: compiled directly for `aarch64-linux-android` API 26. No `glibc-runner` or `proot` needed.
+
+## 1. Install Termux backend
+
+Inside Termux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api
+```
+
+This installs the bionic `vayu` binary, search tools (`fzf`, `rg`, `fd`, `jq`), `tesseract`, `uv`, `mise`, `termux-api`, the Android companion skill, enables external app execution in `~/.termux/termux.properties`, and registers the `vayu` service under `termux-services` (`runit`).
+
+Manage the daemon with `runit`:
+
+```bash
+sv status vayu
+sv restart vayu
+sv force-restart vayu   # if TERM hangs
+```
+
+## 2. Install the APK
+
+Download `vayu-0.5.9-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally from the repo root (or `ui/`):
+
+```bash
+bash mobile/build.sh --mode rune --abi arm64-v8a --install
+```
+
+The APK uses zero Gradle (`cargo-ndk`, `kotlinc`, `aapt2`, `d8`, `apksigner`) and stays around 11 MiB with deflated `libvayu_ui.so`.
+
+## 3. Enable screen capture & input (privilege chain)
+
+Unprivileged Termux cannot capture screenshots or inject taps. Vayu tries transports in order and reports the active route in `capture_method`:
+
+1. **`self-adb`**: Termux ADB connected to `127.0.0.1:5555` (recommended).
+2. **`shizuku-rish`**: Shizuku `rish` with `RISH_APPLICATION_ID=com.termux`.
+3. **`root-su`**: `su -c` (skips Termux's fake `su` stub).
+4. **`direct-sh`**: direct `sh -c` (only inside `adb shell`).
+
+### Pair Self-ADB from the app
+
+1. Open **Settings → Setup → Perception**.
+2. Tap **Start** and open **Dev Options**.
+3. Go to **Wireless debugging → Pair device with pairing code**.
+4. Enter the 6-digit pairing code directly in the Vayu notification shade.
+
+After pairing, Vayu disables Android 12+'s phantom process killer (`max_phantom_processes 2147483647`).
+
+<Aside type="caution">
+On Xiaomi / HyperOS devices, also enable **USB debugging (Security settings)** in Developer Options, or `vayu act` taps will be rejected.
+</Aside>
+
+## 4. Install coding agents on Termux
+
+Official packages are tracked in `ops/models.json`:
+
+```bash
+pkg install -y opencode
+pkg install -y codex
+
+# Claude Code Termux installer
+pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash
+```
+
+`omp` and `agy` are desktop-only unless run on a remote host.
+
+## 5. Multilingual / Unicode typing
+
+`adb shell input text` drops non-ASCII characters (Telugu, Hindi, Tamil, emoji). `vayu act type "<text>"` automatically detects non-ASCII text, saves the current clipboard, pastes via `termux-clipboard-set` + `KEYCODE_PASTE` (`279`), and restores the previous clipboard.
+
+For WhatsApp or YouTube searches, URL-encoded intents work reliably across all scripts:
+
+```bash
+MSG=$(python3 -c "import urllib.parse; print(urllib.parse.quote('భోజనం చేశారా?'))")
+adb -s 127.0.0.1:5555 shell am start -a android.intent.action.VIEW -d "https://wa.me/91XXXXXXXXXX?text=$MSG"
+```
+
+## 6. Termux gotchas
+
+- **Socket path:** `$TMPDIR/vayu.sock` (not `/data/local/tmp`).
+- **Port conflict:** If running locally on port `7878`, remove any PC reverse rule first with `adb reverse --remove tcp:7878`.
+- **Python packages:** `ops/install-termux.sh` isolates packages inside `~/.local/share/vayu/venv` using `uv`.
+- **Measured CPU NEON speeds (`aarch64`, 7.1 GB RAM):** `tesseract` `1.32 s` per `1220×2712` frame, `sherpa-onnx` Piper TTS RTF `0.56`, `whisper-tiny` int8 STT `2.55–2.74 s`, `silero_vad.onnx` `< 1 s`, GTCRN denoiser RTF `0.123`.

@@ -1,0 +1,142 @@
+---
+title: Install & Update
+description: Install Vayu from prebuilt releases, AUR, mise, Termux bionic, or source.
+---
+
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+Vayu ships prebuilt binaries for Linux (`x86_64`, `aarch64`), Termux/Android bionic (`aarch64-linux-android`, no `glibc-runner` needed), Windows (`x86_64` CLI), and the Android Rune APK (`dev.vayu.bubble`). Every release binary is compiled with `--features live-ws` and published with `SHA256SUMS.txt` and `B2SUMS.txt`.
+
+## Recommended installer
+
+The wrapper script detects Termux, Linux, or Windows Git Bash and calls the matching platform script.
+
+<Tabs>
+  <TabItem label="Linux / Termux">
+    ```bash
+    # Auto-detect platform and install the latest release
+    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+
+    # Check if a newer release exists
+    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
+
+    # Force reinstall or update
+    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --update
+    ```
+  </TabItem>
+  <TabItem label="Termux (+ Termux:API)">
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api
+    ```
+  </TabItem>
+  <TabItem label="Windows (PowerShell)">
+    ```powershell
+    irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
+
+    # Force update
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Update
+    ```
+  </TabItem>
+</Tabs>
+
+### Installer flags
+
+**`ops/install-linux.sh`**
+
+| Flag | Purpose |
+| --- | --- |
+| `--check` | Compare installed version against the latest GitHub release. |
+| `--update` | Force reinstall even if the version matches. |
+| `--version <semver>` | Install a pinned release (for example `0.5.9`). |
+| `--method <auto\|tarball\|deb\|mise>` | Choose install method. |
+| `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
+| `--no-deps` | Skip installing search tools (`fzf`, `rg`, `fd`, `jq`). |
+| `--no-service` | Skip enabling `vayu.service`. |
+
+**`ops/install-termux.sh`**
+
+| Flag | Purpose |
+| --- | --- |
+| `--check`, `--update`, `--version <semver>` | Same version controls as Linux. |
+| `--method <auto\|mise\|tarball>` | Choose `mise` or direct bionic tarball. |
+| `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
+| `--with-api` | Install the `termux-api` package for clipboard, battery, torch, and sensors. |
+| `--no-deps` | Skip automatic `pkg install` checks (`fzf`, `rg`, `fd`, `jq`, `tesseract`, `uv`, `mise`). |
+| `--no-service` | Skip creating the `termux-services` (`runit`) unit for `vayu`. |
+
+<Aside type="note">
+If `mise` shows a stale version on Termux, clear `~/.cache/mise/github*vayu*` and run `MISE_USE_VERSIONS_HOST=0 mise upgrade`.
+</Aside>
+
+## Arch Linux (`vayu-bin`)
+
+The repository ships the AUR `PKGBUILD` under `packaging/vayu-bin/`. It installs `/usr/bin/vayu`, `/usr/bin/vayu-ui`, `/usr/lib/systemd/user/vayu.service`, the `.desktop` entry, and hicolor icons, and enables `vayu.service` automatically via `vayu-bin.install` when a user D-Bus session is active.
+
+```bash
+git clone https://github.com/1bharath-yadav/vayu.git
+cd vayu/packaging/vayu-bin
+makepkg -si
+```
+
+If you install outside an active user bus, enable the service yourself:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now vayu.service
+```
+
+## Debian / Ubuntu (`.deb`)
+
+Download `vayu_0.5.9_amd64.deb` or `vayu_0.5.9_arm64.deb` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) and install with `apt`:
+
+```bash
+sudo apt install ./vayu_0.5.9_amd64.deb
+systemctl --user enable --now vayu.service
+```
+
+## Android APK (`dev.vayu.bubble`)
+
+Download `vayu-0.5.9-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally without Gradle:
+
+```bash
+bash mobile/build.sh --mode rune --abi arm64-v8a --install
+```
+
+See [Android & Termux](/vayu/guides/android-termux/) for Self-ADB pairing, `runit`, and Termux setup.
+
+## Build from source
+
+`ui/` and `live/` are excluded from the root Cargo workspace so backend builds stay fast.
+
+```bash
+# Run tests
+cargo test --workspace
+cargo test --manifest-path ui/Cargo.toml
+
+# Build CLI and daemon (add --features live-ws for Gemini Live WebSocket sessions)
+cargo build --release -p vayu-cli --features live-ws
+
+# Build desktop app and floating overlay HUD (Linux)
+cargo build --release --manifest-path ui/Cargo.toml
+
+# Cross-check Windows target from Linux
+cargo check --workspace --target x86_64-pc-windows-gnu
+```
+
+### Linux desktop build dependencies
+
+On Ubuntu/Debian, install these before building `ui/` or `--features live-ws`:
+
+```bash
+sudo apt-get install -y \
+  pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
+  libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev \
+  libasound2-dev
+```
+
+Verify checksums of any downloaded release asset before extracting:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+b2sum -c B2SUMS.txt --ignore-missing
+```
