@@ -213,16 +213,16 @@
       "group": "Agents",
       "title": "opencode",
       "badge": "BINARY",
-      "size": "~80 MB",
+      "size": "~114 MB",
       "kind": "agent",
       "probe_bin": "opencode",
       "platforms": ["linux", "windows", "android"],
-      "recommended_on": ["linux", "windows"],
+      "recommended_on": ["linux", "windows", "android"],
       "install_cmds": {
         "linux": "curl -fsSL https://opencode.ai/install | bash",
-        "android": "pkg install -y proot-distro curl && ([ -d \"$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu) && proot-distro login ubuntu -- bash -lc 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash'"
+        "android": "pkg install -y opencode"
       },
-      "install_cmd": "pkg install -y proot-distro curl && ([ -d \"$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu\" ] || proot-distro install ubuntu) && proot-distro login ubuntu -- bash -lc 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash'"
+      "install_cmd": "pkg install -y opencode"
     },
     {
       "id": "agy",

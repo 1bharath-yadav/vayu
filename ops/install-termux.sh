@@ -29,7 +29,7 @@ Options:
   --method <auto|mise|tarball>
                            Install method (default: auto = mise, fallback tarball)
   --bin-dir <dir>          Install dir for tarball fallback (default: ~/.local/bin)
-  --no-deps                Skip automatic `pkg install` checks (core CLI tools, tesseract, uv, mise)
+  --no-deps                Skip automatic `pkg install` checks (core CLI tools, fzf, rg, fd, jq, tesseract, uv, mise)
   --with-api               Also install `termux-api` package (idempotent)
   --no-service             Skip installing/configuring `termux-services` (runit) daemon service
   -h, --help               Show this help
@@ -217,6 +217,7 @@ install_core_deps() {
     "git:git" \
     "rg:ripgrep" \
     "fd:fd" \
+    "fzf:fzf" \
     "jq:jq" \
     "tree:tree" \
     "tar:tar" \

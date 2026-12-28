@@ -1,11 +1,8 @@
 ---
 name: vayu-android
-description: Android / Termux-specific `vayu` capabilities — 80/20 Termux API → Intents → Fast AX priority, multilingual Unicode input (clipboard paste, deep links, ADBKeyboard), daily tasks (calls, WhatsApp, SMS/OTPs, YouTube, alarms, settings), Self-ADB (`127.0.0.1:5555`), Shizuku `rish`, benchmarks, and verified Termux gotchas.
+description: Android / Termux-specific `vayu` capabilities 
 ---
 
-# Vayu — Android / Termux Skill
-
-Read root [`SKILL.md`](../../SKILL.md) first for cross-platform commands and contract. Load this skill when `platform` is `android`.
 
 ## 1. Core Universal Loop (Works in Every App)
 
@@ -19,7 +16,6 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 When a direct API/Intent is clearly faster and reliable, run it via `run_command` (bash):
 1. **Termux API (`termux-*`)**: Works with screen off, clean JSON (battery, wifi, volume, torch, TTS, contacts, SMS, notifications).
 2. **Android Intents (`am start`)**: Opens the exact screen directly (WhatsApp chat, YouTube search, alarms, timers, Settings).
-3. **Fallback UI dump**: `tesseract` (`1.3–1.9 s`) via `vayu observe`; `uiautomator dump /sdcard/ui.xml` only as last resort when Fast AX is off (slow/empty on HyperOS).
 
 ### Live Agent Tools Available
 - **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `scroll`, `type_text`, `press_key`
@@ -29,8 +25,6 @@ When a direct API/Intent is clearly faster and reliable, run it via `run_command
 ## 2. Safety & Voice Feedback
 
 - **Hard Confirmation Required**: NEVER execute UPI/bank payments, send SMS/messages, delete photos/contacts, uninstall apps, or factory reset without explicit user confirmation.
-- **Voice Feedback**: When requested or when the user isn't looking at the screen:
-  `termux-tts-speak "Calling Ravi now"`
 
 ## 3. Multilingual / Unicode Text Input Rule
 
@@ -58,30 +52,36 @@ When a direct API/Intent is clearly faster and reliable, run it via `run_command
    adb -s 127.0.0.1:5555 shell ime set com.google.android.inputmethod.latin/com.google.android.inputmethod.latin.LatinIME
    ```
 
+4. /sdcard is the home path for user if all things and wors should be done and moved here.
 ## 4. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
 
 Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, `ffmpeg` via `pkg`). Save downloads to `~/storage/downloads` when shared storage is enabled (otherwise `~/Downloads`):
 - **Download video (best quality):** `yt-dlp -f "bv*+ba/b" -P ~/storage/downloads "<URL>"`
 - **Download audio only (M4A/MP3):** `yt-dlp -x --audio-format mp3 -P ~/storage/downloads "<URL>"`
-- **List formats before picking:** `yt-dlp -F "<URL>"`
-- **Convert / extract audio:** `ffmpeg -i input.mp4 -vn -c:a libmp3lame -q:a 2 output.mp3`
-- **Trim clip without re-encoding:** `ffmpeg -ss 00:00:10 -to 00:00:40 -i input.mp4 -c copy clip.mp4`
 - **Compress video for WhatsApp/sharing:** `ffmpeg -i input.mp4 -vf "scale='min(720,iw)':-2" -c:v libx264 -crf 28 -c:a aac -b:a 96k share.mp4`
 
-## 5. Daily Tasks (80% of Actions)
+## 5. Fuzzy & Regex Search Rule (Never Read Full Lists or Exact Names)
+
+Never dump all contacts, all apps, all SMS, or all files, and never search with **exact/literal names** (casing, spelling, middle names, and package IDs vary). Always filter with fuzzy or case-insensitive regex tools (`fzf`, `rg`, `fd`, `jq` — installed by `ops/install-termux.sh`) and cap results:
+- **Fuzzy match (partial/typo tolerant):** `... | fzf --filter="<query>" | head -n 20` *(always pass `--filter`; never run interactive `fzf`)*
+- **Regex in text/lists:** `rg -i "<regex>"` | **Files:** `fd -i "<pattern>" /sdcard | head -n 20`
+- **Regex in JSON:** `jq -r '.[] | select(.name | test("<regex>"; "i")) | ...' | head -n 20`
+
+## 6. Daily Tasks (80% of Actions)
 
 ### Calls & Contacts
-- Find number: `termux-contact-list | jq -r '.[] | select(.name | test("NAME"; "i")) | "\(.name): \(.number)"'`
+- Find number (fuzzy): `termux-contact-list | jq -r '.[] | "\(.name): \(.number)"' | fzf --filter="<query>" | head -n 10`
+- Find number (regex): `termux-contact-list | jq -r '.[] | select(.name | test("<regex>"; "i")) | "\(.name): \(.number)"' | head -n 10`
 - Place call: `termux-telephony-call "+91XXXXXXXXXX"` *(fallback: `am start -a android.intent.action.CALL -d tel:+91XXXXXXXXXX`)*
-- End call: `vayu act press 6` (`KEYCODE_ENDCALL`)
 
 ### WhatsApp
 - Open chat with message: `https://wa.me/<cc><phone>?text=<urlenc>` (no `+` or spaces), then tap `content-desc="Send"` via Fast AX / `click_text`.
 - Voice/Video call: open chat above, then tap `content-desc="Voice call"` or `content-desc="Video call"`.
 
 ### SMS, OTPs & Notifications
+- Search SMS (regex/fuzzy): `termux-sms-list -l 30 | jq -r '.[] | "\(.address): \(.body)"' | rg -i "<regex>" | head -n 10`
 - Latest 5 SMS: `termux-sms-list -l 5`
-- Active notifications: `termux-notification-list`
+- Search notifications: `termux-notification-list | jq -r '.[] | "\(.packageName): \(.title) — \(.content)"' | fzf --filter="<query>" | head -n 10`
 - Send SMS (confirm first): `termux-sms-send -n "+91XXXXXXXXXX" "Message text"`
 
 ### YouTube, Media & Camera
@@ -101,7 +101,8 @@ Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, 
 - Wi-Fi / Mobile data: `svc wifi enable|disable`, `svc data enable|disable`
 
 ### App Discovery & Direct Settings Deep Links
-- Find package: `pm list packages -3 | grep -i <keyword>`
+- Find package (fuzzy): `pm list packages -3 | sed 's/^package://' | fzf --filter="<query>" | head -n 10`
+- Find package (regex): `pm list packages | sed 's/^package://' | rg -i "<regex>" | head -n 10`
 - Launch app: `cmd package resolve-activity --brief <pkg>` → `am start --user 0 -n <component>` (or `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`)
 - Settings actions (`am start -a <ACTION>`):
   - Wi-Fi: `android.settings.WIFI_SETTINGS`
@@ -112,7 +113,7 @@ Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, 
   - Battery / Power: `android.intent.action.POWER_USAGE_SUMMARY`
   - App permissions: `android.settings.APPLICATION_SETTINGS`
 
-## 6. Privilege & Transport Chain
+## 7. Privilege & Transport Chain
 
 `vayu` automatically tries, in order, and reports the active route in `capture_method`:
 1. **`self-adb`** — Termux Self-ADB pinned on `127.0.0.1:5555` (`adb -s 127.0.0.1:5555 exec-out ...`, recommended).
@@ -122,7 +123,7 @@ Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, 
 
 Pair Self-ADB from the **Vayu** Android app: **Settings → Setup → Perception** (`Start` + **Dev Options**) → **Wireless debugging → Pair device with pairing code** → enter the 6-digit code in the notification shade. On **Xiaomi / HyperOS**, also enable **USB debugging (Security settings)** for `vayu act` taps.
 
-## 7. Wired `vayu act` Commands & Keyevents
+## 8. Wired `vayu act` Commands & Keyevents
 
 | `vayu` command | Android command sent |
 | --- | --- |
@@ -138,22 +139,6 @@ Pair Self-ADB from the **Vayu** Android app: **Settings → Setup → Perception
 | `vayu act run --file macro.json` | Runs any sequence of the above |
 
 **Keyevent cheat sheet:** Home `3`, Back `4`, End Call `6`, Vol Up/Down `24`/`25`, Tab `61`, Enter `66`, Backspace `67`, Search `84`, Play/Pause `85`, Next `87`, Prev `88`, Mute `164`, Recents `187`, Sleep `223`, Wake `224`, Cut `277`, Copy `278`, Paste `279`. Notifications shade: `cmd statusbar expand-notifications` / `collapse`.
-
-## 8. Not Available on Android / Termux
-
-- **No OpenVINO** (Intel-only; never try to install it).
-- **No `omp`** (`Unsupported platform: android-arm64`). Use **`codex`** (`pkg install -y codex`) or **`claude`**.
-- **No `vayu windows` / `workspace` / `window`** (Android does not expose desktop window APIs).
-- **No `oa` commands** (`commands`, `run`, `annotate`, `handwrite`, `math`, `draw`).
-- **No `vayu-ui`** desktop overlay (use the `dev.vayu.bubble` APK).
-
-## 9. Perception & Voice Benchmarks (Verified Live, `aarch64`)
-
-- **Hybrid Accessibility + Vision (default on `vayu observe`):** Fast AX (`127.0.0.1:7880/dump`, **`18.7–46.5 ms`** warm) first; `tesseract` (`1.89 s`) fallback fused via `IoMin >= 0.75` + `IoU >= 0.50` (`hybrid(ax-android+tesseract-tsv)`). Pass `--no-ax` to force pure vision.
-- **OCR (`tesseract`, `~3 MB`):** **`1.32 s`** on `1220×2712` with exact pixel bboxes (`90–93%` conf).
-- **VLM (`llama-mtmd-cli` + `SmolVLM2-500M-Q8_0`):** **`19–29 s`** (`--image-max-tokens 64`). Semantics only — **cannot ground coordinates**.
-- **TTS / STT (`sherpa-onnx` v1.13.8):** Piper INT8 **RTF 0.56** (pin `v1.13.8` — `v2.0+` dropped built-in `espeak-ng`); `whisper-tiny` int8 **`2.55–2.74 s`**; `silero_vad.onnx` `< 1 s` (16 kHz mono WAV).
-- **Cloud Indic/codemix:** `sarvam` (`saaras:v4` + `bulbul:v4-flash`) for Telugu + English with zero mobile RAM.
 
 ## 10. Termux-Specific Gotchas
 

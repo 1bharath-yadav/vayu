@@ -15,11 +15,19 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 3. `click` and `drag` verify frame freshness automatically — if `stale_frame: true` is returned, stay silent, inspect the attached fresh frame, and retry.
 
 ### Live Agent Tools Available
-- **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `scroll`, `type_text`, `press_key`
+- **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `draw_canvas`, `scroll`, `type_text`, `press_key`
+- **Canvas strokes (CLI):** `vayu act draw <shape>` (`rect`, `circle`, `ellipse`, `arc`, `poly`, `line`, `arrow`, `polyline`, `pen`, `bezier`), `vayu act handwrite "<text>" --style neat|tech|script`, `vayu act math "<latex>" --style tech|neat|script` (pure Rust, zero matplotlib/Wayscriber).
 - **Navigation & shell:** `open_app`, `focus_window`, `switch_workspace`, `run_command` (bash — safe read-only runs immediately; mutating commands confirm first), `delegate_task`
 - **Overlay:** `point_at`, `draw_annotation`, `clear_overlay`
 
-## 2. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
+## 2. Fuzzy & Regex Search First (`fzf`, `rg`, `fd`, `jq`)
+
+Never dump full app lists, directories, or logs, and never search by **exact/literal names**. Always narrow with fuzzy or case-insensitive regex tools (installed by `ops/install-linux.sh`) and cap results:
+- **Fuzzy apps/items:** `... | fzf --filter="<query>" | head -n 15` *(never invoke interactive `fzf`)*
+- **Regex text/logs:** `rg -i -m 20 "<regex>" <path>` | **Files:** `fd -i "<pattern>" "$HOME" | head -n 20`
+- **Regex JSON:** `jq -r '.[] | select(.name | test("<regex>"; "i")) | ...' | head -n 20`
+
+## 3. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
 
 - **Download video (best quality):** `yt-dlp -f "bv*+ba/b" -P "$HOME/Downloads" "<URL>"`
 - **Download audio only (MP3):** `yt-dlp -x --audio-format mp3 -P "$HOME/Downloads" "<URL>"`
@@ -28,7 +36,7 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 - **Trim clip (no re-encode):** `ffmpeg -ss 00:00:10 -to 00:00:40 -i input.mp4 -c copy clip.mp4`
 - **Compress for WhatsApp/sharing:** `ffmpeg -i input.mp4 -vf "scale='min(720,iw)':-2" -c:v libx264 -crf 28 -c:a aac -b:a 96k share.mp4`
 
-## 3. Shared Linux Base (80/20 Rule — Works on Any Distro)
+## 4. Shared Linux Base (80/20 Rule — Works on Any Distro)
 
 - **Hard Confirmation:** NEVER run `rm -rf`, `sudo`, banking/UPI actions, or `systemctl poweroff` without explicit user confirmation.
 - **Voice Feedback:** `spd-say "Opening YouTube now"` (or `espeak-ng "Opening YouTube now"`).
@@ -47,7 +55,7 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
   - Folders: `xdg-open "$HOME/Pictures"` | `xdg-open "$HOME/Downloads"`
   - Power: `systemctl suspend` | `systemctl poweroff` *(confirm first)*
 
-## 4. Distro & Desktop Environment Overlays
+## 5. Distro & Desktop Environment Overlays
 
 Detect with `/etc/os-release` and `$XDG_CURRENT_DESKTOP`.
 
@@ -60,11 +68,11 @@ Detect with `/etc/os-release` and `$XDG_CURRENT_DESKTOP`.
 - **Hyprland 0.57.2 note:** Do **not** set `no_screen_share = true` on `Vayu HUD` / `vayu-annotate` layer rules (breaks `grim` captures with a black box). Never use AT-SPI on Hyprland; rely on `observe` + grounded coordinates.
 
 ### Ubuntu (APT / Snap / GNOME)
-- **Find / launch apps:** `ls /usr/share/applications ~/.local/share/applications /var/lib/snapd/desktop/applications | grep -i <name>` → `gtk-launch <app-name>.desktop`
+- **Find / launch apps (fuzzy/regex):** `fd -e desktop . /usr/share/applications ~/.local/share/applications /var/lib/snapd/desktop/applications 2>/dev/null | fzf --filter="<query>" | head -n 10` → `gtk-launch <basename>.desktop`
 - **Update *(confirm first)*:** `sudo apt update && sudo apt install -y <pkg>` | `sudo snap refresh`
 
 ### Fedora (DNF / Flatpak)
-- **Find / launch apps:** `flatpak list --app` → `flatpak run <app-id>` (e.g. `us.zoom.Zoom`), or `ls /usr/share/applications | grep -i <name>`
+- **Find / launch apps (fuzzy/regex):** `flatpak list --app --columns=name,application | fzf --filter="<query>" | head -n 10` → `flatpak run <app-id>`, or `fd -e desktop . /usr/share/applications | rg -i "<regex>" | head -n 10`
 - **Update *(confirm first)*:** `sudo dnf upgrade -y` | `flatpak update -y`
 
 ### GNOME Desktop
@@ -80,7 +88,7 @@ Detect with `/etc/os-release` and `$XDG_CURRENT_DESKTOP`.
 - **KRunner / notifications / lock:** `qdbus6 org.kde.krunner /App display` *(use `qdbus` on Plasma 5)* | `notify-send "Reminder" "Time for medicine"` | `loginctl lock-session`
 - **Shortcuts:** `Meta` menu, `Alt+Space` KRunner, `Alt+Tab` switch, `Meta+PgUp` maximize, `Alt+F4` close, `Meta+L` lock.
 
-## 5. Backends, Swarm & Linux-Only `vayu`
+## 6. Backends, Swarm & Linux-Only `vayu`
 
 | Session | Capture | Input | Clipboard | Windows |
 | --- | --- | --- | --- | --- |

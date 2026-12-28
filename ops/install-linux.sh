@@ -9,6 +9,7 @@ REQ_VER=""
 CHECK_ONLY=0
 FORCE_UPDATE=0
 METHOD="auto"   # auto | tarball | deb | mise
+INSTALL_DEPS=1
 INSTALL_SERVICE=1
 
 usage() {
@@ -25,6 +26,7 @@ Options:
   --method <auto|tarball|deb|mise>
                                   Install method (default: auto)
   --bin-dir <dir>                 Install dir for tarball method (default: ~/.local/bin)
+  --no-deps                       Skip automatic search-tool checks (fzf, rg, fd, jq)
   --no-service                    Do not enable/start the vayu user daemon
   -h, --help                      Show this help
 EOF
@@ -40,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --method=*) METHOD="${1#*=}"; shift ;;
     --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
     --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
+    --no-deps) INSTALL_DEPS=0; shift ;;
     --no-service) INSTALL_SERVICE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
@@ -217,6 +220,27 @@ if [[ "$CHECK_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+install_search_tools() {
+  [[ "$INSTALL_DEPS" -eq 1 ]] || return 0
+  local missing=()
+  local pair bin tool
+  for pair in "fzf:fzf" "rg:ripgrep" "fd:fd" "jq:jq"; do
+    bin="${pair%%:*}"
+    tool="${pair##*:}"
+    command -v "$bin" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  [[ ${#missing[@]} -gt 0 ]] || return 0
+
+  local mise_bin
+  mise_bin="$(command -v mise 2>/dev/null || echo "${HOME}/.local/bin/mise")"
+  if [[ -x "$mise_bin" ]]; then
+    echo "deps: installing ${missing[*]} via mise"
+    "$mise_bin" use -g "${missing[@]}" || echo "hint: install manually: ${missing[*]}" >&2
+    return 0
+  fi
+  echo "hint: missing search tools (${missing[*]}). Install via your package manager (pacman -S / apt install / dnf install)." >&2
+}
+
 install_platform_skills() {
   local raw_base="https://raw.githubusercontent.com/${REPO}/main"
   local skills_dir="${HOME}/.agents/skills"
@@ -272,6 +296,7 @@ EOF
 
 if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
   echo "vayu ${VER} is already installed (use --update to reinstall)."
+  install_search_tools
   install_platform_skills
   start_user_service
   exit 0
@@ -300,6 +325,7 @@ case "$METHOD" in
     ;;
 esac
 
+install_search_tools
 install_platform_skills
 start_user_service
 

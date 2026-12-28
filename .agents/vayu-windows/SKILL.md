@@ -21,7 +21,8 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 4. **Live Shell (`run_command`)**: PowerShell/cmd checks (`Get-StartApps`, battery, Wi-Fi, TTS; mutating commands confirm first).
 
 ### Live Agent Tools Available
-- **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `scroll`, `type_text`, `press_key`
+- **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `draw_canvas`, `scroll`, `type_text`, `press_key`
+- **Canvas strokes (CLI):** `vayu act draw <shape>` (`rect`, `circle`, `ellipse`, `arc`, `poly`, `line`, `arrow`, `polyline`, `pen`, `bezier`), `vayu act handwrite "<text>" --style neat|tech|script`, `vayu act math "<latex>" --style tech|neat|script` (pure Rust, zero matplotlib).
 - **Navigation & shell:** `open_app`, `focus_window`, `run_command` (PowerShell/cmd/bash), `delegate_task`
 - **Overlay:** `point_at`, `draw_annotation`, `clear_overlay`
 
@@ -38,7 +39,14 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
   powershell -NoProfile -Command "Set-Clipboard -Value 'నమస్కారం, ఎలా ఉన్నారు?'; (New-Object -ComObject WScript.Shell).SendKeys('^v')"
   ```
 
-## 3. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
+## 3. Fuzzy & Regex Search First (`fzf`, `rg`, `fd`, `jq`)
+
+Never dump full app lists, directories, or logs, and never match **exact/literal names** (avoid `-eq` / exact spelling). Always use fuzzy or case-insensitive regex (installed by `ops/install-windows.ps1`) and cap results:
+- **Fuzzy apps/items:** `... | fzf --filter="<query>" | Select-Object -First 15` *(always pass `--filter`; never interactive `fzf`)*
+- **Regex files/content:** `fd -i "<pattern>" "$env:USERPROFILE" | Select-Object -First 20` | `rg -i -m 20 "<regex>" <path>`
+- **PowerShell regex:** `... | Where-Object Name -match "<regex>" | Select-Object -First 15`
+
+## 4. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
 
 - **Download video (best quality):** `yt-dlp -f "bv*+ba/b" -P "$env:USERPROFILE\Downloads" "<URL>"`
 - **Download audio only (MP3):** `yt-dlp -x --audio-format mp3 -P "$env:USERPROFILE\Downloads" "<URL>"`
@@ -47,7 +55,7 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 - **Trim clip (no re-encode):** `ffmpeg -ss 00:00:10 -to 00:00:40 -i input.mp4 -c copy clip.mp4`
 - **Compress for WhatsApp/sharing:** `ffmpeg -i input.mp4 -vf "scale='min(720,iw)':-2" -c:v libx264 -crf 28 -c:a aac -b:a 96k share.mp4`
 
-## 4. Daily Use Cases (80% of Actions)
+## 5. Daily Use Cases (80% of Actions)
 
 ### WhatsApp Desktop (Messages, Voice & Video Calls)
 - **Open chat with pre-filled message** (country code, no `+` or spaces):
@@ -91,12 +99,12 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 ### Camera, Photos & Recent Files
 - **Camera:** `Start-Process "microsoft.windows.camera:"`
 - **Pictures folder:** `Start-Process "$env:USERPROFILE\Pictures"`
-- **Recent files (Desktop + Downloads):**
+- **Find files (fuzzy/regex across Desktop + Downloads):**
   ```powershell
-  Get-ChildItem "$env:USERPROFILE\Desktop","$env:USERPROFILE\Downloads" | Sort-Object LastWriteTime -Descending | Select-Object -First 10 Name, FullName
+  fd -i "<pattern>" "$env:USERPROFILE\Desktop" "$env:USERPROFILE\Downloads" | Select-Object -First 15
   ```
 
-## 5. Direct Settings Deep Links & App Discovery
+## 6. Direct Settings Deep Links & App Discovery
 
 | User Request | Command |
 | :--- | :--- |
@@ -108,7 +116,8 @@ Visual navigation is the **primary cross-platform workflow** whenever a shortcut
 | Battery / Power saver | `Start-Process "ms-settings:batterysaver"` |
 | Windows Update | `Start-Process "ms-settings:windowsupdate"` |
 
-- **Find installed apps:** `powershell -NoProfile -Command "Get-StartApps | Where-Object Name -Match 'chrome|whatsapp|zoom|vlc'"`
+- **Find installed apps (regex):** `powershell -NoProfile -Command "Get-StartApps | Where-Object Name -match '<regex>' | Select-Object -First 15 Name, AppID"`
+- **Find installed apps (fuzzy):** `powershell -NoProfile -Command "Get-StartApps | ForEach-Object { \"$($_.Name)`t$($_.AppID)\" } | fzf --filter='<query>' | Select-Object -First 10"`
 - **Launch by AppID:** `Start-Process "shell:AppsFolder\<AppID>"`
 
 ### UI Automation Tree Dump (PowerShell Fallback)
@@ -130,7 +139,7 @@ $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) |
 '
 ```
 
-## 6. Essential Windows Keyboard Shortcuts Cheat Sheet
+## 7. Essential Windows Keyboard Shortcuts Cheat Sheet
 
 Via `vayu act combo` or `(New-Object -ComObject WScript.Shell).SendKeys("<KEYS>")` (`^` Ctrl, `+` Shift, `%` Alt):
 
@@ -146,7 +155,7 @@ Via `vayu act combo` or `(New-Object -ComObject WScript.Shell).SendKeys("<KEYS>"
 | Copy / Paste / Select All | `Ctrl+C` / `Ctrl+V` / `Ctrl+A` | `^c` / `^v` / `^a` |
 | Submit / Cancel | `Enter` / `Escape` | `{ENTER}` / `{ESC}` |
 
-## 7. `vayu` Windows Backends & Limitations
+## 8. `vayu` Windows Backends & Limitations
 
 | Capability | Windows Implementation |
 | --- | --- |
@@ -159,7 +168,7 @@ Via `vayu act combo` or `(New-Object -ComObject WScript.Shell).SendKeys("<KEYS>"
 
 **Not available on Windows:** `vayu workspace switch`, `vayu window move`, `vayu swarm` (Unix-only), Linux `oa` bridge (`commands`/`run`/`annotate`), `vayu-ui` desktop overlay.
 
-## 8. Install / Update
+## 9. Install / Update
 
 ```powershell
 irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex

@@ -9,6 +9,7 @@ param(
     [string]$Method = "auto",
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA "Programs\vayu"),
     [switch]$NoPath,
+    [switch]$NoDeps,
     [switch]$NoService
 )
 
@@ -50,6 +51,32 @@ if ($Check) {
     Write-Output "latest: $Ver"
     Write-Output "status: $(if ($Cur -eq $Ver) { 'up-to-date' } else { 'update-available' })"
     exit 0
+}
+
+function Install-SearchTools {
+    if ($NoDeps) { return }
+    $Tools = @(
+        @{ Bin = "fzf"; Winget = "junegunn.fzf"; Scoop = "fzf" },
+        @{ Bin = "rg";  Winget = "BurntSushi.ripgrep.MSVC"; Scoop = "ripgrep" },
+        @{ Bin = "fd";  Winget = "sharkdp.fd"; Scoop = "fd" },
+        @{ Bin = "jq";  Winget = "jqlang.jq"; Scoop = "jq" }
+    )
+    $HasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+    $HasScoop = [bool](Get-Command scoop -ErrorAction SilentlyContinue)
+    foreach ($t in $Tools) {
+        if (Get-Command $t.Bin -ErrorAction SilentlyContinue) { continue }
+        try {
+            if ($HasWinget) {
+                winget install --id $t.Winget -e --accept-source-agreements --accept-package-agreements | Out-Null
+            } elseif ($HasScoop) {
+                scoop install $t.Scoop | Out-Null
+            } else {
+                Write-Warning "Missing $($t.Bin). Install '$($t.Scoop)' via winget or scoop."
+            }
+        } catch {
+            Write-Warning "Could not install $($t.Bin): $($_.Exception.Message)"
+        }
+    }
 }
 
 function Start-VayuDaemon {
@@ -106,6 +133,7 @@ function Install-ViaMise {
 $DestExe = Join-Path $Prefix "vayu.exe"
 if ($Cur -eq $Ver -and -not $Update) {
     Write-Output "vayu $Ver is already installed (use -Update to reinstall)."
+    Install-SearchTools
     Start-VayuDaemon -ExePath $DestExe
     exit 0
 }
@@ -200,6 +228,7 @@ try {
     # Non-fatal when offline or before skills are pushed to main.
 }
 
+Install-SearchTools
 $ActiveExe = if (Test-Path $DestExe) { $DestExe } else { (Get-Command vayu -ErrorAction SilentlyContinue).Source }
 if ($ActiveExe) { Start-VayuDaemon -ExePath $ActiveExe }
 
