@@ -12,8 +12,6 @@ CHECK_ONLY=0
 FORCE_UPDATE=0
 METHOD="auto"   # auto | mise | tarball
 INSTALL_DEPS=1
-WITH_UV=0
-WITH_TESSERACT=0
 WITH_API=0
 INSTALL_SERVICE=1
 
@@ -31,10 +29,8 @@ Options:
   --method <auto|mise|tarball>
                            Install method (default: auto = mise, fallback tarball)
   --bin-dir <dir>          Install dir for tarball fallback (default: ~/.local/bin)
-  --no-deps                Skip automatic `pkg install` checks for mise/curl/tar
+  --no-deps                Skip automatic `pkg install` checks (curl, tar, tesseract, uv, mise)
   --with-api               Also install `termux-api` package (idempotent)
-  --with-tesseract         Also install `tesseract` package for OCR labels
-  --with-uv                Also install `uv` (pkg -> pip --prefer-binary)
   --no-service             Skip installing/configuring `termux-services` (runit) daemon service
   -h, --help               Show this help
 EOF
@@ -52,8 +48,6 @@ while [[ $# -gt 0 ]]; do
     --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
     --no-deps) INSTALL_DEPS=0; shift ;;
     --with-api) WITH_API=1; shift ;;
-    --with-tesseract) WITH_TESSERACT=1; shift ;;
-    --with-uv) WITH_UV=1; shift ;;
     --no-service) INSTALL_SERVICE=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
@@ -149,20 +143,50 @@ install_via_tarball() {
   tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
   install -m 755 "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu" "${BIN_DIR}/vayu"
   echo "Installed vayu ${VER} -> ${BIN_DIR}/vayu"
-  case ":${PATH}:" in
-    *":${BIN_DIR}:"*) ;;
-    *) echo "hint: add 'export PATH=\"${BIN_DIR}:\$PATH\"' to ~/.bashrc" ;;
-  esac
 }
+
+ensure_path() {
+  local line="export PATH=\"${BIN_DIR}:\$PATH\""
+  local rc
+  export PATH="${BIN_DIR}:${PATH}"
+  for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${HOME}/.zshrc"; do
+    if [[ "$rc" == "${HOME}/.zshrc" && ! -f "$rc" ]]; then
+      continue
+    fi
+    touch "$rc"
+    if ! grep -Fq "${BIN_DIR}" "$rc" 2>/dev/null; then
+      printf '\n%s\n' "$line" >> "$rc"
+      echo "path: added ${BIN_DIR} to ${rc}"
+    fi
+  done
+}
+
+install_core_deps() {
+  [[ "$INSTALL_DEPS" -eq 1 ]] || return 0
+  if ! command -v pkg >/dev/null 2>&1; then
+    echo "hint: Termux 'pkg' not found; skipped dependency installs." >&2
+    return 0
+  fi
+  for tool in curl tar tesseract; do
+    command -v "$tool" >/dev/null 2>&1 || pkg install -y "$tool"
+  done
+  if ! command -v uv >/dev/null 2>&1; then
+    if ! pkg install -y uv >/dev/null 2>&1; then
+      command -v pip >/dev/null 2>&1 || pkg install -y python
+      pip install --prefer-binary uv || echo "hint: uv install failed; install manually" >&2
+    fi
+  fi
+  if [[ "$WITH_API" -eq 1 ]] && ! command -v termux-clipboard-set >/dev/null 2>&1; then
+    pkg install -y termux-api
+  fi
+}
+
+ensure_path
+install_core_deps
 
 if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
   echo "vayu ${VER} is already installed (use --update to reinstall)."
 else
-  if [[ "$INSTALL_DEPS" -eq 1 && "$METHOD" != "mise" ]] && command -v pkg >/dev/null 2>&1; then
-    for tool in curl tar; do
-      command -v "$tool" >/dev/null 2>&1 || pkg install -y "$tool"
-    done
-  fi
   case "$METHOD" in
     mise)    install_via_mise ;;
     tarball) install_via_tarball ;;
@@ -175,32 +199,6 @@ else
       fi
       ;;
   esac
-fi
-
-install_optional_pkgs() {
-  if [[ "$WITH_API" -eq 1 ]] && ! command -v termux-clipboard-set >/dev/null 2>&1; then
-    pkg install -y termux-api
-  fi
-  if [[ "$WITH_TESSERACT" -eq 1 ]] && ! command -v tesseract >/dev/null 2>&1; then
-    pkg install -y tesseract
-  fi
-  if [[ "$WITH_UV" -eq 1 ]] && ! command -v uv >/dev/null 2>&1; then
-    if ! pkg install -y uv >/dev/null 2>&1; then
-      if command -v pip >/dev/null 2>&1; then
-        pip install --prefer-binary uv
-      else
-        echo "hint: install uv with 'pkg install -y python && pip install --prefer-binary uv'" >&2
-      fi
-    fi
-  fi
-}
-
-if [[ "$WITH_API" -eq 1 || "$WITH_TESSERACT" -eq 1 || "$WITH_UV" -eq 1 ]]; then
-  if command -v pkg >/dev/null 2>&1; then
-    install_optional_pkgs
-  else
-    echo "hint: Termux 'pkg' not found; skipped optional packages." >&2
-  fi
 fi
 
 # Enable Termux external app execution automatically so the Vayu Android app can run installs directly.

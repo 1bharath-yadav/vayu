@@ -39,8 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/instal
 curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
 curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --update
 
-# Termux with optional helpers
-curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api --with-tesseract --with-uv
+# Termux (adds ~/.local/bin to PATH and installs tesseract + uv automatically)
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api
 ```
 
 Windows PowerShell:
