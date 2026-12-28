@@ -83,6 +83,7 @@ class BubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        LocalBridgeServer.ensureStarted(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {

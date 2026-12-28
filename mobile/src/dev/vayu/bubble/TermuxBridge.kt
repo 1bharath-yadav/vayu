@@ -12,11 +12,15 @@ object TermuxBridge {
     const val TERMUX_PKG = "com.termux"
     const val TERMUX_API_PKG = "com.termux.api"
     const val TERMUX_BASH = "/data/data/com.termux/files/usr/bin/bash"
+    const val PERM_RUN_COMMAND = "com.termux.permission.RUN_COMMAND"
     const val TERMUX_ALLOW_PROP = "mkdir -p ~/.termux && grep -q '^allow-external-apps=true' ~/.termux/termux.properties 2>/dev/null || echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings"
     const val PHANTOM_FIX_CMD = "adb shell settings put global max_phantom_processes 2147483647"
 
     fun isTermuxInstalled(context: Context): Boolean = isPackageInstalled(context, TERMUX_PKG)
     fun isTermuxApiInstalled(context: Context): Boolean = isPackageInstalled(context, TERMUX_API_PKG)
+    fun hasRunCommandPermission(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            context.checkSelfPermission(PERM_RUN_COMMAND) == PackageManager.PERMISSION_GRANTED
 
     private fun isPackageInstalled(context: Context, pkg: String): Boolean = try {
         @Suppress("DEPRECATION")
@@ -34,8 +38,15 @@ object TermuxBridge {
         background: Boolean = false,
     ): Boolean {
         if (!isTermuxInstalled(context)) {
-            context.copyToClipboard(label, script)
-            Toast.makeText(context, "Termux not installed — $label copied", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Termux is not installed", Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (!hasRunCommandPermission(context)) {
+            Toast.makeText(
+                context,
+                "Allow 'Run commands in Termux' permission in Vayu App info",
+                Toast.LENGTH_LONG,
+            ).show()
             return false
         }
         return try {
@@ -195,8 +206,15 @@ object TermuxBridge {
         installId: String,
     ): Boolean {
         if (!isTermuxInstalled(context)) {
-            context.copyToClipboard(label, script)
-            Toast.makeText(context, "Termux not installed — $label copied", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Termux is not installed", Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (!hasRunCommandPermission(context)) {
+            Toast.makeText(
+                context,
+                "Allow 'Run commands in Termux' permission in Vayu App info",
+                Toast.LENGTH_LONG,
+            ).show()
             return false
         }
         val reqId = (installId.hashCode() and 0x7fff) + 8000

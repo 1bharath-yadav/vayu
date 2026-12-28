@@ -9,6 +9,7 @@ class VayuApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         GpuHealthGuard.applyBeforeNativeLoad(this)
+        LocalBridgeServer.ensureStarted(this)
         VayuAndroidBridge.init(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(activity: Activity) {

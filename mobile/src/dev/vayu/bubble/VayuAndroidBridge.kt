@@ -49,6 +49,7 @@ object VayuAndroidBridge {
     fun init(ctx: Context) {
         val app = ctx.applicationContext
         appContext = app
+        LocalBridgeServer.ensureStarted(app)
         if (ctx is Activity) {
             activityRef = WeakReference(ctx)
         }
@@ -345,12 +346,19 @@ object VayuAndroidBridge {
                 true
             }
             "termux_run" -> {
-                val act = activityRef?.get() ?: ctx
+                val act = activityRef?.get()
                 val id = p.optString("id", "cmd")
                 val script = p.optString("script")
                 val label = p.optString("label", id)
                 if (script.isBlank()) return false
-                mainHandler.post { runCatching { TermuxBridge.installDirect(act, script, label, id) } }
+                if (TermuxBridge.isTermuxInstalled(ctx) && !TermuxBridge.hasRunCommandPermission(ctx)) {
+                    if (act != null) {
+                        mainHandler.post { runCatching { act.requestPermissions(arrayOf(TermuxBridge.PERM_RUN_COMMAND), 2205) } }
+                    }
+                    emitEvent("toast", "Allow 'Run commands in Termux', then tap again")
+                    return true
+                }
+                mainHandler.post { runCatching { TermuxBridge.installDirect(act ?: ctx, script, label, id) } }
                 true
             }
             "request_permissions" -> {
@@ -363,6 +371,9 @@ object VayuAndroidBridge {
                     ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
                     needed.add(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (TermuxBridge.isTermuxInstalled(ctx) && !TermuxBridge.hasRunCommandPermission(ctx)) {
+                    needed.add(TermuxBridge.PERM_RUN_COMMAND)
                 }
                 if (needed.isNotEmpty()) {
                     mainHandler.post {
@@ -435,17 +446,29 @@ object VayuAndroidBridge {
                 true
             }
             "self_adb_start" -> {
+                val needed = mutableListOf<String>()
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
+                    needed.add(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                if (TermuxBridge.isTermuxInstalled(ctx) && !TermuxBridge.hasRunCommandPermission(ctx)) {
+                    needed.add(TermuxBridge.PERM_RUN_COMMAND)
+                }
+                if (needed.isNotEmpty()) {
                     val act = activityRef?.get()
                     if (act != null) {
                         mainHandler.post {
-                            runCatching { act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2204) }
+                            runCatching { act.requestPermissions(needed.toTypedArray(), 2204) }
                         }
                     }
-                    emitEvent("adb_pair_state", JSONObject().put("state", 0).put("detail", "Allow notifications, then tap Start again").toString())
-                    emitEvent("toast", "Allow notifications to enter the pairing code")
+                    val detail = if (needed.contains(TermuxBridge.PERM_RUN_COMMAND)) {
+                        "Allow Notifications & Termux commands, then tap Start"
+                    } else {
+                        "Allow notifications, then tap Start again"
+                    }
+                    emitEvent("adb_pair_state", JSONObject().put("state", 0).put("detail", detail).toString())
+                    emitEvent("toast", detail)
                     return true
                 }
                 val openDev = p.optBoolean("open_dev", false)
