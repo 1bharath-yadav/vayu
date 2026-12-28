@@ -168,37 +168,42 @@ pub fn get_catalog_payload(platform: &str) -> Value {
         for om in vayu_voice::ollama::probe_ollama_voice_models(vayu_voice::ollama::DEFAULT_OLLAMA_URL) {
             let gb = om.size_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
             let size_label = if gb >= 0.1 { format!("{gb:.1} GB") } else { "local".into() };
-            if om.can_stt {
-                models.push(json!({
-                    "id": om.name,
-                    "runtime": "ollama",
-                    "kind": "stt",
-                    "label": om.name,
-                    "size": size_label,
-                    "languages": ["auto"],
-                    "installed": true,
-                    "recommended": false,
-                    "install_cmd": null,
-                }));
+            if let Some(existing) = models.iter_mut().find(|m| m.get("id").and_then(Value::as_str) == Some(om.name.as_str())) {
+                if let Some(obj) = existing.as_object_mut() {
+                    obj.insert("installed".into(), json!(true));
+                    obj.insert("size".into(), json!(size_label));
+                    let kind = match (om.can_stt, om.can_tts) {
+                        (true, true) => "stt+tts",
+                        (true, false) => "stt",
+                        (false, true) => "tts",
+                        (false, false) => "llm",
+                    };
+                    obj.insert("kind".into(), json!(kind));
+                }
+                continue;
             }
-            if om.can_tts {
-                let label = if om.voices.is_empty() {
-                    om.name.clone()
-                } else {
-                    format!("{} ({} voices)", om.name, om.voices.len())
-                };
-                models.push(json!({
-                    "id": om.name,
-                    "runtime": "ollama",
-                    "kind": "tts",
-                    "label": label,
-                    "size": size_label,
-                    "languages": ["auto"],
-                    "installed": true,
-                    "recommended": false,
-                    "install_cmd": null,
-                }));
-            }
+            let kind = match (om.can_stt, om.can_tts) {
+                (true, true) => "stt+tts",
+                (true, false) => "stt",
+                (false, true) => "tts",
+                (false, false) => continue,
+            };
+            let label = if om.can_tts && !om.voices.is_empty() {
+                format!("{} ({} voices)", om.name, om.voices.len())
+            } else {
+                om.name.clone()
+            };
+            models.push(json!({
+                "id": om.name,
+                "runtime": "ollama",
+                "kind": kind,
+                "label": label,
+                "size": size_label,
+                "languages": ["auto"],
+                "installed": true,
+                "recommended": false,
+                "install_cmd": null,
+            }));
         }
     }
 
@@ -262,12 +267,13 @@ mod tests {
         assert!(!a_ids.contains(&"openvino"));
 
         let m_ids: Vec<&str> = linux["models"].as_array().unwrap().iter().filter_map(|v| v["id"].as_str()).collect();
-        for expected in ["parakeet-tdt-0.6b-v3", "kokoro-82m-int8", "lfm3-omni-2b-q4_0"] {
+        for expected in ["parakeet-tdt-0.6b-v3", "kokoro-82m-int8", "lfm3-omni:latest"] {
             assert!(m_ids.contains(&expected), "missing {expected} in {m_ids:?}");
         }
         assert!(resolve_catalog_install_cmd("termux-api", "linux").is_err());
         assert!(resolve_catalog_install_cmd("parakeet-tdt-0.6b-v3", "linux").is_ok());
         assert!(resolve_catalog_install_cmd("kokoro-82m-int8", "android").is_ok());
-        assert!(resolve_catalog_install_cmd("lfm3-omni-2b-q4_0", "linux").is_ok());
+        let (_, omni_cmd) = resolve_catalog_install_cmd("lfm3-omni:latest", "linux").unwrap();
+        assert_eq!(omni_cmd, "ollama pull lfm3-omni:latest");
     }
 }

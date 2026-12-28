@@ -64,7 +64,9 @@ pub fn resolve_action_argv_for_concept(
         if !in_scope {
             continue;
         }
-        if field.required && raw.is_empty() {
+        let used_by_action = action.args.iter().any(|t| t.contains(&format!("{{{}}}", field.id)))
+            || (use_dynamic_flags && !field.flag.is_empty());
+        if field.required && used_by_action && raw.is_empty() {
             return Err(VayuError::InvalidArgs(format!("missing required field '{}'", field.label)));
         }
         if field.kind == "number" && !raw.is_empty() {

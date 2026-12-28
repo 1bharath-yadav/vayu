@@ -62,10 +62,12 @@ fn apply_select_value(st: &mut DesktopState, id: &str, val: &str) {
                 st.prefs.stt_provider = val.into();
                 st.prefs.stt_model.clear();
                 st.prefs.save();
-                if val == "ollama" {
-                    st.send_rpc(RpcCmd::GetCatalog);
-                }
+                st.send_rpc(RpcCmd::GetCatalog);
             }
+        }
+        "voice-stt-model" => {
+            st.prefs.stt_model = val.into();
+            st.prefs.save();
         }
         "voice-tts" => {
             if st.prefs.tts_provider != val {
@@ -73,10 +75,12 @@ fn apply_select_value(st: &mut DesktopState, id: &str, val: &str) {
                 st.prefs.tts_model.clear();
                 st.prefs.tts_voice.clear();
                 st.prefs.save();
-                if val == "ollama" {
-                    st.send_rpc(RpcCmd::GetCatalog);
-                }
+                st.send_rpc(RpcCmd::GetCatalog);
             }
+        }
+        "voice-tts-model" => {
+            st.prefs.tts_model = val.into();
+            st.prefs.save();
         }
         "voice-lang" => {
             st.prefs.voice_lang = val.into();

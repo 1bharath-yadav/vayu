@@ -1,37 +1,31 @@
-//! Settings → Voice & Audio view using flat hairline rows and direct Inference Artifact pointers.
+//! Minimal Settings → Voice view: left label + right inference selector + dynamic model selector.
+//! Advanced tuning (flags, presets, VAD, denoise) lives in the Voice artifacts.
 
 use rune::{El, col, el, row};
 
-use crate::components::{
-    group_heading, page_header, settings_group, settings_row, status_badge, tone_ok, tone_warn,
-};
+use crate::components::{group_heading, page_header, settings_group, settings_row};
 use crate::models::{ActiveTab, SettingsSubTab};
 use crate::platform_ui::UiContext;
 use crate::rpc::RpcCmd;
 use crate::select::select_trigger;
 use crate::state::DesktopState;
-use crate::theme::{accent, green, input_box, mint, muted, primary_pill, secondary_pill, surface_alt, text_col};
+use crate::theme::{accent, input_box, mint, muted, primary_pill, secondary_pill, text_col};
 use crate::ui_overlays::SelectOption;
 
-fn default_pointer(role: &str, provider: &str) -> (&'static str, &'static str) {
-    match (role, provider) {
-        ("stt", "sherpa-onnx") => ("sherpa-onnx-studio", "parakeet-stt"),
-        ("stt", "ollama") => ("ollama-studio", "stt"),
-        ("stt", "whisper-cli") => ("whisper-cpp-studio", "whisper-stt"),
-        ("tts", "sherpa-onnx") => ("sherpa-onnx-studio", "kokoro-tts"),
-        ("tts", "ollama") => ("ollama-studio", "tts"),
-        ("vad", "silero-vad-v5") => ("sherpa-onnx-studio", "silero-vad"),
-        _ => ("", ""),
+fn default_pointer(provider: &str, role: &str) -> (&'static str, &'static str) {
+    match (provider, role) {
+        ("sherpa-onnx", "stt") => ("sherpa-onnx-studio", "parakeet-stt"),
+        ("ollama", "stt") => ("ollama-studio", "stt"),
+        ("whisper-cli", "stt") => ("whisper-cpp-studio", "whisper-stt"),
+        ("sherpa-onnx", "tts") => ("sherpa-onnx-studio", "kokoro-tts"),
+        ("ollama", "tts") => ("ollama-studio", "tts"),
+        _ => ("sherpa-onnx-studio", ""),
     }
 }
 
 fn jump_to_artifact(st: &mut DesktopState, art_id: &str, concept_id: &str) {
-    if art_id.is_empty() {
-        return;
-    }
     if !st.artifacts.iter().any(|a| a.id == art_id) {
         st.send_rpc(RpcCmd::SyncAll);
-        st.show_toast(format!("Loading artifact {art_id}…"));
     }
     st.active_tab = ActiveTab::Artifacts;
     st.open_artifact(art_id);
@@ -40,214 +34,122 @@ fn jump_to_artifact(st: &mut DesktopState, art_id: &str, concept_id: &str) {
     }
 }
 
-fn pointer_action(id: &str, art_id: &str, concept_id: &str, loaded: bool) -> El {
-    let a = art_id.to_string();
-    let c = concept_id.to_string();
-    row().center_y().gap(8.0)
-        .child(status_badge(
-            if loaded { "Artifact" } else { "Not loaded" },
-            if loaded { green() } else { muted() },
-            if loaded { tone_ok() } else { surface_alt() },
-        ))
-        .child(secondary_pill(id.to_string(), "Configure →", text_col()).on_press(
-            move |st: &mut DesktopState| jump_to_artifact(st, &a, &c),
-        ))
+fn models_for_provider(s: &DesktopState, provider: &str, role: &str) -> Vec<SelectOption> {
+    let mut opts: Vec<SelectOption> = s
+        .catalog
+        .models
+        .iter()
+        .filter(|m| m.runtime.eq_ignore_ascii_case(provider) && m.kind.to_ascii_lowercase().contains(role))
+        .map(|m| SelectOption::new(m.id.clone(), m.label.clone(), if m.installed { "Installed" } else { m.size.as_str() }))
+        .collect();
+    if opts.is_empty() {
+        let fallback = match (provider, role) {
+            ("android", _) => vec![SelectOption::new("", "System default", "")],
+            ("sarvam", "stt") => vec![
+                SelectOption::new("saarika:v2.5", "saarika:v2.5", ""),
+                SelectOption::new("saaras:v3", "saaras:v3", ""),
+            ],
+            ("sarvam", "tts") => vec![
+                SelectOption::new("bulbul:v3", "bulbul:v3", ""),
+                SelectOption::new("bulbul:v2", "bulbul:v2", ""),
+            ],
+            ("ollama", _) => vec![SelectOption::new("lfm3-omni:latest", "LFM3 Omni (latest)", "")],
+            ("sherpa-onnx", "stt") => vec![SelectOption::new("parakeet-tdt-0.6b-v3", "Parakeet TDT 0.6B v3", "")],
+            ("sherpa-onnx", "tts") => vec![SelectOption::new("kokoro-82m-int8", "Kokoro 82M int8", "")],
+            ("whisper-cli", "stt") => vec![SelectOption::new("ggml-tiny.bin", "ggml-tiny.bin", "")],
+            _ => vec![SelectOption::new("", "Default", "")],
+        };
+        opts.extend(fallback);
+    }
+    opts
+}
+
+fn compact_row(label: &str, control: El) -> El {
+    settings_row(None, None, label, "", muted(), control)
 }
 
 pub fn render_voice(s: &DesktopState, ctx: UiContext) -> El {
     let full = ctx.metrics.segmented_full_width;
     let mh = ctx.metrics.min_tap_height;
-    let active_vad = if s.prefs.vad_provider.is_empty() { "silero-vad-v5" } else { s.prefs.vad_provider.as_str() };
 
     let mut stt_opts = Vec::new();
     if ctx.caps.android_floating_bubble {
-        stt_opts.push(SelectOption::new("android", "Android Speech", "Built-in SpeechRecognizer (zero download)"));
+        stt_opts.push(SelectOption::new("android", "Android", ""));
     }
     stt_opts.extend([
-        SelectOption::new("sherpa-onnx", "Sherpa ONNX", "Local Parakeet / Whisper ONNX"),
-        SelectOption::new("ollama", "Ollama", "Local Ollama audio endpoint"),
-        SelectOption::new("whisper-cli", "whisper.cpp", "Local whisper-cli binary"),
-        SelectOption::new("sarvam", "Sarvam AI", "Cloud REST STT (Indic & English)"),
+        SelectOption::new("sherpa-onnx", "Sherpa ONNX", ""),
+        SelectOption::new("ollama", "Ollama", ""),
+        SelectOption::new("whisper-cli", "whisper.cpp", ""),
+        SelectOption::new("sarvam", "Sarvam AI", ""),
     ]);
     let stt_disp = stt_opts.iter().find(|o| o.value == s.prefs.stt_provider).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.stt_provider.clone());
-    let stt_seg = select_trigger("voice-stt", "Speech-to-Text Engine", &s.prefs.stt_provider, stt_disp, stt_opts, full, mh);
+    let stt_sel = select_trigger("voice-stt", "STT", &s.prefs.stt_provider, stt_disp, stt_opts, full, mh);
+
+    let stt_models = models_for_provider(s, &s.prefs.stt_provider, "stt");
+    let stt_model_cur = if s.prefs.stt_model.is_empty() {
+        stt_models.first().map(|o| o.value.clone()).unwrap_or_default()
+    } else {
+        s.prefs.stt_model.clone()
+    };
+    let stt_model_disp = stt_models.iter().find(|o| o.value == stt_model_cur).map(|o| o.label.clone()).unwrap_or_else(|| stt_model_cur.clone());
+    let stt_model_sel = select_trigger("voice-stt-model", "STT Model", &stt_model_cur, stt_model_disp, stt_models, full, mh);
 
     let mut tts_opts = Vec::new();
     if ctx.caps.android_floating_bubble {
-        tts_opts.push(SelectOption::new("android", "Android TTS", "Built-in system TextToSpeech"));
+        tts_opts.push(SelectOption::new("android", "Android", ""));
     }
     tts_opts.extend([
-        SelectOption::new("sherpa-onnx", "Sherpa ONNX", "Local Kokoro TTS"),
-        SelectOption::new("ollama", "Ollama", "Local Ollama voice endpoint"),
-        SelectOption::new("sarvam", "Sarvam AI", "Cloud REST TTS (Bulbul)"),
+        SelectOption::new("sherpa-onnx", "Sherpa ONNX", ""),
+        SelectOption::new("ollama", "Ollama", ""),
+        SelectOption::new("sarvam", "Sarvam AI", ""),
     ]);
     let tts_disp = tts_opts.iter().find(|o| o.value == s.prefs.tts_provider).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.tts_provider.clone());
-    let tts_seg = select_trigger("voice-tts", "Text-to-Speech Engine", &s.prefs.tts_provider, tts_disp, tts_opts, full, mh);
+    let tts_sel = select_trigger("voice-tts", "TTS", &s.prefs.tts_provider, tts_disp, tts_opts, full, mh);
+
+    let tts_models = models_for_provider(s, &s.prefs.tts_provider, "tts");
+    let tts_model_cur = if s.prefs.tts_model.is_empty() {
+        tts_models.first().map(|o| o.value.clone()).unwrap_or_default()
+    } else {
+        s.prefs.tts_model.clone()
+    };
+    let tts_model_disp = tts_models.iter().find(|o| o.value == tts_model_cur).map(|o| o.label.clone()).unwrap_or_else(|| tts_model_cur.clone());
+    let tts_model_sel = select_trigger("voice-tts-model", "TTS Model", &tts_model_cur, tts_model_disp, tts_models, full, mh);
 
     let lang_opts = vec![
-        SelectOption::new("auto", "Auto-detect", "Detect spoken language automatically"),
-        SelectOption::new("en-US", "English (US)", "Standard US English"),
-        SelectOption::new("en-IN", "English (India)", "Indian English"),
-        SelectOption::new("te-IN", "Telugu (te-IN)", "Telugu speech & voice"),
-        SelectOption::new("hi-IN", "Hindi (hi-IN)", "Hindi speech & voice"),
+        SelectOption::new("auto", "Auto", ""),
+        SelectOption::new("en-US", "English (US)", ""),
+        SelectOption::new("en-IN", "English (IN)", ""),
+        SelectOption::new("te-IN", "Telugu", ""),
+        SelectOption::new("hi-IN", "Hindi", ""),
     ];
     let lang_disp = lang_opts.iter().find(|o| o.value == s.prefs.voice_lang).map(|o| o.label.clone()).unwrap_or_else(|| s.prefs.voice_lang.clone());
-    let lang_seg = select_trigger("voice-lang", "Voice Language", &s.prefs.voice_lang, lang_disp, lang_opts, full, mh);
+    let lang_sel = select_trigger("voice-lang", "Language", &s.prefs.voice_lang, lang_disp, lang_opts, full, mh);
 
-    let vad_opts = vec![
-        SelectOption::new("silero-vad-v5", "Silero VAD v5", "Neural speech onset & silence detector"),
-        SelectOption::new("energy", "Energy threshold", "Lightweight RMS volume gate"),
-        SelectOption::new("off", "Off", "Disable automatic silence detection"),
+    let mut rows = vec![
+        compact_row("STT", stt_sel),
+        compact_row("STT Model", stt_model_sel),
+        compact_row("TTS", tts_sel),
+        compact_row("TTS Model", tts_model_sel),
+        compact_row("Language", lang_sel),
     ];
-    let vad_disp = vad_opts.iter().find(|o| o.value == active_vad).map(|o| o.label.clone()).unwrap_or_else(|| active_vad.to_string());
-    let vad_seg = select_trigger("voice-vad", "Voice Activity Detector", active_vad, vad_disp, vad_opts, full, mh);
 
-    let (def_stt_a, def_stt_c) = default_pointer("stt", &s.prefs.stt_provider);
-    let stt_art = if !s.prefs.stt_artifact_id.is_empty() && s.prefs.stt_provider != "sarvam" {
-        s.prefs.stt_artifact_id.as_str()
-    } else {
-        def_stt_a
-    };
-    let stt_con = if !s.prefs.stt_concept_id.is_empty() && s.prefs.stt_provider != "sarvam" {
-        s.prefs.stt_concept_id.as_str()
-    } else {
-        def_stt_c
-    };
-
-    let (def_tts_a, def_tts_c) = default_pointer("tts", &s.prefs.tts_provider);
-    let tts_art = if !s.prefs.tts_artifact_id.is_empty() && s.prefs.tts_provider != "sarvam" {
-        s.prefs.tts_artifact_id.as_str()
-    } else {
-        def_tts_a
-    };
-    let tts_con = if !s.prefs.tts_concept_id.is_empty() && s.prefs.tts_provider != "sarvam" {
-        s.prefs.tts_concept_id.as_str()
-    } else {
-        def_tts_c
-    };
-
-    let stt_ptr_row = if s.prefs.stt_provider == "sarvam" {
-        settings_row(
+    if s.prefs.stt_provider == "sarvam" || s.prefs.tts_provider == "sarvam" {
+        rows.push(settings_row(
             None,
             None,
-            "Sarvam API key",
-            "Configured under Settings → API keys",
+            "Sarvam key",
+            "",
             muted(),
-            secondary_pill("voice-stt-keys", "API keys →", accent()).on_press(|st: &mut DesktopState| {
+            secondary_pill("voice-keys", "Keys →", accent()).on_press(|st: &mut DesktopState| {
                 st.settings_tab = SettingsSubTab::ApiKeys;
             }),
-        )
-    } else {
-        let model_note = if s.prefs.stt_model.is_empty() { "default" } else { &s.prefs.stt_model };
-        settings_row(
-            None,
-            None,
-            format!("{stt_art} / {stt_con}"),
-            format!("Active model: {model_note} · flags live in artifact"),
-            muted(),
-            pointer_action("voice-open-stt-art", stt_art, stt_con, s.artifacts.iter().any(|a| a.id == stt_art)),
-        )
-    };
-
-    let tts_ptr_row = if s.prefs.tts_provider == "sarvam" {
-        settings_row(
-            None,
-            None,
-            "Sarvam API key",
-            "Configured under Settings → API keys",
-            muted(),
-            secondary_pill("voice-tts-keys", "API keys →", accent()).on_press(|st: &mut DesktopState| {
-                st.settings_tab = SettingsSubTab::ApiKeys;
-            }),
-        )
-    } else {
-        let model_note = if s.prefs.tts_model.is_empty() { "default" } else { &s.prefs.tts_model };
-        let voice_note = if s.prefs.tts_voice.is_empty() { "default" } else { &s.prefs.tts_voice };
-        settings_row(
-            None,
-            None,
-            format!("{tts_art} / {tts_con}"),
-            format!("Model: {model_note} · voice: {voice_note}"),
-            muted(),
-            pointer_action("voice-open-tts-art", tts_art, tts_con, s.artifacts.iter().any(|a| a.id == tts_art)),
-        )
-    };
-
-    let mut pipeline_rows = vec![
-        settings_row(None, None, "Speech-to-Text (STT)", "Active transcription engine", muted(), stt_seg),
-        stt_ptr_row,
-        settings_row(None, None, "Text-to-Speech (TTS)", "Active speech synthesis engine", muted(), tts_seg),
-        tts_ptr_row,
-        settings_row(None, None, "Language", "Preferred spoken & output locale", muted(), lang_seg),
-    ];
-
-    let mut proc_rows = vec![
-        settings_row(None, None, "Voice Activity (VAD)", "Speech onset & silence detector", muted(), vad_seg),
-        settings_row(
-            None,
-            None,
-            "Audio Denoise (GTCRN)",
-            "Speech enhancement ONNX & FFmpeg filters live in artifact",
-            muted(),
-            pointer_action("voice-open-denoise-art", "audio-cleaner", "gtcrn", s.artifacts.iter().any(|a| a.id == "audio-cleaner")),
-        ),
-        crate::components::settings_switch_row(
-            "voice-ambient",
-            None,
-            "Ambient sound cues",
-            "Play subtle cues when listening, completing, or encountering errors",
-            s.prefs.ambient_sounds,
-            false,
-        )
-        .on_press(|st: &mut DesktopState| {
-            st.prefs.ambient_sounds = !st.prefs.ambient_sounds;
-            st.prefs.save();
-        }),
-        settings_row(
-            None,
-            None,
-            "Live Speech Call Mode",
-            "Full-screen RMS-reactive orb with duplex & ambient cues",
-            muted(),
-            secondary_pill("voice-open-call", "Open Call UI", accent()).on_press(|st: &mut DesktopState| {
-                st.overlays.call_mode_open = true;
-            }),
-        ),
-        settings_row(
-            None,
-            None,
-            "Live Reflex (gemini-4-live)",
-            "Streaming audio/vision, duplex mode & grid overlay",
-            muted(),
-            row().center_y().gap(8.0)
-                .child(status_badge("Opt-in", accent(), tone_warn()))
-                .child(secondary_pill("voice-open-live", "Configure →", text_col()).on_press(|st: &mut DesktopState| {
-                    st.settings_tab = SettingsSubTab::Live;
-                    st.send_rpc(RpcCmd::GetLiveConfig);
-                })),
-        ),
-    ];
-    if active_vad == "silero-vad-v5" {
-        proc_rows.insert(
-            1,
-            settings_row(
-                None,
-                None,
-                "sherpa-onnx-studio / silero-vad",
-                "Thresholds, silence window & threads live in artifact",
-                muted(),
-                pointer_action("voice-open-vad-art", "sherpa-onnx-studio", "silero-vad", s.artifacts.iter().any(|a| a.id == "sherpa-onnx-studio")),
-            ),
-        );
+        ));
     }
 
-    let test_sub = if s.voice_status.is_empty() {
-        "Verify microphone capture and spoken playback".to_string()
-    } else {
-        s.voice_status.clone()
-    };
-    let test_sub_c = if s.voice_status.is_empty() { muted() } else { mint() };
-    let _ = &mut pipeline_rows;
+    let (stt_art, stt_con) = default_pointer(&s.prefs.stt_provider, "stt");
+    let (tts_art, tts_con) = default_pointer(&s.prefs.tts_provider, "tts");
+    let test_sub = if s.voice_status.is_empty() { "" } else { s.voice_status.as_str() };
+    let test_c = if s.voice_status.is_empty() { muted() } else { mint() };
 
     col()
         .w_full()
@@ -258,19 +160,51 @@ pub fn render_voice(s: &DesktopState, ctx: UiContext) -> El {
             vec![secondary_pill("voice-cat-sync", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
                 st.send_rpc(RpcCmd::GetCatalog);
                 st.send_rpc(RpcCmd::SyncAll);
-                st.show_toast("Refreshing inference artifacts & catalog");
             })],
         ))
-        .child(col().w_full().child(group_heading("Speech Pipeline")).child(settings_group(pipeline_rows)))
-        .child(col().w_full().child(group_heading("Detection, Denoise & Live")).child(settings_group(proc_rows)))
+        .child(settings_group(rows))
         .child(
-            col().w_full().child(group_heading("Voice Check")).child(settings_group(vec![
+            col().w_full().child(group_heading("Artifacts")).child(settings_group(vec![
                 settings_row(
                     None,
                     None,
-                    "Test speech & mic",
+                    "STT / VAD",
+                    "",
+                    muted(),
+                    secondary_pill("voice-open-stt", "Open →", text_col()).on_press(move |st: &mut DesktopState| {
+                        jump_to_artifact(st, stt_art, stt_con);
+                    }),
+                ),
+                settings_row(
+                    None,
+                    None,
+                    "TTS",
+                    "",
+                    muted(),
+                    secondary_pill("voice-open-tts", "Open →", text_col()).on_press(move |st: &mut DesktopState| {
+                        jump_to_artifact(st, tts_art, tts_con);
+                    }),
+                ),
+                settings_row(
+                    None,
+                    None,
+                    "Denoise",
+                    "",
+                    muted(),
+                    secondary_pill("voice-open-denoise", "Open →", text_col()).on_press(|st: &mut DesktopState| {
+                        jump_to_artifact(st, "audio-cleaner", "gtcrn");
+                    }),
+                ),
+            ])),
+        )
+        .child(
+            col().w_full().child(group_heading("Test")).child(settings_group(vec![
+                settings_row(
+                    None,
+                    None,
+                    "Check",
                     test_sub,
-                    test_sub_c,
+                    test_c,
                     row().w_full().flex_wrap().gap(8.0).center_y()
                         .child(el().grow(1.0).min_w(160.0).child(
                             input_box(&s.voice_test_in, "voice-test-in", "Voice test", "Text to speak…")
@@ -289,7 +223,7 @@ pub fn render_voice(s: &DesktopState, ctx: UiContext) -> El {
                                 sarvam_key: st.prefs.sarvam_key.clone(),
                             });
                         }))
-                        .child(secondary_pill("voice-test-mic", if s.voice_busy { "Listening…" } else { "Test Mic" }, if s.voice_busy { accent() } else { text_col() }).on_press(|st: &mut DesktopState| {
+                        .child(secondary_pill("voice-test-mic", if s.voice_busy { "Listening…" } else { "Mic" }, if s.voice_busy { accent() } else { text_col() }).on_press(|st: &mut DesktopState| {
                             if st.voice_busy { return; }
                             st.voice_busy = true;
                             st.voice_status = "Listening for 4s…".into();

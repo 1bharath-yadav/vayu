@@ -280,24 +280,25 @@
       "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\""
     },
     {
-      "id": "lfm3-omni-2b-q4_0",
+      "id": "lfm3-omni:latest",
       "slot": "omni_stt_tts",
-      "runtime": "llama-cpp",
+      "runtime": "ollama",
       "kind": "stt+tts",
-      "label": "LFM3 Omni 2B Q4_0",
-      "size": "~1.05 GB",
-      "size_mb": 1075,
-      "source": "LiquidAI/LFM3-Omni-2B-GGUF",
-      "note": "Includes matching mmproj-LFM3-Omni-2B-Q4_0.gguf projector for audio/vision.",
+      "label": "LFM3 Omni (Ollama)",
+      "size": "~1.4 GB",
+      "size_mb": 1400,
+      "source": "ollama:lfm3-omni:latest",
+      "note": "Pulled directly via Ollama (`ollama pull lfm3-omni:latest`).",
       "languages": ["en", "multi"],
       "platforms": ["linux", "windows", "android"],
       "recommended_on": ["linux", "windows", "android"],
-      "match": "LFM3-Omni-2B-Q4_0.gguf",
+      "match": "lfm3-omni:latest",
       "install_cmds": {
-        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/LFM3-Omni-2B-Q4_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/mmproj-LFM3-Omni-2B-Q4_0.gguf",
-        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/LFM3-Omni-2B-Q4_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/mmproj-LFM3-Omni-2B-Q4_0.gguf"
+        "linux": "ollama pull lfm3-omni:latest",
+        "windows": "ollama pull lfm3-omni:latest",
+        "android": "ollama pull lfm3-omni:latest"
       },
-      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fSL -o \"$HOME/.local/share/vayu/models/LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/LFM3-Omni-2B-Q4_0.gguf && curl -fSL -o \"$HOME/.local/share/vayu/models/mmproj-LFM3-Omni-2B-Q4_0.gguf\" https://huggingface.co/LiquidAI/LFM3-Omni-2B-GGUF/resolve/main/mmproj-LFM3-Omni-2B-Q4_0.gguf"
+      "install_cmd": "ollama pull lfm3-omni:latest"
     }
   ]
 }
