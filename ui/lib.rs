@@ -128,7 +128,9 @@ pub fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
     }
     shell = shell.child(el().grow(1.0).min_w(0.0).h_full().child(content));
 
-    let body = if show_bottom_nav {
+    let body = if s.overlays.call_mode_open {
+        call_mode::render_call_mode(s)
+    } else if show_bottom_nav {
         rune::col().w_full().h_full().fill(bg()).child(shell).child(render_bottom_nav(s))
     } else {
         rune::col().w_full().h_full().fill(bg()).child(shell)
@@ -192,12 +194,6 @@ pub fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
         root = root.child(
             el().pin(Some(safe_left), Some(safe_top), Some(safe_right), Some(pad_bottom))
                 .child(session_menu::render_delete_dialog(s)),
-        );
-    }
-    if s.overlays.call_mode_open {
-        root = root.child(
-            el().pin(Some(safe_left), None, Some(safe_right), Some(pad_bottom))
-                .child(call_mode::render_call_mode(s)),
         );
     }
     if !s.overlays.toasts.is_empty() {
@@ -301,14 +297,11 @@ fn handle_onboarding_back(st: &mut DesktopState) -> bool {
 
 fn handle_back(st: &mut DesktopState) -> bool {
     if st.overlays.call_mode_open {
-        st.overlays.call_mode_open = false;
-        if st.voice_busy {
-            st.voice_busy = false;
-            st.mic_levels.clear();
-            if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
-            #[cfg(target_os = "android")]
-            let _ = android_jni::dispatch_android_cmd("voice_stop", "{}");
+        if st.overlays.live_menu_open {
+            st.overlays.live_menu_open = false;
+            return true;
         }
+        call_mode::close_live_mode(st);
         return true;
     }
     if st.overlays.delete_confirm_open {
@@ -437,12 +430,25 @@ pub fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
                 s.overlays.pair_error.clear();
                 s.overlays.pair_sheet = 1;
             }
+            "camera_frame" => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.payload_json)
+                    && let Some(b64) = v.get("jpeg_b64").and_then(|x| x.as_str())
+                    && s.live_running
+                    && s.live_camera_on
+                {
+                    s.send_rpc(RpcCmd::LivePushFrame { jpeg_b64: b64.to_string() });
+                }
+            }
             "toast" => s.show_toast(ev.payload_json),
             _ => {}
         }
     }
     s.check_composer_triggers();
-    if s.voice_busy && let Ok(lv) = s.shared_levels.lock() && !lv.is_empty() && *lv != s.mic_levels {
+    if (s.voice_busy || s.live_running || s.overlays.call_mode_open)
+        && let Ok(lv) = s.shared_levels.lock()
+        && !lv.is_empty()
+        && *lv != s.mic_levels
+    {
         s.mic_levels.clone_from(&lv);
         dirty = true;
     }
@@ -469,8 +475,9 @@ pub fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
         s.send_rpc(RpcCmd::PollJob(j.id.clone()));
     }
     let ob_anim = !s.prefs.onboarded && s.overlays.onboarding_step == 0;
-    let busy = s.prompt_busy || s.voice_busy || s.live_running || s.staging_count > 0 || s.formats_loading || job_running || ob_anim;
-    let delay = if s.voice_busy || s.prompt_busy { 33 } else if ob_anim { 33 } else if s.live_running || s.staging_count > 0 { 60 } else if busy { 120 } else { 300 };
+    let live_anim = s.overlays.call_mode_open || s.live_running;
+    let busy = s.prompt_busy || s.voice_busy || live_anim || s.staging_count > 0 || s.formats_loading || job_running || ob_anim;
+    let delay = if s.voice_busy || s.prompt_busy || ob_anim || live_anim { 33 } else if s.staging_count > 0 { 60 } else if busy { 120 } else { 300 };
     tx.wake_after(Duration::from_millis(delay));
     dirty || busy
 }

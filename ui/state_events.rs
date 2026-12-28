@@ -166,10 +166,21 @@ impl DesktopState {
                     self.swarm_config = v;
                     self.sync_swarm_edits();
                 }
-                UiEvent::LiveConfig { live, keys, running, feature_live_ws } => {
+                UiEvent::LiveConfig { live, keys, running, camera_on, feature_live_ws } => {
                     self.live_config = live;
                     self.live_keys = keys;
                     self.live_running = running;
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        self.live_camera_on = camera_on;
+                    }
+                    #[cfg(target_os = "android")]
+                    if !running {
+                        self.live_camera_on = false;
+                        let _ = crate::android_jni::dispatch_android_cmd("live_camera_stop", "{}");
+                    }
+                    #[cfg(target_os = "android")]
+                    let _ = camera_on;
                     self.live_feature_ws = feature_live_ws;
                     self.sync_live_edits();
                 }
@@ -405,6 +416,9 @@ impl DesktopState {
                 }
                 UiEvent::PickedPath { target, path } => {
                     match target.as_str() {
+                        "live_attach" => {
+                            self.send_rpc(RpcCmd::LiveSendFile { path });
+                        }
                         "chat_attach" => {
                             let name = std::path::Path::new(&path)
                                 .file_name().map(|n| n.to_string_lossy().into_owned())

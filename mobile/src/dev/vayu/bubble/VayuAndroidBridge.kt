@@ -74,6 +74,7 @@ object VayuAndroidBridge {
     @JvmStatic
     fun clearActivity(activity: Activity) {
         if (activityRef?.get() === activity) {
+            LiveCameraStreamer.stop()
             activityRef = null
             if (loaded) runCatching { nativeSetActivityActive(false) }
         }
@@ -397,6 +398,14 @@ object VayuAndroidBridge {
             }
             "voice_stop" -> {
                 mainHandler.post { stopContinuousListen() }
+                true
+            }
+            "live_camera_start" -> {
+                val facing = p.optString("facing", "front")
+                LiveCameraStreamer.start(ctx, activityRef?.get(), facing)
+            }
+            "live_camera_stop" -> {
+                LiveCameraStreamer.stop()
                 true
             }
             "voice_speak" -> {

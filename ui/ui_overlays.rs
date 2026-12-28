@@ -96,6 +96,7 @@ pub struct UiOverlays {
     pub rename_input: TextEdit,
     pub delete_confirm_open: bool,
     pub call_mode_open: bool,
+    pub live_menu_open: bool,
     pub onboarding_step: u8,
     pub setup_page: u8,       // 0 = Curated Setup home, 1 = Inferences, 2 = Models, 3 = Agents
     pub pair_mode: u8,        // 0 = CLI, 1 = Desktop
@@ -124,6 +125,7 @@ impl Default for UiOverlays {
             rename_input: TextEdit::new(""),
             delete_confirm_open: false,
             call_mode_open: false,
+            live_menu_open: false,
             onboarding_step: 0,
             setup_page: 0,
             pair_mode: 0,

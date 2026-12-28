@@ -46,6 +46,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     live: r.get("live").cloned().unwrap_or(json!({})),
                     keys: r.get("keys").cloned().unwrap_or(json!({})),
                     running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                    camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                     feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                 });
             }
@@ -206,6 +207,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                     });
                 }
@@ -219,6 +221,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                     });
                     let _ = ev_tx.send(UiEvent::Toast("Saved live provider config".into()));
@@ -239,6 +242,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                     });
                     let _ = ev_tx.send(UiEvent::Toast(if clear {
@@ -263,6 +267,35 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live stop: {e}"))); }
             }
             handle_cmd(ep, tok, RpcCmd::GetLiveConfig, ev_tx);
+        }
+        RpcCmd::LiveCamera { enabled } => {
+            match rpc_call(ep, tok, "live_camera", json!({ "enabled": enabled })) {
+                Ok(r) => {
+                    let on = r.get("camera_on").and_then(Value::as_bool).unwrap_or(enabled);
+                    let _ = ev_tx.send(UiEvent::LiveConfig {
+                        live: r.get("live").cloned().unwrap_or(json!({})),
+                        keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
+                        camera_on: on,
+                        feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
+                    });
+                    let _ = ev_tx.send(UiEvent::Toast(if on { "Camera shared with Live" } else { "Camera stopped" }.into()));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Camera error: {e}"))); }
+            }
+        }
+        RpcCmd::LivePushFrame { jpeg_b64 } => {
+            let _ = rpc_call(ep, tok, "live_push_frame", json!({ "jpeg_b64": jpeg_b64, "source": "camera" }));
+        }
+        RpcCmd::LiveSendFile { path } => {
+            match rpc_call(ep, tok, "live_send_file", json!({ "path": path })) {
+                Ok(r) => {
+                    let name = r.get("name").and_then(Value::as_str).unwrap_or("file");
+                    let kind = r.get("kind").and_then(Value::as_str).unwrap_or("file");
+                    let _ = ev_tx.send(UiEvent::Toast(format!("Sent {kind} to Live: {name}")));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Send to Live failed: {e}"))); }
+            }
         }
         RpcCmd::GetCatalog => {
             match rpc_call(ep, tok, "get_catalog", json!({})) {
