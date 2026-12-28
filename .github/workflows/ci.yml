@@ -42,6 +42,8 @@ jobs:
           ' ops/models.json > /dev/null
       - name: Run workspace unit tests
         run: cargo test --workspace
+      - name: Check vayu-cli with live-ws enabled
+        run: cargo check -p vayu-cli --features live-ws
       - name: Verify SKILL.md stays in sync with CLI
         run: cargo run -q -p vayu-cli -- skill --check SKILL.md
       - name: Cross-check Windows target
@@ -97,3 +99,21 @@ jobs:
           rm -f /tmp/kotlin.zip
       - name: Build Android APK
         run: bash mobile/build.sh --mode rune --abi arm64-v8a
+      - name: Verify APK size & compressed native lib
+        run: |
+          python3 - <<'PY'
+          import os, sys, zipfile
+          apk = "mobile/build/vayu-bubble.apk"
+          size = os.path.getsize(apk)
+          limit = 15 * 1024 * 1024
+          print(f"APK size: {size:,} bytes ({size / 1024 / 1024:.2f} MiB, limit 15.00 MiB)")
+          if size > limit:
+              sys.exit(f"APK exceeds 15 MiB limit: {size} > {limit}")
+          with zipfile.ZipFile(apk) as z:
+              so = z.getinfo("lib/arm64-v8a/libvayu_ui.so")
+              print(f"libvayu_ui.so: raw={so.file_size:,} cmp={so.compress_size:,} type={so.compress_type}")
+              if so.compress_type != zipfile.ZIP_DEFLATED:
+                  sys.exit(f"Expected deflated libvayu_ui.so (type=8), got type={so.compress_type}")
+          PY
+          AAPT2="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/34.0.0/aapt2"
+          "$AAPT2" dump xmltree --file AndroidManifest.xml mobile/build/vayu-bubble.apk | grep -q 'extractNativeLibs.*=.*true'

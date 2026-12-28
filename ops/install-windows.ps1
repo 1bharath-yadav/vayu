@@ -1,4 +1,4 @@
-# Idempotent Windows installer & updater for Vayu CLI (x86_64-pc-windows-msvc).
+# Idempotent Windows installer & updater for Vayu CLI (x86_64 / aarch64).
 # Verifies SHA256 checksums against SHA256SUMS.txt and updates User PATH safely.
 [CmdletBinding()]
 param(
@@ -14,7 +14,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:VAYU_REPO) { $env:VAYU_REPO } else { "1bharath-yadav/vayu" }
-$Target = "x86_64-pc-windows-msvc"
+$Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+$Target = if ($Arch -eq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
 
 function Resolve-LatestVersion {
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "vayu-installer" }

@@ -56,7 +56,7 @@ jobs:
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build vayu CLI (release)
-        run: cargo build --release -p vayu-cli
+        run: cargo build --release -p vayu-cli --features live-ws
       - name: Build vayu-ui overlay (release)
         run: cargo build --release --manifest-path ui/Cargo.toml
       - name: Package tar.gz and .deb
@@ -136,7 +136,7 @@ jobs:
           export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
-          cargo build --release -p vayu-cli --target aarch64-linux-android
+          cargo build --release -p vayu-cli --features live-ws --target aarch64-linux-android
           "${NDK_BIN}/llvm-strip" target/aarch64-linux-android/release/vayu
           VER="${{ steps.ver.outputs.version }}"
           ARCHIVE="vayu-${VER}-aarch64-linux-android"
@@ -152,14 +152,26 @@ jobs:
           path: dist/*.tar.gz
 
   build-windows:
-    name: Windows (x86_64)
-    runs-on: windows-latest
+    name: Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - arch: aarch64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: win-backend
+          key: win-backend-${{ matrix.arch }}
       - name: Resolve version
         id: ver
         shell: pwsh
@@ -172,20 +184,20 @@ jobs:
           }
           "version=$ver" >> $env:GITHUB_OUTPUT
       - name: Build vayu.exe (release)
-        run: cargo build --release -p vayu-cli
+        run: cargo build --release -p vayu-cli --features live-ws --target ${{ matrix.target }}
       - name: Package Windows zip (CLI)
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
-          $dir = "dist/vayu-$ver-x86_64-pc-windows-msvc"
+          $dir = "dist/vayu-$ver-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item target/release/vayu.exe, README.md, LICENSE -Destination $dir
-          Compress-Archive -Path "$dir/*" -DestinationPath "dist/vayu-$ver-x86_64-pc-windows-msvc.zip" -Force
+          Copy-Item target/${{ matrix.target }}/release/vayu.exe, README.md, LICENSE -Destination $dir
+          Compress-Archive -Path "$dir/*" -DestinationPath "dist/vayu-$ver-${{ matrix.target }}.zip" -Force
           Remove-Item -Recurse -Force $dir
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: windows-x86_64
+          name: windows-${{ matrix.arch }}
           path: dist/*.zip
 
   build-android:
@@ -241,6 +253,21 @@ jobs:
             export VAYU_ANDROID_KEYSTORE=/tmp/vayu-release.keystore
           fi
           bash mobile/build.sh --mode rune --abi arm64-v8a
+          python3 - <<'PY'
+          import os, sys, zipfile
+          apk = "mobile/build/vayu-bubble.apk"
+          size = os.path.getsize(apk)
+          limit = 15 * 1024 * 1024
+          print(f"APK size: {size:,} bytes ({size / 1024 / 1024:.2f} MiB, limit 15.00 MiB)")
+          if size > limit:
+              sys.exit(f"APK exceeds 15 MiB limit: {size} > {limit}")
+          with zipfile.ZipFile(apk) as z:
+              so = z.getinfo("lib/arm64-v8a/libvayu_ui.so")
+              print(f"libvayu_ui.so: raw={so.file_size:,} cmp={so.compress_size:,} type={so.compress_type}")
+              if so.compress_type != zipfile.ZIP_DEFLATED:
+                  sys.exit(f"Expected deflated libvayu_ui.so (type=8), got type={so.compress_type}")
+          PY
+          "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/34.0.0/aapt2" dump xmltree --file AndroidManifest.xml mobile/build/vayu-bubble.apk | grep -q 'extractNativeLibs.*=.*true'
           mkdir -p dist
           cp mobile/build/vayu-bubble.apk "dist/vayu-${{ steps.ver.outputs.version }}-android.apk"
       - name: Cleanup keystore
@@ -273,5 +300,5 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — live agent chat turns via `prompt` RPC, native STT/TTS + Sarvam AI + Termux:API, Agent Runtimes, GPU Probe, idempotent Setup tab, and floating overlay bubble), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64`, `aarch64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — compressed `~10 MiB` Rune APK with automatic GPU-to-CPU fallback), all built with `--features live-ws`, plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
