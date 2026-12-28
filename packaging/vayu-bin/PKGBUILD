@@ -2,7 +2,7 @@
 
 _pkgname=vayu
 pkgname="${_pkgname}-bin"
-pkgver=0.5.8 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
+pkgver=0.5.9 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
 pkgrel=1
 pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune desktop app & overlay HUD"
 arch=('x86_64' 'aarch64')
@@ -42,8 +42,8 @@ source_x86_64=(
 source_aarch64=(
   "${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz"
 )
-b2sums_x86_64=('2ea57b6904cee697173483665eab96cca45fd57f8a99163ae7228a48e889dc3ac2f226e3ad559e3a95b9bbe460a72eac1bd0429c20577b44b62bc5a17c0c8d39')
-b2sums_aarch64=('e6e4ec95f7a1cc65bfc6be714bc2107638502b0b51ef96e84708090cc9f7e7eae80394cc6071cd9d37c36a1e17d3791ba3c611f9e71dd1a28e500eaf9c7f3d9f')
+b2sums_x86_64=('cea9c64da8d4c9b184d397aaede0eea195baa0c4bf2ed7bb374e763b3489af72c7691fd614c7b0410aac0e8c2f9e25d2281ea31cc05db6c38cfc43edce0e7379')
+b2sums_aarch64=('363d48e203df82d41624f73c8b90d78d17f6078efb16942c3611200af70085f4ffa4a10d4337bb7f67cadc14aa525dbe1b42d0697ba3b4bbfb7dfb62bb66e3af')
 
 package() {
   local _arch_dir="${_pkgname}-${pkgver}-${CARCH}-unknown-linux-gnu"
