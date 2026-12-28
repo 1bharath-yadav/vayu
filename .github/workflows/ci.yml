@@ -42,6 +42,10 @@ jobs:
           ' ops/models.json > /dev/null
       - name: Run workspace unit tests
         run: cargo test --workspace
+      - name: Install ALSA dev headers for live-ws (cpal)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
       - name: Check vayu-cli with live-ws enabled
         run: cargo check -p vayu-cli --features live-ws
       - name: Verify SKILL.md stays in sync with CLI
