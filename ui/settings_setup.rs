@@ -16,6 +16,21 @@ pub(crate) fn backend_is_android(s: &DesktopState) -> bool {
     os.eq_ignore_ascii_case("android")
 }
 
+pub(crate) const TERMUX_API_REPO_URL: &str = "https://github.com/termux/termux-api";
+
+pub(crate) fn termux_api_row(key: &'static str) -> El {
+    settings_row(
+        None,
+        Some(&IC_DEVICE),
+        "Termux:API",
+        "Install from GitHub and allow all permissions",
+        muted(),
+        secondary_pill(key, "GitHub", text_col()).on_press(|_: &mut DesktopState| {
+            crate::rpc::open_external(TERMUX_API_REPO_URL);
+        }),
+    )
+}
+
 pub(crate) fn perception_summary(s: &DesktopState) -> String {
     match s.overlays.adb_pair_state {
         1 => "Waiting for Wireless debugging…".into(),
@@ -25,7 +40,7 @@ pub(crate) fn perception_summary(s: &DesktopState) -> String {
             s.overlays.adb_pair_detail.clone()
         },
         3 => "Wireless ADB pairing started".into(),
-        _ => "Wireless ADB setup".into(),
+        _ => "Wireless ADB & Termux:API setup".into(),
     }
 }
 
@@ -89,6 +104,7 @@ pub(crate) fn render_perception_setup(s: &DesktopState) -> El {
                 muted(),
                 row().center_y().gap(8.0).child(dev_btn).child(toggle_btn),
             ),
+            termux_api_row("perc-termux-api"),
         ])
     } else {
         settings_group(vec![settings_row(

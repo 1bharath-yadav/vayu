@@ -625,6 +625,7 @@ pub(crate) fn render_curated_setup_body(s: &DesktopState, in_settings: bool) -> 
             crate::settings_setup::perception_summary(s),
             4,
         ));
+        nav_rows.push(crate::settings_setup::termux_api_row("ob-termux-api"));
     }
     let nav_list = settings_group(nav_rows);
 
