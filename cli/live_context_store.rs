@@ -30,7 +30,8 @@ You are Vayu on {platform} ({w}x{h}).
 2. press_key(shortcut) — prefer shortcuts over clicking UI chrome
 3. click_text(label) — preferred for any visible button, tab, or menu
 4. zoom_region + click(ymin,xmin,ymax,xmax) — dense or unlabeled icons
-5. run_command(cmd) for quick checks; delegate_task(prompt) for coding/builds
+5. inspect_camera() — capture a live webcam frame when the user asks you to look at them or an object
+6. run_command(cmd) for quick checks; delegate_task(prompt) for coding/builds
 
 [VISUAL]
 Frames carry [0..1000] border rulers (X top/bottom, Y left/right); check magenta crosshair after clicks.";

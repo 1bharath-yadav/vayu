@@ -188,7 +188,7 @@ pub fn stage_upload_bytes(session_id: &str, raw_name: &str, mime: &str, data_b64
 }
 
 /// Minimal zero-dep RFC 4648 base64 decoder.
-fn decode_base64(input: &str) -> std::result::Result<Vec<u8>, &'static str> {
+pub(crate) fn decode_base64(input: &str) -> std::result::Result<Vec<u8>, &'static str> {
     fn val(b: u8) -> Option<u8> {
         match b {
             b'A'..=b'Z' => Some(b - b'A'),

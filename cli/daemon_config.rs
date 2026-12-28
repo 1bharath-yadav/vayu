@@ -238,6 +238,7 @@ pub fn live_config_snapshot_json(state: &DaemonState) -> Value {
         "live": state.cfg.live,
         "feature_live_ws": cfg!(feature = "live-ws"),
         "running": state.live_running,
+        "camera_on": state.live_camera_on,
         "env_file": vayu_core::config::env_file_path().display().to_string(),
         "keys": {
             "GEMINI_API_KEY": vayu_core::config::api_key_status("GEMINI_API_KEY"),

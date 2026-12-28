@@ -37,6 +37,7 @@ mod dot_tests;
 mod extras;
 mod jobs;
 mod live_audio;
+mod live_camera;
 mod live_context;
 mod live_context_store;
 mod live_runner;

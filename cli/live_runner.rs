@@ -34,7 +34,7 @@ pub(super) enum ToolTier {
 
 pub fn classify_tool(name: &str) -> ToolTier {
     match name {
-        "point_at" | "draw_annotation" | "clear_overlay" | "inspect_screen" | "zoom_region"
+        "point_at" | "draw_annotation" | "clear_overlay" | "inspect_screen" | "inspect_camera" | "zoom_region"
         | "delegate_task" | "open_app" | "focus_window" | "switch_workspace" => ToolTier::AutoAllow,
         _ => ToolTier::SafetyGated,
     }
@@ -113,6 +113,7 @@ pub fn live_status_json(st: &DaemonState) -> Value {
         "enabled": st.cfg.live.enabled,
         "feature_live_ws": cfg!(feature = "live-ws"),
         "running": st.live_running,
+        "camera_on": st.live_camera_on,
         "provider": st.cfg.live.provider,
         "model": st.cfg.live.model,
         "thinking_level": st.cfg.live.thinking_level,
@@ -126,6 +127,7 @@ pub fn live_status_json(st: &DaemonState) -> Value {
 pub fn stop_live_session(st: &mut DaemonState) -> Value {
     let was_running = st.live_running;
     st.live_running = false;
+    st.live_camera_on = false;
     if let Some(tx) = st.live_stop_tx.take() {
         let _ = tx.send(());
     }
@@ -194,14 +196,26 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
 
     let tx_session = session.tx_session();
     let (ctx_tx, mut ctx_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (frame_tx, mut frame_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     {
-        state.lock().await.live_ctx_tx = Some(ctx_tx);
+        let mut st = state.lock().await;
+        st.live_ctx_tx = Some(ctx_tx);
+        st.live_frame_tx = Some(frame_tx);
     }
     let tx_ctx_push = tx_session.clone();
     let ctx_task = tokio::spawn(async move {
         while let Some(note) = ctx_rx.recv().await {
             if let Err(e) = tx_ctx_push.send_context(&note).await {
                 tracing::debug!(error = %e, "live push context ended");
+                break;
+            }
+        }
+    });
+    let tx_frame_push = tx_session.clone();
+    let frame_task = tokio::spawn(async move {
+        while let Some(jpeg) = frame_rx.recv().await {
+            if let Err(e) = tx_frame_push.send_frame(&jpeg).await {
+                tracing::debug!(error = %e, "live push frame ended");
                 break;
             }
         }
@@ -262,6 +276,8 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         let mut user_buf = String::new();
         let mut model_buf = String::new();
         let mut turn_frame_sent = false;
+        let mut last_cam_at = Instant::now() - Duration::from_secs(2);
+        let mut last_spk_level = Instant::now() - Duration::from_millis(100);
 
         // gemini-live 0.1.9 ServerEvent does not emit ActivityStart, so send an initial frame
         // immediately on connect so Gemini never clicks blind on turn 1.
@@ -275,7 +291,17 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             tokio::select! {
                 _ = &mut stop_rx => break,
                 _ = ticker.tick() => {
-                    if let Some(force) = gate.should_poll_frame(Instant::now(), proactive)
+                    let cam_on = st_loop.lock().await.live_camera_on;
+                    if cam_on && last_cam_at.elapsed() >= Duration::from_millis(1000) {
+                        match tokio::task::spawn_blocking(|| crate::live_camera::capture_camera_jpeg(None)).await {
+                            Ok(Ok(jpeg)) => {
+                                let _ = session.send_frame(&jpeg).await;
+                            }
+                            Ok(Err(e)) => tracing::warn!(error = %e, "live camera capture failed"),
+                            Err(e) => tracing::warn!(error = %e, "live camera task failed"),
+                        }
+                        last_cam_at = Instant::now();
+                    } else if let Some(force) = gate.should_poll_frame(Instant::now(), proactive)
                         && let Ok(Some(frame)) = capture_live_frame(&st_loop, &encoder, force).await
                         && session.send_frame(&frame.jpeg).await.is_ok()
                     {
@@ -299,7 +325,17 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                         LiveEvent::ActivityEnd => gate.on_activity_end(),
                         LiveEvent::AudioOut(pcm24k) => {
                             let _ = audio.enqueue_playback(&pcm24k);
+                            let emit_lvl = last_spk_level.elapsed() >= Duration::from_millis(32);
+                            let lvl = if emit_lvl {
+                                last_spk_level = Instant::now();
+                                Some(crate::voice_io::compute_pcm_dbfs_norm(&pcm24k))
+                            } else {
+                                None
+                            };
                             let mut st = st_loop.lock().await;
+                            if let Some(value) = lvl {
+                                let _ = st.tx.send(HudEvent::Level { value });
+                            }
                             if st.fsm.state != vayu_core::VoiceState::Speaking {
                                 let _ = st.fsm.transition(vayu_core::VoiceState::Speaking, Some(vayu_core::VoicePhase::Speaking), "Speaking");
                                 st.emit_state();
@@ -471,10 +507,13 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         audio.stop();
         mic_task.abort();
         ctx_task.abort();
+        frame_task.abort();
         let mut st = st_loop.lock().await;
         st.live_running = false;
+        st.live_camera_on = false;
         st.live_stop_tx = None;
         st.live_ctx_tx = None;
+        st.live_frame_tx = None;
         st.live_zoom_bounds = None;
         let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(vayu_core::VoicePhase::Idle), "Ready");
         st.emit_state();

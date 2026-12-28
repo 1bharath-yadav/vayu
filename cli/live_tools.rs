@@ -63,6 +63,17 @@ pub fn default_live_tools() -> Vec<(String, String, Value)> {
             json!({ "type": "OBJECT", "properties": {} }),
         ),
         (
+            "inspect_camera".into(),
+            "Capture and send a fresh camera/webcam frame (Linux V4L2/libcamera, Windows dshow, Android front/back). Pass optional device ('front'/'back'/'/dev/videoN') or enable:true/false.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "device": { "type": "STRING" },
+                    "enable": { "type": "BOOLEAN" }
+                }
+            }),
+        ),
+        (
             "zoom_region".into(),
             "Crop a native-resolution patch of a y-first [ymin, xmin, ymax, xmax] [0..1000] region with full-screen [0..1000] coordinate rulers burned onto the borders. Read click coordinates directly from the labels.".into(),
             json!({
@@ -320,17 +331,33 @@ where
                 (resp.result.unwrap_or_else(|| json!({ "ok": resp.ok })), None)
             }
             "inspect_screen" => match capture_live_frame(&state, &encoder, true).await {
-                Ok(Some(frame)) => {
-                    let meta = json!({
-                        "ok": true,
-                        "logical_size": frame.logical_size,
-                        "encoded_size": frame.encoded_size,
-                        "jpeg_bytes": frame.jpeg.len(),
-                    });
-                    (meta, Some(frame))
-                }
+                Ok(Some(frame)) => (json!({ "ok": true, "logical_size": frame.logical_size, "encoded_size": frame.encoded_size, "jpeg_bytes": frame.jpeg.len() }), Some(frame)),
                 Ok(None) => (json!({ "ok": true, "skipped": true }), None),
                 Err(e) => (json!({ "ok": false, "error": e.to_string() }), None),
+            },
+            "inspect_camera" => {
+                if let Some(en) = args.get("enable").and_then(Value::as_bool) {
+                    state.lock().await.live_camera_on = en;
+                }
+                let dev = args.get("device").and_then(Value::as_str).map(String::from);
+                let cam_on = state.lock().await.live_camera_on;
+                match tokio::task::spawn_blocking(move || crate::live_camera::capture_camera_jpeg(dev.as_deref())).await {
+                    Ok(Ok(jpeg)) => {
+                        let bytes = jpeg.len();
+                        let frame = LiveFrame {
+                            jpeg,
+                            logical_size: (0, 0),
+                            encoded_size: (0, 0),
+                            origin: (0, 0),
+                            scale_factor: 1.0,
+                            dirty_count: 1,
+                            forced: true,
+                        };
+                        (json!({ "ok": true, "source": "camera", "camera_on": cam_on, "jpeg_bytes": bytes }), Some(frame))
+                    }
+                    Ok(Err(e)) => (json!({ "ok": false, "error": e.to_string(), "camera_on": cam_on }), None),
+                    Err(e) => (json!({ "ok": false, "error": e.to_string(), "camera_on": cam_on }), None),
+                }
             },
             "zoom_region" => {
                 let ymin = args.get("ymin").and_then(Value::as_f64).unwrap_or(0.0) as f32;

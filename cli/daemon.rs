@@ -43,9 +43,11 @@ pub struct DaemonState {
     pub pending_confirms: HashMap<String, oneshot::Sender<bool>>,
     pub readiness_cache: Option<Value>,
     pub live_running: bool,
+    pub live_camera_on: bool,
     pub live_zoom_bounds: Option<[f32; 4]>,
     pub live_stop_tx: Option<oneshot::Sender<()>>,
     pub live_ctx_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    pub live_frame_tx: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
     pub jobs: crate::jobs::JobStore,
     pub artifact_http_token: String,
     pub broker: crate::daemon_broker::DaemonBroker,
@@ -80,9 +82,11 @@ impl DaemonState {
             pending_confirms: HashMap::new(),
             readiness_cache: None,
             live_running: false,
+            live_camera_on: false,
             live_zoom_bounds: None,
             live_stop_tx: None,
             live_ctx_tx: None,
+            live_frame_tx: None,
             jobs: crate::jobs::JobStore::default(),
             artifact_http_token: crate::artifact_http::generate_session_token(),
             broker: crate::daemon_broker::DaemonBroker::new(ring_cap),
@@ -331,7 +335,7 @@ pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> 
             &req.id,
         "unknown_method",
         format!("unknown RPC method '{}'", req.method),
-            Some("Available: ping, state, swarm, prompt, cancel_grace, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, list_dots, create_dot, get_dot, delete_dot, bind_dot_project, unbind_dot_project, dot_mem_ls, dot_mem_add, dot_mem_forget, dot_mem_rebuild, route_status, server_status, server_nodes, resume_from_seq, live_start, live_stop, live_status, get_live_config, set_live_config, set_api_key, get_system_info, check_readiness, get_app_config, set_app_config, get_autostart, set_autostart, export_config, swarm_link, windows, safety_check".into()),
+            Some("Available: ping, state, swarm, prompt, cancel_grace, listen, stop, hide, show, toggle_hud, draw, clear_overlay, overlay_status, overlay_suspended, suspend_overlay, resume_overlay, confirm_reply, list_dots, create_dot, get_dot, delete_dot, bind_dot_project, unbind_dot_project, dot_mem_ls, dot_mem_add, dot_mem_forget, dot_mem_rebuild, route_status, server_status, server_nodes, resume_from_seq, live_start, live_stop, live_status, live_camera, live_push_frame, live_send_file, get_live_config, set_live_config, set_api_key, get_system_info, check_readiness, get_app_config, set_app_config, get_autostart, set_autostart, export_config, swarm_link, windows, safety_check".into()),
     )
 }
 

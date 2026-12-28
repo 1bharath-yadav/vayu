@@ -64,6 +64,7 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "live_status",
     "live_start",
     "live_stop",
+    "live_push_frame",
     "get_live_config",
     "set_live_config",
     "set_api_key",

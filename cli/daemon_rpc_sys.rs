@@ -215,6 +215,61 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
         }
         "live_status" => RpcResponse::ok(&req.id, crate::live_runner::live_status_json(state)),
         "live_stop" => RpcResponse::ok(&req.id, crate::live_runner::stop_live_session(state)),
+        "live_camera" => {
+            let enabled = req.params.get("enabled").and_then(Value::as_bool).unwrap_or(!state.live_camera_on);
+            state.live_camera_on = enabled;
+            let mut out = live_config_snapshot_json(state);
+            out["ok"] = json!(true);
+            out["camera_on"] = json!(state.live_camera_on);
+            RpcResponse::ok(&req.id, out)
+        }
+        "live_push_frame" => {
+            if !state.live_running {
+                return Some(RpcResponse::err(&req.id, "not_running", "live session not running", None));
+            }
+            let b64 = req.params.get("jpeg_b64").and_then(Value::as_str).unwrap_or("").trim();
+            if b64.is_empty() || b64.len() > 240_000 {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "invalid or oversized jpeg_b64 frame", None));
+            }
+            let bytes = match crate::attachments::decode_base64(b64) {
+                Ok(b) if b.len() >= 128 && b.starts_with(&[0xFF, 0xD8]) => b,
+                Ok(_) => return Some(RpcResponse::err(&req.id, "invalid_args", "frame is not valid JPEG data", None)),
+                Err(e) => return Some(RpcResponse::err(&req.id, "invalid_args", format!("bad base64 frame: {e}"), None)),
+            };
+            let len = bytes.len();
+            let sent = state.live_frame_tx.as_ref().is_some_and(|tx| tx.send(bytes).is_ok());
+            RpcResponse::ok(&req.id, json!({ "ok": sent, "bytes": len }))
+        }
+        "live_send_file" => {
+            let raw_path = req.params.get("path").and_then(Value::as_str).unwrap_or("").trim();
+            if raw_path.is_empty() {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "path is required", None));
+            }
+            if !state.live_running {
+                return Some(RpcResponse::err(&req.id, "not_running", "start Live mode first to share files", None));
+            }
+            let p = PathBuf::from(raw_path);
+            match crate::live_camera::prepare_live_file_payload(&p) {
+                Ok(crate::live_camera::LiveFilePayload::Image { name, jpeg }) => {
+                    let bytes = jpeg.len();
+                    let sent = state.live_frame_tx.as_ref().is_some_and(|tx| tx.send(jpeg).is_ok());
+                    if sent && let Some(ctx_tx) = &state.live_ctx_tx {
+                        let _ = ctx_tx.send(format!("[User shared image: {name} ({bytes} bytes)]"));
+                    }
+                    RpcResponse::ok(&req.id, json!({ "ok": sent, "kind": "image", "name": name, "bytes": bytes }))
+                }
+                Ok(crate::live_camera::LiveFilePayload::Text { name, content, truncated }) => {
+                    let note = if truncated {
+                        format!("[User shared file: {name} (truncated to first 4000 chars)]\n{content}")
+                    } else {
+                        format!("[User shared file: {name}]\n{content}")
+                    };
+                    let sent = state.live_ctx_tx.as_ref().is_some_and(|tx| tx.send(note).is_ok());
+                    RpcResponse::ok(&req.id, json!({ "ok": sent, "kind": "text", "name": name, "truncated": truncated }))
+                }
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
         "get_live_config" => RpcResponse::ok(&req.id, live_config_snapshot_json(state)),
         "set_live_config" => {
             let mut next = state.cfg.clone();
