@@ -98,7 +98,9 @@ pub struct UiOverlays {
     pub call_mode_open: bool,
     pub live_menu_open: bool,
     pub onboarding_step: u8,
-    pub setup_page: u8,       // 0 = Curated Setup home, 1 = Inferences, 2 = Models, 3 = Agents
+    pub setup_page: u8,       // 0 = Curated Setup home, 1 = Inferences, 2 = Models, 3 = Agents, 4 = Perception
+    pub adb_pair_state: u8,   // 0 = idle, 1 = watching, 2 = pin ready, 3 = paired/pinning
+    pub adb_pair_detail: String,
     pub pair_mode: u8,        // 0 = CLI, 1 = Desktop
     pub pair_sheet: u8,       // 0 = none, 1 = 6-digit code, 2 = manual server
     pub pair_busy: bool,
@@ -128,6 +130,8 @@ impl Default for UiOverlays {
             live_menu_open: false,
             onboarding_step: 0,
             setup_page: 0,
+            adb_pair_state: 0,
+            adb_pair_detail: String::new(),
             pair_mode: 0,
             pair_sheet: 0,
             pair_busy: false,

@@ -117,10 +117,13 @@ pub fn get_catalog_payload(platform: &str) -> Value {
             arr.iter()
                 .filter(|it| item_supports_platform(it, platform))
                 .map(|it| {
+                    let id = it.get("id").and_then(Value::as_str).unwrap_or("");
                     let probe = it.get("probe_bin").and_then(Value::as_str).unwrap_or("");
                     let installed = !probe.is_empty() && has_binary(probe);
+                    let auth_supported = crate::agent_auth::supports_login(id);
+                    let logged_in = installed && auth_supported && crate::agent_auth::is_logged_in(id);
                     json!({
-                        "id": it.get("id").and_then(Value::as_str).unwrap_or(""),
+                        "id": id,
                         "group": it.get("group").and_then(Value::as_str).unwrap_or("Inferences"),
                         "title": it.get("title").and_then(Value::as_str).unwrap_or(""),
                         "badge": it.get("badge").and_then(Value::as_str).unwrap_or(""),
@@ -128,6 +131,8 @@ pub fn get_catalog_payload(platform: &str) -> Value {
                         "kind": it.get("kind").and_then(Value::as_str).unwrap_or(""),
                         "probe_bin": probe,
                         "installed": installed,
+                        "auth_supported": auth_supported,
+                        "logged_in": logged_in,
                         "recommended": item_recommended_on(it, platform),
                         "install_cmd": item_install_cmd(it, platform),
                     })

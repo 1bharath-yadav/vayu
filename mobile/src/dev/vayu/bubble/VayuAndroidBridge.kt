@@ -434,6 +434,44 @@ object VayuAndroidBridge {
                 }
                 true
             }
+            "self_adb_start" -> {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    val act = activityRef?.get()
+                    if (act != null) {
+                        mainHandler.post {
+                            runCatching { act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2204) }
+                        }
+                    }
+                    emitEvent("adb_pair_state", JSONObject().put("state", 0).put("detail", "Allow notifications, then tap Start again").toString())
+                    emitEvent("toast", "Allow notifications to enter the pairing code")
+                    return true
+                }
+                val openDev = p.optBoolean("open_dev", false)
+                mainHandler.post {
+                    runCatching {
+                        val svc = Intent(ctx, AdbPairService::class.java)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            ctx.startForegroundService(svc)
+                        } else {
+                            ctx.startService(svc)
+                        }
+                        if (openDev) {
+                            SelfAdbHelper.openDevOptions(ctx)
+                        }
+                    }
+                }
+                true
+            }
+            "self_adb_stop" -> {
+                mainHandler.post {
+                    runCatching {
+                        ctx.startService(Intent(ctx, AdbPairService::class.java).setAction(AdbPairService.ACTION_STOP))
+                    }
+                }
+                true
+            }
             "self_adb_pair_prompt" -> {
                 mainHandler.post { runCatching { SelfAdbPairManager.openDevOptionsWithPrompt(ctx) } }
                 true

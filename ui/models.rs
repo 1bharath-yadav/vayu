@@ -166,6 +166,8 @@ pub struct CatalogRuntime {
     pub size: String,
     pub kind: String,
     pub installed: bool,
+    pub auth_supported: bool,
+    pub logged_in: bool,
     pub recommended: bool,
     pub install_cmd: Option<String>,
 }
@@ -520,6 +522,8 @@ pub fn parse_catalog(v: &Value) -> CatalogData {
                     size: o.get("size").and_then(Value::as_str).unwrap_or("").into(),
                     kind: o.get("kind").and_then(Value::as_str).unwrap_or("").into(),
                     installed: o.get("installed").and_then(Value::as_bool).unwrap_or(false),
+                    auth_supported: o.get("auth_supported").and_then(Value::as_bool).unwrap_or(false),
+                    logged_in: o.get("logged_in").and_then(Value::as_bool).unwrap_or(false),
                     recommended: o.get("recommended").and_then(Value::as_bool).unwrap_or(false),
                     install_cmd: o.get("install_cmd").and_then(Value::as_str).map(String::from),
                 })

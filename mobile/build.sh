@@ -98,7 +98,7 @@ else
   while IFS= read -r src; do
     base="$(basename "$src")"
     case "$base" in
-      VayuAndroidBridge.kt|VayuApplication.kt|GpuHealthGuard.kt|WebViewActivity.kt|QrScannerActivity.kt) continue ;;
+      VayuAndroidBridge.kt|VayuApplication.kt|GpuHealthGuard.kt|AdbPairService.kt|WebViewActivity.kt|QrScannerActivity.kt) continue ;;
     esac
     KT_SOURCES+=("$src")
   done < <(find "$SCRIPT_DIR/src" -name '*.kt' | sort)

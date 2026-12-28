@@ -65,6 +65,7 @@ pub enum RpcCmd {
     LiveSendFile { path: String },
     GetCatalog,
     InstallCatalogItem(String),
+    AgentLogin(String),
     ToggleHud,
     GetSystemInfo,
     CheckReadiness { refresh: bool },

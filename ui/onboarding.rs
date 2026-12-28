@@ -477,6 +477,9 @@ fn render_setup_item_action(id: &str, installed: bool, has_cmd: bool, busy: bool
 
 pub(crate) fn render_curated_setup_body(s: &DesktopState, in_settings: bool) -> El {
     let page = s.overlays.setup_page;
+    if page == 4 {
+        return crate::settings_setup::render_perception_setup(s);
+    }
     if page != 0 {
         let title = match page {
             1 => "Inferences",
@@ -494,12 +497,17 @@ pub(crate) fn render_curated_setup_body(s: &DesktopState, in_settings: bool) -> 
                         let busy = s.active_job.as_ref().is_some_and(|j| {
                             j.artifact_id == "catalog" && j.action_id == r.id && j.status == "running"
                         });
+                        let action = if r.installed && r.auth_supported {
+                            crate::settings_setup::render_agent_auth_action(s, &r.id, r.logged_in, true, "ob-login")
+                        } else {
+                            render_setup_item_action(&r.id, r.installed, r.install_cmd.is_some(), busy)
+                        };
                         let act = if r.recommended {
                             row().center_y().gap(6.0)
                                 .child(status_badge("Rec", accent(), tone_warn()))
-                                .child(render_setup_item_action(&r.id, r.installed, r.install_cmd.is_some(), busy))
+                                .child(action)
                         } else {
-                            render_setup_item_action(&r.id, r.installed, r.install_cmd.is_some(), busy)
+                            action
                         };
                         settings_row(None, None, r.title.clone(), format!("{} · {}", r.badge, r.size), muted(), act)
                     })
@@ -604,11 +612,21 @@ pub(crate) fn render_curated_setup_body(s: &DesktopState, in_settings: bool) -> 
                 .child(stat_tile("Models", mod_inst, mod_total)),
         );
 
-    let nav_list = settings_group(vec![
+    let mut nav_rows = vec![
         setup_nav_row("ob-nav-inf", &IC_SETUP, "Inferences", format!("{inf_inst} of {inf_total} installed"), 1),
         setup_nav_row("ob-nav-mod", &IC_DEVICE, "Models", format!("{mod_inst} of {mod_total} installed"), 2),
         setup_nav_row("ob-nav-ag", &IC_AGENTS, "Agents", format!("{ag_inst} of {ag_total} installed"), 3),
-    ]);
+    ];
+    if crate::settings_setup::backend_is_android(s) {
+        nav_rows.push(setup_nav_row(
+            "ob-nav-perc",
+            &IC_SHIELD,
+            "Perception",
+            crate::settings_setup::perception_summary(s),
+            4,
+        ));
+    }
+    let nav_list = settings_group(nav_rows);
 
     let title_row = if in_settings {
         crate::components::page_header(

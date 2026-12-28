@@ -186,6 +186,30 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
             }
         }
+        "agent_login" => {
+            let id = req.params.get("id").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+            let Some((bin, args)) = crate::agent_auth::login_command(&id) else {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "login is only supported for codex, claude, and agy", None));
+            };
+            if !vayu_core::env::has_binary(bin) {
+                return Some(RpcResponse::err(&req.id, "not_found", format!("{bin} is not installed"), None));
+            }
+            let jid = state.jobs.next_id();
+            match state.jobs.start(
+                jid,
+                "agent_auth".into(),
+                id.clone(),
+                format!("Sign in {id}"),
+                bin.into(),
+                args.iter().map(|s| (*s).to_string()).collect(),
+                "lines".into(),
+                String::new(),
+                None,
+            ) {
+                Ok(job) => RpcResponse::ok(&req.id, json!({ "job": job })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
         "list_projects" => {
             let rows = crate::sessions::list_project_summaries();
             RpcResponse::ok(&req.id, json!({ "projects": rows, "count": rows.len() }))

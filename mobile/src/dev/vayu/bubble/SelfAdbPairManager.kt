@@ -88,6 +88,10 @@ object SelfAdbPairManager {
                         if (isPairing) {
                             prefs.edit().putInt(PREF_PAIR_PORT, port).apply()
                             postNotification(context, "Pairing found (:$port)", "Enter the 6-digit code")
+                            VayuAndroidBridge.emitEvent(
+                                "adb_pair_state",
+                                org.json.JSONObject().put("state", 2).put("detail", "Pairing found on :$port").toString(),
+                            )
                         } else {
                             prefs.edit().putInt(PREF_CONNECT_PORT, port).apply()
                         }

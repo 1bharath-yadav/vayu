@@ -25,10 +25,10 @@ impl DesktopState {
             platform: "linux".into(),
             models_dir: "~/.local/share/vayu/models".into(),
             runtimes: vec![
-                crate::models::CatalogRuntime { id: "sherpa-onnx".into(), group: "Inferences".into(), title: "sherpa-onnx v1.13.8".into(), badge: "BINARY".into(), size: "16 MB".into(), kind: "stt+tts+vad+denoise".into(), installed: true, recommended: true, install_cmd: Some("echo install".into()) },
-                crate::models::CatalogRuntime { id: "openvino".into(), group: "Inferences".into(), title: "OpenVINO (Iris Xe)".into(), badge: "GPU".into(), size: "~180 MB".into(), kind: "vision+ocr".into(), installed: true, recommended: true, install_cmd: Some("echo install".into()) },
-                crate::models::CatalogRuntime { id: "omp".into(), group: "Agents".into(), title: "omp (Oh My Pi)".into(), badge: "BINARY".into(), size: "~45 MB".into(), kind: "agent".into(), installed: true, recommended: true, install_cmd: Some("echo install".into()) },
-                crate::models::CatalogRuntime { id: "codex".into(), group: "Agents".into(), title: "codex".into(), badge: "PKG".into(), size: "~35 MB".into(), kind: "agent".into(), installed: false, recommended: true, install_cmd: Some("npm i -g @openai/codex".into()) },
+                crate::models::CatalogRuntime { id: "sherpa-onnx".into(), group: "Inferences".into(), title: "sherpa-onnx v1.13.8".into(), badge: "BINARY".into(), size: "16 MB".into(), kind: "stt+tts+vad+denoise".into(), installed: true, auth_supported: false, logged_in: false, recommended: true, install_cmd: Some("echo install".into()) },
+                crate::models::CatalogRuntime { id: "openvino".into(), group: "Inferences".into(), title: "OpenVINO (Iris Xe)".into(), badge: "GPU".into(), size: "~180 MB".into(), kind: "vision+ocr".into(), installed: true, auth_supported: false, logged_in: false, recommended: true, install_cmd: Some("echo install".into()) },
+                crate::models::CatalogRuntime { id: "omp".into(), group: "Agents".into(), title: "omp (Oh My Pi)".into(), badge: "BINARY".into(), size: "~45 MB".into(), kind: "agent".into(), installed: true, auth_supported: false, logged_in: false, recommended: true, install_cmd: Some("echo install".into()) },
+                crate::models::CatalogRuntime { id: "codex".into(), group: "Agents".into(), title: "codex".into(), badge: "PKG".into(), size: "~35 MB".into(), kind: "agent".into(), installed: false, auth_supported: true, logged_in: false, recommended: true, install_cmd: Some("npm i -g @openai/codex".into()) },
             ],
             models: vec![
                 crate::models::CatalogModel { id: "silero-vad-v5".into(), runtime: "sherpa-onnx".into(), kind: "vad".into(), label: "Silero VAD v5".into(), size: "2 MB".into(), installed: true, recommended: true, install_cmd: Some("echo install".into()) },

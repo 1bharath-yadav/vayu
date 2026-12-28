@@ -2,6 +2,7 @@
 
 mod agent;
 mod agent_acp;
+mod agent_auth;
 mod agent_codex;
 mod agent_pool;
 mod agent_stream;

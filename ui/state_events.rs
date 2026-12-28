@@ -294,16 +294,40 @@ impl DesktopState {
                     self.preview_cmd = if ok { cmd } else { format!("Error: {err}") };
                 }
                 UiEvent::JobUpdate(j) => {
-                    let was_running_catalog = self.active_job.as_ref().is_some_and(|prev| {
-                        prev.id == j.id && prev.artifact_id == "catalog" && prev.status == "running"
+                    let prev_running = self.active_job.as_ref().filter(|prev| {
+                        prev.id == j.id && prev.status == "running"
                     });
-                    if was_running_catalog && j.status != "running" {
+                    let was_catalog = prev_running.is_some_and(|p| p.artifact_id == "catalog");
+                    let was_auth = prev_running.is_some_and(|p| p.artifact_id == "agent_auth");
+                    if (was_catalog || was_auth) && j.status != "running" {
                         self.send_rpc(RpcCmd::GetCatalog);
                         if j.status == "done" {
-                            self.show_toast(format!("Installed {}", j.label.trim_start_matches("Install ")));
+                            let msg = if was_auth {
+                                format!("Signed in to {}", j.action_id)
+                            } else {
+                                format!("Installed {}", j.label.trim_start_matches("Install "))
+                            };
+                            self.show_toast(msg);
                         } else {
                             let tail = j.logs.last().map(String::as_str).unwrap_or(j.status_line.as_str());
-                            self.show_toast(format!("Install failed: {tail}"));
+                            let kind = if was_auth { "Sign-in" } else { "Install" };
+                            self.show_toast(format!("{kind} failed: {tail}"));
+                        }
+                    }
+                    #[cfg(target_os = "android")]
+                    if j.artifact_id == "agent_auth" && j.status == "running" {
+                        let prev_len = self.active_job.as_ref()
+                            .filter(|p| p.id == j.id)
+                            .map(|p| p.logs.len())
+                            .unwrap_or(0);
+                        for line in j.logs.iter().skip(prev_len) {
+                            if let Some(start) = line.find("https://") {
+                                let rest = &line[start..];
+                                let end = rest.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')').unwrap_or(rest.len());
+                                let pay = serde_json::json!({ "url": &rest[..end] }).to_string();
+                                let _ = crate::android_jni::dispatch_android_cmd("open_external", &pay);
+                                break;
+                            }
                         }
                     }
                     self.active_job = Some(j);

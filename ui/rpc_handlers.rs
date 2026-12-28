@@ -312,6 +312,15 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Install error: {e}"))); }
             }
         }
+        RpcCmd::AgentLogin(id) => {
+            match rpc_call(ep, tok, "agent_login", json!({ "id": id })) {
+                Ok(r) => {
+                    if let Some(j) = r.get("job") { let _ = ev_tx.send(UiEvent::JobUpdate(parse_job(j))); }
+                    let _ = ev_tx.send(UiEvent::Toast(format!("Opening browser sign-in for {id}…")));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Sign-in error: {e}"))); }
+            }
+        }
         RpcCmd::ToggleHud => {
             match rpc_call(ep, tok, "toggle_hud", json!({})) {
                 Ok(r) => {

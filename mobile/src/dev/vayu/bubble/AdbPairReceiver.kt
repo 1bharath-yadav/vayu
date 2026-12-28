@@ -25,6 +25,10 @@ class AdbPairReceiver : BroadcastReceiver() {
                 "Invalid code",
                 "Enter the 6-digit code from Wireless debugging",
             )
+            VayuAndroidBridge.emitEvent(
+                "adb_pair_state",
+                org.json.JSONObject().put("state", 2).put("detail", "Enter the 6-digit pairing code").toString(),
+            )
             return
         }
         if (pairPort <= 0) {
@@ -33,6 +37,11 @@ class AdbPairReceiver : BroadcastReceiver() {
                 "Pairing port not found",
                 "Tap Setup again while Pair device dialog is open",
             )
+            VayuAndroidBridge.emitEvent(
+                "adb_pair_state",
+                org.json.JSONObject().put("state", 0).put("detail", "Pairing port not found").toString(),
+            )
+            runCatching { context.stopService(Intent(context, AdbPairService::class.java)) }
             return
         }
 
@@ -42,6 +51,14 @@ class AdbPairReceiver : BroadcastReceiver() {
             "Pairing on :$pairPort…",
             if (cp.isNotEmpty()) "Connecting :$cp → pinning :5555" else "Check Termux to finish pinning :5555",
         )
-        SelfAdbHelper.pairAndPin(context, pairPort.toString(), code, cp)
+        val launched = SelfAdbHelper.pairAndPin(context, pairPort.toString(), code, cp)
+        VayuAndroidBridge.emitEvent(
+            "adb_pair_state",
+            org.json.JSONObject()
+                .put("state", if (launched) 3 else 0)
+                .put("detail", if (launched) "Pairing :$pairPort → 127.0.0.1:5555" else "Termux launch failed")
+                .toString(),
+        )
+        runCatching { context.stopService(Intent(context, AdbPairService::class.java)) }
     }
 }

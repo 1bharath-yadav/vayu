@@ -102,6 +102,10 @@ pub fn render_agents(s: &DesktopState) -> El {
     let is_def = s.prefs.default_agent == s.selected_agent_cfg;
     let rt = s.catalog.runtimes.iter().find(|r| r.id == s.selected_agent_cfg);
     let inst_el = match rt {
+        Some(r) if r.installed && r.auth_supported => {
+            let auth_el = crate::settings_setup::render_agent_auth_action(s, &r.id, r.logged_in, false, "ag-login");
+            row().center_y().gap(6.0).child(status_badge("Installed", green(), tone_ok())).child(auth_el)
+        }
         Some(r) if r.installed => status_badge("Installed", green(), tone_ok()),
         Some(r) if r.install_cmd.is_some() => {
             let id = r.id.clone();

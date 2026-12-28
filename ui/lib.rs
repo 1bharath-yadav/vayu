@@ -430,6 +430,16 @@ pub fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
                 s.overlays.pair_error.clear();
                 s.overlays.pair_sheet = 1;
             }
+            "adb_pair_state" => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.payload_json) {
+                    if let Some(st) = v.get("state").and_then(|x| x.as_u64()) {
+                        s.overlays.adb_pair_state = st.min(3) as u8;
+                    }
+                    if let Some(d) = v.get("detail").and_then(|x| x.as_str()) {
+                        s.overlays.adb_pair_detail = d.to_string();
+                    }
+                }
+            }
             "camera_frame" => {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&ev.payload_json)
                     && let Some(b64) = v.get("jpeg_b64").and_then(|x| x.as_str())
