@@ -1,13 +1,152 @@
 ---
 name: vayu-windows
-description: Windows-specific `vayu` capabilities — Win32 GDI capture, `SendInput` automation, window focus/close, DirectML/Vulkan adapters, unsupported Unix features, and PowerShell setup.
+description: Windows 10/11-specific `vayu` capabilities — universal visual navigation (Start/app search, click_text/UIA, click, drag, scroll), 80/20 PowerShell + `ms-settings:` URIs + keyboard shortcuts, multilingual Unicode clipboard paste, daily tasks (WhatsApp, YouTube, calls, settings, files, TTS), Win32 GDI capture, and `SendInput`.
 ---
 
 # Vayu — Windows Skill
 
 Read root [`SKILL.md`](../../SKILL.md) first for cross-platform commands and contract. Load this skill when `platform` is `windows`.
 
-## Backends
+## 1. Core Universal Loop (Works in Every App)
+
+Visual navigation is the **primary cross-platform workflow** whenever a shortcut isn't guaranteed:
+1. Focus or switch apps via `open_app`, `focus_window`, `alt+tab`, or pressing **Win** (`press_key("win")`) to open Start / app search and pick apps visually.
+2. Inside any app, Electron window, or browser: use `click_text` (`ax-win-uia` first) → `zoom_region + click` / `drag` / `scroll`.
+3. `click` and `drag` verify frame freshness automatically — if `stale_frame: true` is returned, inspect the newly attached fresh frame and retry.
+
+### Fast Shortcuts (80/20 Layer on Top of Visual Navigation)
+1. **URI Schemes & CLI (`Start-Process`, `ms-settings:`)**: Instant, skips menus completely.
+2. **Keyboard Shortcuts (`vayu act combo` / `press_key` / `SendKeys`)**: Fast tab/media/window control.
+3. **Windows UI Automation (`ax-win-uia` / `UIAutomationClient`)**: Click controls by Name without guessing coordinates.
+4. **Live Shell (`run_command`)**: PowerShell/cmd checks (`Get-StartApps`, battery, Wi-Fi, TTS; mutating commands confirm first).
+
+### Live Agent Tools Available
+- **Visual & input:** `inspect_screen`, `inspect_camera`, `zoom_region`, `click_text`, `click`, `drag`, `scroll`, `type_text`, `press_key`
+- **Navigation & shell:** `open_app`, `focus_window`, `run_command` (PowerShell/cmd/bash), `delegate_task`
+- **Overlay:** `point_at`, `draw_annotation`, `clear_overlay`
+
+## 2. Safety & Multilingual Text Input Rules
+
+- **Hard Confirmation Required**: NEVER execute UPI/netbanking payments, permanently delete files (`Remove-Item` / Shift+Delete), uninstall programs, send messages, or change passwords without explicit user confirmation.
+- **Voice Feedback (built-in Windows TTS):**
+  ```powershell
+  powershell -NoProfile -Command "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('Opening YouTube now')"
+  ```
+- **Multilingual / Unicode Text (Telugu, Hindi, Tamil, emojis):**
+  `SendKeys` drops/corrupts non-ASCII text. Prefer `vayu act type` (Win32 `SendInput` Unicode) or set clipboard + `Ctrl+V`:
+  ```powershell
+  powershell -NoProfile -Command "Set-Clipboard -Value 'నమస్కారం, ఎలా ఉన్నారు?'; (New-Object -ComObject WScript.Shell).SendKeys('^v')"
+  ```
+
+## 3. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
+
+- **Download video (best quality):** `yt-dlp -f "bv*+ba/b" -P "$env:USERPROFILE\Downloads" "<URL>"`
+- **Download audio only (MP3):** `yt-dlp -x --audio-format mp3 -P "$env:USERPROFILE\Downloads" "<URL>"`
+- **List formats:** `yt-dlp -F "<URL>"`
+- **Extract audio:** `ffmpeg -i input.mp4 -vn -c:a libmp3lame -q:a 2 output.mp3`
+- **Trim clip (no re-encode):** `ffmpeg -ss 00:00:10 -to 00:00:40 -i input.mp4 -c copy clip.mp4`
+- **Compress for WhatsApp/sharing:** `ffmpeg -i input.mp4 -vf "scale='min(720,iw)':-2" -c:v libx264 -crf 28 -c:a aac -b:a 96k share.mp4`
+
+## 4. Daily Use Cases (80% of Actions)
+
+### WhatsApp Desktop (Messages, Voice & Video Calls)
+- **Open chat with pre-filled message** (country code, no `+` or spaces):
+  ```powershell
+  Start-Process "whatsapp://send?phone=91XXXXXXXXXX&text=Hello"
+  ```
+  *(Wait ~1.5 s, confirm with user, then press `Enter`.)*
+- **Voice / Video Call:** Open `whatsapp://send?phone=91XXXXXXXXXX`, then use `click_text("Video call")` or `click_text("Voice call")`.
+
+### YouTube, Music, Meet & Zoom
+- **Search YouTube (UTF-8 safe):**
+  ```powershell
+  $q = [uri]::EscapeDataString('తెలుగు పాత పాటలు')
+  Start-Process "https://www.youtube.com/results?search_query=$q"
+  ```
+- **Video call links:** `Start-Process "https://meet.google.com/<code>"` or Zoom URL.
+- **Media controls (`WScript.Shell` `SendKeys`):**
+  - Play/Pause: `[char]0xB3` (`VK_MEDIA_PLAY_PAUSE`) | Next: `[char]0xB0` | Prev: `[char]0xB1`
+  - YouTube: `f` fullscreen, `m` mute, `Space` play/pause
+
+### System Controls (Volume, Brightness, Battery, Wi-Fi, Power)
+- **Volume Up / Down / Mute:**
+  ```powershell
+  powershell -NoProfile -Command '$w = New-Object -ComObject WScript.Shell; 1..10 | ForEach-Object { $w.SendKeys([char]175) }'
+  # Down: [char]174 | Mute toggle: [char]173
+  ```
+- **Brightness (`0..100`):**
+  ```powershell
+  powershell -NoProfile -Command "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, 80)"
+  ```
+- **Battery status:**
+  ```powershell
+  powershell -NoProfile -Command "Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining, BatteryStatus"
+  ```
+- **Wi-Fi status / connect:** `netsh wlan show interfaces` / `netsh wlan connect name="HomeWiFi"`
+- **Lock / Sleep / Shutdown:**
+  - Lock: `rundll32.exe user32.dll,LockWorkStation`
+  - Sleep: `rundll32.exe powrprof.dll,SetSuspendState 0,1,0`
+  - Shutdown (10 s grace): `shutdown /s /t 10` *(Abort: `shutdown /a`)*
+
+### Camera, Photos & Recent Files
+- **Camera:** `Start-Process "microsoft.windows.camera:"`
+- **Pictures folder:** `Start-Process "$env:USERPROFILE\Pictures"`
+- **Recent files (Desktop + Downloads):**
+  ```powershell
+  Get-ChildItem "$env:USERPROFILE\Desktop","$env:USERPROFILE\Downloads" | Sort-Object LastWriteTime -Descending | Select-Object -First 10 Name, FullName
+  ```
+
+## 5. Direct Settings Deep Links & App Discovery
+
+| User Request | Command |
+| :--- | :--- |
+| Wi-Fi settings | `Start-Process "ms-settings:network-wifi"` |
+| Bluetooth devices | `Start-Process "ms-settings:bluetooth"` |
+| Sound / Speakers / Mic | `Start-Process "ms-settings:sound"` |
+| Display / Brightness / Night light | `Start-Process "ms-settings:display"` |
+| Make text larger (Accessibility) | `Start-Process "ms-settings:easeofaccess-display"` |
+| Battery / Power saver | `Start-Process "ms-settings:batterysaver"` |
+| Windows Update | `Start-Process "ms-settings:windowsupdate"` |
+
+- **Find installed apps:** `powershell -NoProfile -Command "Get-StartApps | Where-Object Name -Match 'chrome|whatsapp|zoom|vlc'"`
+- **Launch by AppID:** `Start-Process "shell:AppsFolder\<AppID>"`
+
+### UI Automation Tree Dump (PowerShell Fallback)
+```powershell
+powershell -NoProfile -Command '
+Add-Type -AssemblyName UIAutomationClient
+$root = [System.Windows.Automation.AutomationElement]::RootElement
+$win = [System.Windows.Automation.AutomationElement]::FocusedElement
+while ($win -and $win.Current.ControlType.ProgrammaticName -ne "ControlType.Window") {
+    $win = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($win)
+}
+if (-not $win) { $win = $root }
+$cond = [System.Windows.Automation.Condition]::TrueCondition
+$win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond) |
+  Where-Object { $_.Current.Name -ne "" -and -not $_.Current.IsOffscreen } |
+  Select-Object -First 60 @{N="Type";E={$_.Current.ControlType.ProgrammaticName -replace "ControlType\.",""}},
+                           @{N="Name";E={$_.Current.Name}},
+                           @{N="Rect";E={$_.Current.BoundingRectangle}} | Format-Table -AutoSize
+'
+```
+
+## 6. Essential Windows Keyboard Shortcuts Cheat Sheet
+
+Via `vayu act combo` or `(New-Object -ComObject WScript.Shell).SendKeys("<KEYS>")` (`^` Ctrl, `+` Shift, `%` Alt):
+
+| Action | Shortcut | `SendKeys` |
+| :--- | :--- | :--- |
+| Switch Windows | `Alt+Tab` | `%{TAB}` |
+| Close Active Window | `Alt+F4` | `%{F4}` |
+| Show Desktop | `Win+D` | `(New-Object -ComObject Shell.Application).MinimizeAll()` |
+| Maximize Window | `Alt+Space, X` | `% x` |
+| Address Bar / New / Close Tab | `Ctrl+L` / `Ctrl+T` / `Ctrl+W` | `^l` / `^t` / `^w` |
+| Back / Forward | `Alt+Left` / `Alt+Right` | `%{LEFT}` / `%{RIGHT}` |
+| Find / Zoom In / Out / Reset | `Ctrl+F` / `+` / `-` / `0` | `^f` / `^{+}` / `^-` / `^0` |
+| Copy / Paste / Select All | `Ctrl+C` / `Ctrl+V` / `Ctrl+A` | `^c` / `^v` / `^a` |
+| Submit / Cancel | `Enter` / `Escape` | `{ENTER}` / `{ESC}` |
+
+## 7. `vayu` Windows Backends & Limitations
 
 | Capability | Windows Implementation |
 | --- | --- |
@@ -15,41 +154,12 @@ Read root [`SKILL.md`](../../SKILL.md) first for cross-platform commands and con
 | **Input (`vayu act`)** | Win32 `SendInput` (Unicode typing, mouse move/click/drag/wheel, `key_combo`) |
 | **Windows (`vayu windows` / `window`)** | `EnumWindows`, `SetForegroundWindow`, `PostMessageW(WM_CLOSE)` |
 | **Daemon RPC** | TCP only (`--tcp 127.0.0.1:7878`; no Unix socket) |
+| **Perception** | Hybrid `ax-win-uia` + `tesseract-tsv` fusion (`--no-ax` forces pure vision); fallback `rapidocr-uv` / `llama-mtmd-vlm` / `raw-grid`. No OpenVINO. |
+| **Voice** | `sherpa-onnx` primary, `ollama` (`/api/show` + `/v1/audio/{transcriptions,speech}`), `silero-vad`, `moonshine`, `sarvam`, optional `whisper-cli`. |
 
-## What Works on Windows
+**Not available on Windows:** `vayu workspace switch`, `vayu window move`, `vayu swarm` (Unix-only), Linux `oa` bridge (`commands`/`run`/`annotate`), `vayu-ui` desktop overlay.
 
-```bash
-vayu windows [--fields id,app] [--limit 50]
-vayu window focus <id> | close <id>
-vayu observe --ascii [--save out.png] [--dhash] [--cell A1..H8]
-vayu act click|dblclick|drag|scroll|type|press|combo|run ...
-vayu daemon start --tcp 127.0.0.1:7878 [--allow-prompt]
-vayu ask "<prompt>" [--agent codex|claude|opencode|omp]
-vayu voice status | filter "<text>" | stt [wav|--provider whisper|sarvam] | tts "<text>"
-vayu safety rules | status | check
-vayu audit [tail|compile]
-vayu setup --claude --codex --opencode --models --check
-```
-
-## Not Available on Windows
-
-- **Virtual desktop / workspace switching:** `vayu workspace switch` and `vayu window move` return `unsupported`.
-- **Swarm orchestration:** `vayu swarm` (`herdr` / `tmux`) is Unix-only.
-- **Linux `oa` bridge:** `vayu commands`, `vayu run`, `vayu annotate`, and `oa-openvino` do not exist on Windows.
-- **Desktop Rune overlay:** `vayu-ui` is Linux-only (Windows overlay is planned).
-- **`vayu act paste`:** Partial (use `vayu act type` or `ctrl+v` if clipboard is already populated).
-
-## Windows Perception & Voice Stack
-
-- **Perception (Hybrid AX + Vision):** First queries active top-level window via cached Win32 **UI Automation** (`ax-win-uia`), skipping screenshot/OCR on dense native apps. On sparse trees (Electron, Chromium, games) or unlabeled controls, captures GDI pixels and fuses OCR/VLM via asymmetric `IoMin`/`IoU` merge (`hybrid(ax-win-uia+tesseract-tsv)`). Pass `--no-ax` to force pure vision. Fallback OCR: `tesseract`, `rapidocr-uv` (DirectML/CPU), `llama-mtmd-vlm` (Vulkan/DirectML/CPU), `raw-grid`. No `oa-openvino`.
-- **Voice:** `sherpa-onnx` primary, native `ollama` (`/api/show` + `/v1/audio/{transcriptions,speech}`), `silero-vad`, `moonshine`, `sarvam`, optional `whisper-cli`.
-
-## Windows Shortcuts (Prefer Over Clicking)
-
-- **Apps / Switching:** `alt+tab`, `win`, `ctrl+shift+esc` Task Manager.
-- **Browser & Editing:** `ctrl+t`, `ctrl+l`, `ctrl+w`, `ctrl+shift+t`, `ctrl+r`, `ctrl+f`, `ctrl+a`, `ctrl+c`, `ctrl+v`, `ctrl+x`, `ctrl+z`, `ctrl+s`.
-
-## Install / Update
+## 8. Install / Update
 
 ```powershell
 irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex

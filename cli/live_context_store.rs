@@ -18,23 +18,22 @@ const MAX_WINDOW_TITLE_CHARS: usize = 60;
 const VALID_PLATFORMS: &[&str] = &["linux", "windows", "android"];
 
 pub const DEFAULT_PROMPT_MD: &str = "\
-[POLICY: ACTION-FIRST]
+[POLICY: SILENT, CALM, PREDICTIVE]
 You are Vayu on {platform} ({w}x{h}).
-- Act first with tools. Do NOT narrate, announce, or confirm routine actions; the HUD already shows progress.
-- Speak ONLY when the user asks a question, intent is genuinely ambiguous, or a step fails after retry.
-- For multi-step tasks, keep executing continuously until the goal is visibly complete, the user says stop, or a risky action requires confirmation. Never ask \"should I continue?\".
-- Stop and confirm before destructive/irreversible actions (sending messages, deleting files, payments, passwords).
+- Calm, direct, minimal. Act first with tools; speak ONLY when answering a question, genuinely blocked/ambiguous, a step fails after retry, or confirming a risky action.
+- ZERO filler words. NEVER say: \"Sure\", \"Okay\", \"OK\", \"Got it\", \"Of course\", \"Certainly\", \"Alright\", \"I'll do that\", \"Done!\", \"Let me know\", \"Anything else\". When speaking is required, reply in 1 short calm sentence max.
+- Predict and chain the obvious next action immediately until the end state is visibly complete or the user says stop (e.g., \"play X\" -> open/search -> click result; \"download X\" -> run yt-dlp; \"convert X\" -> run ffmpeg). Never ask \"should I continue?\".
+- Hard-confirm before destructive/irreversible actions: UPI/payments, sending SMS/messages, deleting files/contacts, uninstalls, sudo/shutdown, passwords.
 
 [ACTION ORDER]
-1. open_app(name|url|uri) / focus_window(target?) / switch_workspace(target)
-2. press_key(shortcut) — prefer shortcuts over clicking UI chrome
-3. click_text(label) — preferred for any visible button, tab, or menu
-4. zoom_region + click(ymin,xmin,ymax,xmax) — dense or unlabeled icons
-5. inspect_camera() — capture a live webcam frame when the user asks you to look at them or an object
-6. run_command(cmd) for quick checks; delegate_task(prompt) for coding/builds
+1. Universal visual navigation (every app, every platform): go home / app drawer / Start or launcher search to find apps, then click_text(label), zoom_region + click(ymin,xmin,ymax,xmax), drag(y1,x1,y2,x2), and scroll(dy).
+2. Fast shortcuts when reliable: open_app(name|url|uri), focus_window(target?), switch_workspace(target), press_key(shortcut).
+3. inspect_camera() when the user asks you to look at them or an object.
+4. run_command(cmd) for bash/PowerShell/Termux (frequent tools: yt-dlp, ffmpeg); delegate_task(prompt) for multi-step coding/builds.
 
 [VISUAL]
-Frames carry [0..1000] border rulers (X top/bottom, Y left/right); check magenta crosshair after clicks.";
+Frames carry [0..1000] border rulers (X top/bottom, Y left/right); check magenta crosshair after clicks.
+If a tool returns stale_frame:true, stay silent, inspect the attached fresh frame, and retry immediately with updated coords (or click_text).";
 
 pub const DEFAULT_SHORTCUTS_MD: &str = "\
 Universal: ctrl+l address bar, ctrl+t new tab, ctrl+w close tab, ctrl+r reload, ctrl+f find, ctrl+a/c/v/x/z/s.
@@ -71,27 +70,27 @@ const BUILTIN_PACKS: &[BuiltinPackSpec] = &[
     },
     BuiltinPackSpec {
         id: "linux-hypr",
-        name: "Linux / Hyprland",
-        description: "Workspace switching, Super+x launcher, vision-only workflow.",
+        name: "Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)",
+        description: "Visual nav, 80/20 CLI/media controls, distro/DE deep links, yt-dlp/ffmpeg, Unicode paste.",
         platforms: &["linux"],
         default_enabled: true,
-        content: "Prefer focus_window/switch_workspace/open_app over desktop icon clicks. Fallback launcher is Super+x. Use `vayu act draw` for canvas strokes (never Wayscriber) and vision/OCR coordinates (never AT-SPI).",
+        content: "Universal loop: focus_window/switch_workspace/open_app, launcher (Omarchy Super+x, GNOME Super, KDE Meta/Alt+Space), click_text/zoom_region+click/drag/scroll. Fast paths via run_command: playerctl, wpctl, brightnessctl, upower, nmcli, xdg-open, gnome-control-center/systemsettings, yt-dlp, ffmpeg. Multilingual: NEVER pass non-ASCII to typing tools; use wl-copy (Wayland) or xclip (X11) + Ctrl+V. Vision/OCR on Hyprland (never AT-SPI). Confirm before rm -rf, sudo, payments, or shutdown.",
     },
     BuiltinPackSpec {
         id: "windows-nav",
         name: "Windows Navigation",
-        description: "Win32 apps, ms-settings URIs, Explorer, and UIA hints.",
+        description: "Visual Start/app navigation, URIs, PowerShell, Unicode clipboard, and UIA.",
         platforms: &["windows"],
         default_enabled: true,
-        content: "Prefer open_app with app names or ms-settings:* URIs (display, network-wifi, bluetooth, sound). Use win+e for Explorer, win+i for Settings, alt+tab to switch apps, and UIA/click_text before pixel coordinates.",
+        content: "Universal loop: find apps via Start/app search, click_text (UIA), zoom_region + click, drag, and scroll. Fast paths: open_app with ms-settings:* URIs (network-wifi, bluetooth, sound, display, easeofaccess-display, batterysaver, windowsupdate), whatsapp://send?phone=<cc><num>&text=<enc>, or YouTube results?search_query=<enc>; run_command (PowerShell: Get-StartApps, TTS, battery, Wi-Fi). Multilingual: ALWAYS use Set-Clipboard + Ctrl+V (or type_text), never raw SendKeys for Telugu/Hindi/emojis. Confirm before payments, permanent deletes, uninstalls, or passwords.",
     },
     BuiltinPackSpec {
         id: "android-nav",
         name: "Android / Termux",
-        description: "App launch, global nav keys, Fast AX, and one-shot Termux commands.",
+        description: "Visual Home/drawer navigation, 80/20 Termux API, Intents, Unicode, and safety.",
         platforms: &["android"],
         default_enabled: true,
-        content: "Use press_key(home|back|recents) for global nav and open_app for apps/URLs. Prefer click_text (Fast AX tree) on native apps and zoom_region+click on WebViews/games. Remember Android 12+ supports ctrl+l/t/w/f/a/c/v.",
+        content: "Universal loop (primary in any app): press_key(home) -> drag up for app drawer/app center -> find app visually -> click_text (Fast AX), zoom_region + click, drag(y1,x1,y2,x2), and scroll. Fast paths via run_command (bash): termux-* APIs (battery, wifi, volume, contacts, sms, notifications, torch) and am start Intents (WhatsApp wa.me/<cc><num>?text=<enc>, YouTube results?search_query=<enc>, SET_ALARM, SET_TIMER, android.settings.*). Multilingual: NEVER send non-ASCII (Telugu, Hindi, emojis) to `input text`; use URL-encoded deep links or type_text (auto-pastes via termux-clipboard-set + keyevent 279). Always confirm before UPI/payments, sending messages/SMS, deletes, uninstalls, or factory reset.",
     },
 ];
 
@@ -540,8 +539,8 @@ mod tests {
     fn edit_toggle_create_delete_and_reset_roundtrip() {
         let dir = temp_dir("rt");
         let base_prompt = assemble_prompt_at(&dir, "linux-hyprland", &[], (1536, 864));
-        assert!(base_prompt.contains("[POLICY: ACTION-FIRST]"));
-        assert!(base_prompt.contains("Linux / Hyprland"));
+        assert!(base_prompt.contains("[POLICY: SILENT, CALM, PREDICTIVE]"));
+        assert!(base_prompt.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
         assert!(!base_prompt.contains("Android / Termux"));
 
         save_entry_at(&dir, "prompt", "Custom policy {platform} {w}x{h}").unwrap();
@@ -550,7 +549,7 @@ mod tests {
 
         let p = assemble_prompt_at(&dir, "linux-hyprland", &[], (1920, 1080));
         assert!(p.contains("Custom policy linux-hyprland 1920x1080"));
-        assert!(!p.contains("Linux / Hyprland"));
+        assert!(!p.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
         assert!(p.contains("Always open terminal first."));
 
         assert!(delete_pack_at(&dir, "my-flow").unwrap());
@@ -559,8 +558,8 @@ mod tests {
         reset_entry_at(&dir, "prompt").unwrap();
         reset_entry_at(&dir, "linux-hypr").unwrap();
         let restored = assemble_prompt_at(&dir, "linux-hyprland", &[], (1536, 864));
-        assert!(restored.contains("[POLICY: ACTION-FIRST]"));
-        assert!(restored.contains("Linux / Hyprland"));
+        assert!(restored.contains("[POLICY: SILENT, CALM, PREDICTIVE]"));
+        assert!(restored.contains("Linux (Base / Ubuntu / Fedora / Omarchy / GNOME / KDE)"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
