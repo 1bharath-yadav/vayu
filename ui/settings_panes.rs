@@ -599,12 +599,6 @@ fn render_updates_section(s: &DesktopState, os: &str, arch: &str) -> El {
             "vayu",
             "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash",
         ),
-        ("windows", "aarch64") => (
-            "aarch64-pc-windows-msvc",
-            "zip",
-            "vayu.exe",
-            "irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex",
-        ),
         ("windows", _) => (
             "x86_64-pc-windows-msvc",
             "zip",
