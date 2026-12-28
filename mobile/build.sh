@@ -78,7 +78,7 @@ if [[ "$MODE" == "rune" ]]; then
 
   STRIP_BIN="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name llvm-strip -type f 2>/dev/null | head -n 1 || true)"
   if [[ -n "$STRIP_BIN" && -x "$STRIP_BIN" ]]; then
-    "$STRIP_BIN" --strip-debug "$SO_PATH" || true
+    "$STRIP_BIN" --strip-unneeded "$SO_PATH" || true
   fi
   echo "==> Staged libvayu_ui.so ($(du -h "$SO_PATH" | cut -f1))"
 
@@ -98,7 +98,7 @@ else
   while IFS= read -r src; do
     base="$(basename "$src")"
     case "$base" in
-      VayuAndroidBridge.kt|VayuApplication.kt|WebViewActivity.kt|QrScannerActivity.kt) continue ;;
+      VayuAndroidBridge.kt|VayuApplication.kt|GpuHealthGuard.kt|WebViewActivity.kt|QrScannerActivity.kt) continue ;;
     esac
     KT_SOURCES+=("$src")
   done < <(find "$SCRIPT_DIR/src" -name '*.kt' | sort)
@@ -127,17 +127,17 @@ echo "==> Linking $(basename "$MANIFEST") + resources with aapt2"
   -A "$BUILD_DIR/assets" \
   "$BUILD_DIR/res.zip"
 
-echo "==> Packaging classes*.dex$( [[ "$MODE" == "rune" ]] && echo " + stored lib/$ABI/libvayu_ui.so" )"
+echo "==> Packaging classes*.dex$( [[ "$MODE" == "rune" ]] && echo " + deflated lib/$ABI/libvayu_ui.so" )"
 python3 - "$BUILD_DIR/base.apk" "$DEX_DIR" "$BUILD_DIR/jniLibs" "$MODE" <<'PY'
 import pathlib, sys, zipfile
 apk_path, dex_dir, jni_dir, mode = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4]
-with zipfile.ZipFile(apk_path, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+with zipfile.ZipFile(apk_path, "a", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for dex in sorted(dex_dir.glob("classes*.dex")):
         zf.write(dex, arcname=dex.name)
     if mode == "rune" and jni_dir.is_dir():
         for so in sorted(jni_dir.rglob("*.so")):
             rel = so.relative_to(jni_dir)
-            zf.write(so, arcname=f"lib/{rel.as_posix()}", compress_type=zipfile.ZIP_STORED)
+            zf.write(so, arcname=f"lib/{rel.as_posix()}", compress_type=zipfile.ZIP_DEFLATED)
 PY
 
 if "$BUILD_TOOLS/zipalign" 2>&1 | grep -q -- '-P <pagesize_kb>'; then

@@ -8,7 +8,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.SurfaceTexture
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -27,7 +28,6 @@ import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Surface
-import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -46,11 +46,12 @@ import kotlin.math.sin
 class QrScannerActivity : Activity() {
     companion object {
         private const val REQ_CAMERA = 2201
-        private const val SCAN_INTERVAL_MS = 150L
-        private const val MAX_SCAN_PIXELS = 1280 * 960
+        private const val SCAN_INTERVAL_MS = 220L
+        private const val MAX_SCAN_PIXELS = 640 * 480
     }
 
-    private lateinit var textureView: TextureView
+    private lateinit var surfaceView: SurfaceView
+    @Volatile private var surfaceReady = false
     private lateinit var torchBtn: TextView
     private lateinit var statusView: TextView
 
@@ -74,8 +75,10 @@ class QrScannerActivity : Activity() {
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        textureView = TextureView(this)
-        root.addView(textureView, FrameLayout.LayoutParams(-1, -1))
+        surfaceView = SurfaceView(this).apply {
+            holder.addCallback(holderCallback)
+        }
+        root.addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
 
         root.addView(ScanOverlayView(this), FrameLayout.LayoutParams(-1, -1))
 
@@ -144,10 +147,8 @@ class QrScannerActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
             return
         }
-        if (textureView.isAvailable) {
-            openCamera(textureView.width, textureView.height)
-        } else {
-            textureView.surfaceTextureListener = surfaceListener
+        if (surfaceReady) {
+            openCamera(surfaceView.width, surfaceView.height)
         }
     }
 
@@ -160,10 +161,8 @@ class QrScannerActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == REQ_CAMERA) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                if (textureView.isAvailable) {
-                    openCamera(textureView.width, textureView.height)
-                } else {
-                    textureView.surfaceTextureListener = surfaceListener
+                if (surfaceReady) {
+                    openCamera(surfaceView.width, surfaceView.height)
                 }
             } else {
                 statusView.text = "Camera permission denied — tap Enter code manually"
@@ -171,13 +170,18 @@ class QrScannerActivity : Activity() {
         }
     }
 
-    private val surfaceListener = object : TextureView.SurfaceTextureListener {
-        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-            openCamera(width, height)
+    private val holderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            surfaceReady = true
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                openCamera(surfaceView.width, surfaceView.height)
+            }
         }
-        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
-        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
-        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            surfaceReady = false
+            closeCamera()
+        }
     }
 
     private fun startCameraThread() {
@@ -210,9 +214,9 @@ class QrScannerActivity : Activity() {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
         val yuvSizes = map.getOutputSizes(android.graphics.ImageFormat.YUV_420_888) ?: return
         val scanSize = pickScanSize(yuvSizes)
-        val previewSizes = map.getOutputSizes(SurfaceTexture::class.java) ?: return
+        val previewSizes = map.getOutputSizes(SurfaceHolder::class.java) ?: return
         val previewSize = pickPreviewSize(previewSizes, viewW, viewH)
-        textureView.surfaceTexture?.setDefaultBufferSize(previewSize.width, previewSize.height)
+        surfaceView.holder.setFixedSize(previewSize.width, previewSize.height)
 
         imageReader?.close()
         imageReader = ImageReader.newInstance(
@@ -247,8 +251,8 @@ class QrScannerActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun createPreviewSession(camera: CameraDevice) {
-        val st = textureView.surfaceTexture ?: return
-        val previewSurface = Surface(st)
+        val previewSurface: Surface = surfaceView.holder.surface
+        if (!previewSurface.isValid) return
         val readerSurface = imageReader?.surface ?: return
         val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(previewSurface)
@@ -370,7 +374,7 @@ class QrScannerActivity : Activity() {
 
     private fun pickScanSize(sizes: Array<Size>): Size {
         val eligible = sizes.filter { it.width * it.height in (320 * 240)..MAX_SCAN_PIXELS }
-        return eligible.minByOrNull { abs(it.width - 960) + abs(it.height - 720) }
+        return eligible.minByOrNull { abs(it.width - 640) + abs(it.height - 480) }
             ?: sizes.minByOrNull { it.width * it.height }
             ?: Size(640, 480)
     }
@@ -378,9 +382,10 @@ class QrScannerActivity : Activity() {
     private fun pickPreviewSize(sizes: Array<Size>, viewW: Int, viewH: Int): Size {
         val target = if (viewW > 0 && viewH > 0) viewW.toFloat() / viewH else 0.56f
         return sizes
-            .filter { it.width <= 1920 && it.height <= 1920 }
-            .minByOrNull { abs((it.height.toFloat() / it.width) - target) + abs(it.width - 1280) * 0.0005f }
-            ?: sizes[0]
+            .filter { it.width <= 1280 && it.height <= 960 }
+            .minByOrNull { abs((it.height.toFloat() / it.width) - target) + abs(it.width - 640) * 0.0005f }
+            ?: sizes.minByOrNull { it.width * it.height }
+            ?: Size(640, 480)
     }
 
     private fun pillButton(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
@@ -414,6 +419,11 @@ class QrScannerActivity : Activity() {
         }
         private val box = RectF()
         private val startMs = SystemClock.elapsedRealtime()
+
+        init {
+            // Avoid GPU freelist contention on older PowerVR/MediaTek drivers alongside RuneActivity.
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -449,7 +459,7 @@ class QrScannerActivity : Activity() {
             val phase = (sin(((SystemClock.elapsedRealtime() - startMs) / 950.0)) * 0.5 + 0.5).toFloat()
             val scanY = top + 14f + (side - 28f) * phase
             canvas.drawLine(left + 18f, scanY, right - 18f, scanY, line)
-            postInvalidateOnAnimation()
+            postInvalidateDelayed(45L)
         }
     }
 }

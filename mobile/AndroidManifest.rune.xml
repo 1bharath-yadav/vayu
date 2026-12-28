@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.vayu.bubble"
-    android:versionCode="12"
-    android:versionName="0.5.5">
+    android:versionCode="13"
+    android:versionName="0.5.6">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -30,7 +30,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:debuggable="false"
-        android:extractNativeLibs="false"
+        android:extractNativeLibs="true"
         android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -39,6 +39,7 @@
             android:name="dev.rune.RuneActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:hardwareAccelerated="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustNothing">
             <meta-data android:name="dev.rune.lib_name" android:value="vayu_ui" />
