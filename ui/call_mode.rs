@@ -115,7 +115,8 @@ pub fn close_live_mode(st: &mut DesktopState) {
     if st.live_camera_on {
         set_live_camera(st, false);
     }
-    if st.live_running {
+    if st.live_running || st.voice_state.eq_ignore_ascii_case("CONNECTING") {
+        st.voice_state = "IDLE".into();
         st.send_rpc(RpcCmd::LiveStop);
     }
     if st.voice_busy {
@@ -347,7 +348,10 @@ pub fn render_call_mode(s: &DesktopState) -> El {
     let (cur_model, model_opts) = live_model_options(s);
     let model_lbl = short_live_model(&cur_model);
 
-    let status_el = if !s.live_feature_ws {
+    let connecting = s.voice_state.eq_ignore_ascii_case("CONNECTING");
+    let status_el = if connecting {
+        activity_shimmer("Connecting", s.now)
+    } else if s.online && !s.live_feature_ws {
         lbl("Live WS unavailable — rebuild daemon with --features live-ws", 12.2, muted())
     } else if s.live_running && speaking {
         activity_shimmer("Speaking", s.now)
@@ -494,8 +498,7 @@ pub fn render_call_mode(s: &DesktopState) -> El {
                         return;
                     }
                     let next = !st.live_camera_on;
-                    st.live_camera_on = next;
-                    st.send_rpc(RpcCmd::LiveCamera { enabled: next });
+                    set_live_camera(st, next);
                 }),
         )
         .child(el().grow(1.0).min_w(0.0))
@@ -523,9 +526,13 @@ pub fn render_call_mode(s: &DesktopState) -> El {
                 .on_press(|st: &mut DesktopState| {
                     st.overlays.live_menu_open = false;
                     if st.live_running {
+                        st.voice_state = "IDLE".into();
                         st.send_rpc(RpcCmd::LiveStop);
                         play_cue(st, "done");
                     } else {
+                        #[cfg(target_os = "android")]
+                        let _ = crate::android_jni::dispatch_android_cmd("request_permissions", r#"{"only":"mic"}"#);
+                        st.voice_state = "CONNECTING".into();
                         play_cue(st, "listen");
                         st.send_rpc(RpcCmd::LiveStart);
                     }

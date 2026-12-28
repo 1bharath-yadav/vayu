@@ -16,7 +16,10 @@ import java.io.EOFException
 import java.io.OutputStream
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 /**
  * Raw framed PCM16 duplex bridge over loopback `127.0.0.1:7880/audio` (HTTP 101 upgrade).
@@ -67,7 +70,12 @@ class AudioLoopbackBridge private constructor(
             stopActive()
 
             val mode = fullPath.substringAfter("mode=", "half_duplex").substringBefore('&')
-            val useAec = mode == "full_duplex" || AcousticEchoCanceler.isAvailable()
+            val useAec = mode == "full_duplex"
+            val audioSource = if (useAec) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                MediaRecorder.AudioSource.MIC
+            }
 
             val minIn = AudioRecord.getMinBufferSize(
                 INPUT_RATE,
@@ -78,7 +86,7 @@ class AudioLoopbackBridge private constructor(
 
             val record = try {
                 AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    audioSource,
                     INPUT_RATE,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -121,7 +129,7 @@ class AudioLoopbackBridge private constructor(
 
             val track = try {
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
                 val fmt = AudioFormat.Builder()
@@ -185,8 +193,30 @@ class AudioLoopbackBridge private constructor(
     private val running = AtomicBoolean(true)
     private val muted = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val lastRmsEmitMs = AtomicLong(0L)
     private val trackLock = Any()
     private val writeLock = Any()
+
+    private fun emitPcmRms(buf: ByteArray, len: Int) {
+        if (len < 2) return
+        val now = System.currentTimeMillis()
+        val prev = lastRmsEmitMs.get()
+        if (now - prev < 45L || !lastRmsEmitMs.compareAndSet(prev, now)) return
+        val samples = len / 2
+        var sumSq = 0.0
+        var i = 0
+        while (i + 1 < len) {
+            val s = (buf[i].toInt() and 0xFF) or (buf[i + 1].toInt() shl 8)
+            val norm = s.toShort().toDouble() / 32768.0
+            sumSq += norm * norm
+            i += 2
+        }
+        val rms = sqrt(sumSq / samples).coerceAtLeast(1e-4)
+        val dbfs = 20.0 * log10(rms)
+        // Map PCM16 dBFS [-52..-8] into SpeechRecognizer's [-2..10] scale expected by UI `voice_rms`.
+        val pseudoDb = (((dbfs + 52.0) / 44.0) * 12.0 - 2.0).coerceIn(-2.0, 10.0)
+        VayuAndroidBridge.emitEvent("voice_rms", """{"db":$pseudoDb}""")
+    }
 
     private fun run() {
         val captureThread = Thread({ captureLoop() }, "vayu-audio-cap").apply { isDaemon = true }
@@ -217,6 +247,7 @@ class AudioLoopbackBridge private constructor(
                 continue
             }
             if (muted.get()) continue
+            emitPcmRms(buf, n)
             if (!writeFrame(FRAME_MIC_PCM16, buf, n)) break
         }
         running.set(false)
@@ -244,6 +275,7 @@ class AudioLoopbackBridge private constructor(
             when (frameType) {
                 FRAME_SPK_PCM16 -> {
                     if (len > 0) {
+                        emitPcmRms(scratch, len)
                         synchronized(trackLock) {
                             if (running.get()) {
                                 runCatching { track.write(scratch, 0, len) }

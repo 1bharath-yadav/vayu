@@ -22,15 +22,20 @@ impl DesktopState {
         let had_events = !drained.is_empty();
         for ev in drained {
             match ev {
-                UiEvent::Status { online, voice, workers, note, hud_hidden } => {
+                UiEvent::Status { online, voice, workers, note, hud_hidden, live_running } => {
                     let reconnected = online && !self.online;
                     self.online = online;
-                    self.voice_state = voice;
+                    if !(self.voice_state.eq_ignore_ascii_case("CONNECTING") && voice.eq_ignore_ascii_case("IDLE")) {
+                        self.voice_state = voice;
+                    }
                     if !workers.is_empty() || !online {
                         self.workers = workers;
                     }
                     if let Some(h) = hud_hidden {
                         self.hud_hidden = h;
+                    }
+                    if let Some(lr) = live_running {
+                        self.live_running = lr;
                     }
                     self.status_note = note;
                     #[cfg(target_os = "android")]
@@ -170,6 +175,9 @@ impl DesktopState {
                     self.live_config = live;
                     self.live_keys = keys;
                     self.live_running = running;
+                    if self.voice_state.eq_ignore_ascii_case("CONNECTING") {
+                        self.voice_state = if running { "LISTENING" } else { "IDLE" }.into();
+                    }
                     #[cfg(not(target_os = "android"))]
                     {
                         self.live_camera_on = camera_on;

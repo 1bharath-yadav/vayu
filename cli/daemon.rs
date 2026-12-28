@@ -263,6 +263,7 @@ impl DaemonState {
             "seq": self.fsm.seq,
             "text": self.last_text,
             "hud_hidden": self.hud_hidden,
+            "live_running": self.live_running,
             "hub_seq": self.hub_seq,
             "platform": self.platform.name(),
             "workers": workers,

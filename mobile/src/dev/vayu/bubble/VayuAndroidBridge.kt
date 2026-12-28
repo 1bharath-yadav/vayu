@@ -363,17 +363,20 @@ object VayuAndroidBridge {
             }
             "request_permissions" -> {
                 val act = activityRef?.get() ?: return false
+                val only = p.optString("only", "")
                 val needed = mutableListOf<String>()
                 if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     needed.add(android.Manifest.permission.RECORD_AUDIO)
                 }
-                if (Build.VERSION.SDK_INT >= 33 &&
-                    ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    needed.add(android.Manifest.permission.POST_NOTIFICATIONS)
-                }
-                if (TermuxBridge.isTermuxInstalled(ctx) && !TermuxBridge.hasRunCommandPermission(ctx)) {
-                    needed.add(TermuxBridge.PERM_RUN_COMMAND)
+                if (only != "mic") {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        needed.add(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    if (TermuxBridge.isTermuxInstalled(ctx) && !TermuxBridge.hasRunCommandPermission(ctx)) {
+                        needed.add(TermuxBridge.PERM_RUN_COMMAND)
+                    }
                 }
                 if (needed.isNotEmpty()) {
                     mainHandler.post {

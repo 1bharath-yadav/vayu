@@ -104,7 +104,7 @@ pub enum RpcCmd {
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    Status { online: bool, voice: String, workers: Vec<WorkerNode>, note: String, hud_hidden: Option<bool> },
+    Status { online: bool, voice: String, workers: Vec<WorkerNode>, note: String, hud_hidden: Option<bool>, live_running: Option<bool> },
     HudHidden(bool),
     Sessions(Vec<SessionItem>),
     Projects(Vec<ProjectItem>),

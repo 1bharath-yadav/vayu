@@ -306,16 +306,28 @@ fn trigger_dictation(st: &mut DesktopState) {
     });
 }
 
-/// Always opens the bottom Live Dock and targets the Live WebSocket model directly
-/// (never silently falls back to the turn-based agent CLI loop).
+/// Opens the full-page Live view and starts/stops the Live WebSocket session directly,
+/// matching the bubble HUD preflight (stop dictation, request mic permission, show connecting state).
 fn trigger_live_speech(st: &mut DesktopState) {
     st.composer_popover = ComposerPopover::None;
+    if st.voice_busy {
+        st.voice_busy = false;
+        st.mic_levels.clear();
+        if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+        #[cfg(target_os = "android")]
+        let _ = crate::android_jni::dispatch_android_cmd("voice_stop", "{}");
+    }
     st.overlays.call_mode_open = true;
-    st.send_rpc(RpcCmd::GetLiveConfig);
-    play_cue_safe(st, "listen");
     if st.live_running {
+        play_cue_safe(st, "done");
         st.send_rpc(RpcCmd::LiveStop);
     } else {
+        #[cfg(target_os = "android")]
+        let _ = crate::android_jni::dispatch_android_cmd("request_permissions", r#"{"only":"mic"}"#);
+        st.voice_state = "CONNECTING".into();
+        st.mic_levels.clear();
+        if let Ok(mut lv) = st.shared_levels.lock() { lv.clear(); }
+        play_cue_safe(st, "listen");
         st.send_rpc(RpcCmd::LiveStart);
     }
 }

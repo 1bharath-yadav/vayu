@@ -21,10 +21,11 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let voice = res.get("voice").and_then(Value::as_str).unwrap_or("IDLE").to_string();
                 let workers = parse_workers(&res);
                 let hud_hidden = res.get("hud_hidden").and_then(Value::as_bool);
-                let _ = ev_tx.send(UiEvent::Status { online: true, voice, workers, note: "Connected".into(), hud_hidden });
+                let live_running = res.get("live_running").and_then(Value::as_bool);
+                let _ = ev_tx.send(UiEvent::Status { online: true, voice, workers, note: "Connected".into(), hud_hidden, live_running });
             }
             Err(e) => {
-                let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), note: e, hud_hidden: None });
+                let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), note: e, hud_hidden: None, live_running: Some(false) });
             }
         },
         RpcCmd::SyncAll => {
@@ -211,7 +212,10 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                     });
                 }
-                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live config error: {e}"))); }
+                Err(e) => {
+                    let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), note: e.clone(), hud_hidden: None, live_running: Some(false) });
+                    let _ = ev_tx.send(UiEvent::Toast(format!("Live config error: {e}")));
+                }
             }
         }
         RpcCmd::SaveLiveConfig(live) => {
@@ -256,7 +260,15 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
         }
         RpcCmd::LiveStart => {
             match rpc_call(ep, tok, "live_start", json!({})) {
-                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Live session started".into())); }
+                Ok(r) => {
+                    let audio_ok = r.get("audio_connected").and_then(Value::as_bool).unwrap_or(true);
+                    let msg = if audio_ok {
+                        "Gemini Live active"
+                    } else {
+                        "Live connected — audio bridge (:7880) unavailable"
+                    };
+                    let _ = ev_tx.send(UiEvent::Toast(msg.into()));
+                }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Live start: {e}"))); }
             }
             handle_cmd(ep, tok, RpcCmd::GetLiveConfig, ev_tx);
