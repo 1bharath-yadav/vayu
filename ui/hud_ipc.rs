@@ -135,11 +135,29 @@ pub(super) fn spawn_hud_listener(
                                         st.level_seq += 1;
                                         push_level = Some(v);
                                     }
-                                    IncomingEvent::ConfirmRequest { req_id, summary, reason, confirm_id, expires_at_ms } => {
+                                    IncomingEvent::ConfirmRequest { req_id, summary, reason, confirm_id, expires_at_ms, tool, target, kind, options } => {
                                         let _ = expires_at_ms;
-                                        st.confirm = Some(ConfirmPrompt { req_id: req_id.clone(), summary: summary.clone(), reason: reason.clone() });
+                                        st.confirm = Some(ConfirmPrompt {
+                                            req_id: req_id.clone(),
+                                            summary: summary.clone(),
+                                            reason: reason.clone(),
+                                            confirm_id: confirm_id.clone(),
+                                            tool: tool.clone(),
+                                            target: target.clone(),
+                                            kind: kind.clone(),
+                                            options: options.clone(),
+                                        });
                                         if let Some(tx) = &ui_ev_tx {
-                                            let _ = tx.send(rpc::UiEvent::ConfirmRequest { req_id, summary, reason, confirm_id });
+                                            let _ = tx.send(rpc::UiEvent::ConfirmRequest {
+                                                req_id,
+                                                summary,
+                                                reason,
+                                                confirm_id,
+                                                tool,
+                                                target,
+                                                kind,
+                                                options,
+                                            });
                                         }
                                         if st.hidden {
                                             st.hidden = false;
@@ -251,11 +269,13 @@ enum IncomingEvent {
         #[serde(default)] reason: String,
         #[serde(default)] confirm_id: Option<String>,
         #[serde(default)] expires_at_ms: Option<u64>,
+        #[serde(default)] tool: Option<String>,
+        #[serde(default)] target: Option<String>,
+        #[serde(default)] kind: Option<String>,
+        #[serde(default)] options: Vec<String>,
     },
     ConfirmResolved {
         req_id: String,
-        #[serde(default)] confirm_id: Option<String>,
-        #[serde(default)] resolved_by_device: Option<String>,
     },
     LiveTranscript {
         #[serde(default)] turn_id: u64,

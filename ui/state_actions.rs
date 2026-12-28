@@ -26,6 +26,34 @@ impl DesktopState {
             .to_string()
     }
 
+    pub fn current_agent_model(&self) -> String {
+        let ag = self.active_agent();
+        self.agent_configs
+            .get(&ag)
+            .and_then(|o| o.get("model"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    }
+
+    pub fn set_active_agent_model(&mut self, model: &str) {
+        let ag = self.active_agent();
+        if !self.agent_configs.is_object() {
+            self.agent_configs = json!({});
+        }
+        if let Some(root) = self.agent_configs.as_object_mut() {
+            let entry = root.entry(ag).or_insert_with(|| json!({}));
+            if let Some(m) = entry.as_object_mut() {
+                m.insert("model".into(), Value::String(model.trim().to_string()));
+            }
+        }
+        self.send_rpc(RpcCmd::SaveAgentConfig {
+            default_backend: self.prefs.default_agent.clone(),
+            agents: self.agent_configs.clone(),
+        });
+    }
+
     pub fn set_active_agent_effort(&mut self, effort: &str) {
         let ag = self.active_agent();
         if !self.agent_configs.is_object() {
@@ -67,6 +95,93 @@ impl DesktopState {
             }
         }
         self.send_rpc(RpcCmd::SaveAppConfig(json!({ "gate": { "mode": backend_mode } })));
+    }
+
+    /// Returns `(config_field, heading, options)` matching each agent CLI's real permission/mode flag.
+    pub fn agent_perm_spec(&self) -> (&'static str, &'static str, &'static [(&'static str, &'static str, &'static str)]) {
+        match self.active_agent().as_str() {
+            "codex" => (
+                "approval_policy",
+                "Codex approval",
+                &[
+                    ("untrusted", "Untrusted", "Ask before every command"),
+                    ("on-failure", "On failure", "Run in sandbox, ask on failure"),
+                    ("on-request", "On request", "Ask when leaving sandbox"),
+                    ("never", "Never", "Never prompt for approval"),
+                ],
+            ),
+            "claude" => (
+                "permission_mode",
+                "Claude permissions",
+                &[
+                    ("default", "Default", "Prompt before edits and commands"),
+                    ("acceptEdits", "Accept edits", "Auto-accept file edits"),
+                    ("plan", "Plan", "Read-only planning mode"),
+                    ("bypassPermissions", "Bypass", "Skip all permission prompts"),
+                ],
+            ),
+            "omp" => (
+                "approval_mode",
+                "OMP approval",
+                &[
+                    ("always-ask", "Always ask", "Prompt before tools"),
+                    ("write", "Write", "Auto-approve edits"),
+                    ("yolo", "YOLO", "Skip all approval prompts"),
+                ],
+            ),
+            "opencode" => (
+                "mode",
+                "OpenCode mode",
+                &[
+                    ("plan", "Plan", "Read-only planning"),
+                    ("build", "Build", "Edit and run tools"),
+                ],
+            ),
+            _ => (
+                "mode",
+                "Agent mode",
+                &[
+                    ("plan", "Plan", "Read-only planning"),
+                    ("agent", "Agent", "Execute edits and commands"),
+                ],
+            ),
+        }
+    }
+
+    pub fn current_agent_perm(&self) -> String {
+        let (field, _, opts) = self.agent_perm_spec();
+        let ag = self.active_agent();
+        self.agent_configs
+            .get(&ag)
+            .and_then(|o| o.get(field))
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(String::from)
+            .unwrap_or_else(|| opts.first().map(|o| o.0.to_string()).unwrap_or_default())
+    }
+
+    pub fn current_agent_perm_label(&self) -> &'static str {
+        let cur = self.current_agent_perm();
+        let (_, _, opts) = self.agent_perm_spec();
+        opts.iter().find(|o| o.0 == cur).map(|o| o.1).unwrap_or("Default")
+    }
+
+    pub fn set_active_agent_perm(&mut self, value: &str) {
+        let (field, _, _) = self.agent_perm_spec();
+        let ag = self.active_agent();
+        if !self.agent_configs.is_object() {
+            self.agent_configs = json!({});
+        }
+        if let Some(root) = self.agent_configs.as_object_mut() {
+            let entry = root.entry(ag).or_insert_with(|| json!({}));
+            if let Some(m) = entry.as_object_mut() {
+                m.insert(field.into(), Value::String(value.to_string()));
+            }
+        }
+        self.send_rpc(RpcCmd::SaveAgentConfig {
+            default_backend: self.prefs.default_agent.clone(),
+            agents: self.agent_configs.clone(),
+        });
     }
 
     pub fn active_mention_query(&self) -> Option<String> {
@@ -123,7 +238,27 @@ impl DesktopState {
         Value::Object(obj)
     }
 
+    /// Opens an HTML dashboard directly in WebView/browser without bouncing through an
+    /// intermediate Artifacts page or an extra "Open" button.
+    pub fn open_html_direct(&mut self, id: &str) {
+        if let Some(art) = self.artifacts.iter().find(|a| a.id == id)
+            && !art.http_url.is_empty()
+        {
+            crate::rpc::open_html_artifact(&art.id, &art.http_url, &art.name);
+            return;
+        }
+        self.pending_open_html = Some(id.to_string());
+        self.send_rpc(RpcCmd::GetArtifact(id.to_string()));
+    }
+
     pub fn open_artifact(&mut self, id: &str) {
+        if let Some(art) = self.artifacts.iter().find(|a| a.id == id).cloned()
+            && art.has_html
+            && art.concepts().is_empty()
+        {
+            self.open_html_direct(&art.id);
+            return;
+        }
         self.selected_artifact_id = id.to_string();
         self.selected_concept_id.clear();
         self.selected_preset_id.clear();

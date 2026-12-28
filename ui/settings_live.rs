@@ -295,6 +295,9 @@ pub fn render_live(s: &DesktopState) -> El {
         )
         .child(
             row().w_full().center_y().gap(8.0)
+                .child(secondary_pill("lv-goto-ctx", "Context", text_col()).on_press(|st: &mut DesktopState| {
+                    st.open_html_direct("live-agent-studio");
+                }))
                 .child(secondary_pill("lv-goto-keys", "Manage API keys →", accent()).on_press(|st: &mut DesktopState| {
                     st.settings_tab = crate::models::SettingsSubTab::ApiKeys;
                 })),

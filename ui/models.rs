@@ -24,6 +24,7 @@ pub enum ComposerPopover {
     AddMenu,
     Project,
     Model,
+    ModelList,
     Effort,
     Permission,
 }
@@ -85,6 +86,10 @@ pub struct ChatMessage {
     /// update the matching turn bubble instead of colliding.
     pub turn_id: u64,
     pub attachments: Vec<AttachmentRef>,
+    pub tools: Vec<(String, String, String)>,
+    pub thought: String,
+    pub duration_ms: u64,
+    pub out_tokens: u64,
 }
 
 #[derive(Debug, Clone, Default)]

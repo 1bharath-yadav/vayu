@@ -53,6 +53,7 @@ pub enum RpcCmd {
     ToggleSkill { id: String, enabled: bool },
     DeleteSkill(String),
     InstallSkill { id: String, name: String, description: String, content: String },
+    ListAgentModels(String),
     SaveAgentConfig { default_backend: String, agents: Value },
     SaveSwarmConfig(Value),
     GetLiveConfig,
@@ -77,10 +78,14 @@ pub enum RpcCmd {
     GetArtifactStorage,
     CleanArtifactStorage,
     ListJobs,
-    ConfirmReply { req_id: String, confirm_id: Option<String>, approved: bool },
+    ListPermissionRules,
+    DeletePermissionRule(usize),
+    ConfirmReply { req_id: String, confirm_id: Option<String>, approved: bool, decision: String, answer: Option<String> },
     VoiceListen { target: String, stt_provider: String, stt_model: String, lang: String, sarvam_key: String, seconds: u32 },
     VoiceSpeak { text: String, tts_provider: String, tts_model: String, tts_voice: String, lang: String, sarvam_key: String },
     GetArtifact(String),
+    DiscoverArtifacts,
+    InstallDiscoveredArtifact(String),
     InstallArtifact { manifest_json: String, html: Option<String> },
     DeleteArtifact(String),
     InstallArtifactDep { artifact_id: String, bin: Option<String> },
@@ -100,6 +105,7 @@ pub enum RpcCmd {
     PairExchange { code: String },
     VerifyManualServer,
     RequestPairCode,
+    SetDaemonAuth { token: String, rotate: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -110,9 +116,11 @@ pub enum UiEvent {
     Projects(Vec<ProjectItem>),
     Skills(Vec<SkillItem>),
     Artifacts(Vec<ArtifactItem>),
+    DiscoverArtifacts(Vec<Value>),
     Catalog(CatalogData),
     ArtifactHttpUrl { id: String, url: String },
-    AgentConfig { default_backend: String, agents: Value },
+    AgentModels { agent: String, models: Vec<(String, String)> },
+    AgentConfig { default_backend: String, installed_agents: Vec<String>, agents: Value },
     SwarmConfig(Value),
     LiveConfig { live: Value, keys: Value, running: bool, camera_on: bool, feature_live_ws: bool },
     LiveTranscript { turn_id: u64, role: String, text: String, is_final: bool },
@@ -121,7 +129,16 @@ pub enum UiEvent {
     DotMemList(Vec<Value>),
     RouteConfig(Value),
     ServerStatus(Value),
-    ConfirmRequest { req_id: String, summary: String, reason: String, confirm_id: Option<String> },
+    ConfirmRequest {
+        req_id: String,
+        summary: String,
+        reason: String,
+        confirm_id: Option<String>,
+        tool: Option<String>,
+        target: Option<String>,
+        kind: Option<String>,
+        options: Vec<String>,
+    },
     ConfirmResolved { req_id: String },
     SystemInfo(Value),
     Readiness(Value),
@@ -130,6 +147,7 @@ pub enum UiEvent {
     DiagnosticsExported(String),
     ArtifactStorage(Value),
     JobsList(Vec<JobItem>),
+    PermissionRules(Vec<(String, String, bool)>),
     PromptChunk { text: String },
     PromptThought { text: String },
     PromptToolCall { id: String, title: String, status: String },
@@ -138,6 +156,7 @@ pub enum UiEvent {
     PairResult { ok: bool, token: String, err: String },
     ManualVerifyResult { ok: bool, err: String },
     PairCodeIssued { code: String, expires_in_sec: u64 },
+    DaemonAuthUpdated { ok: bool, auth_mode: String, token: Option<String>, err: String },
     SessionHistory { session_id: String, title: String, pinned: bool, summary: String, notes: Vec<String>, turns: Vec<(String, String)> },
     SessionExported { markdown: String },
     PreviewCmd { ok: bool, cmd: String, err: String },
@@ -154,11 +173,14 @@ pub enum UiEvent {
 #[derive(Clone)]
 pub struct RpcClient {
     tx: Sender<(String, String, RpcCmd)>,
+    live_tx: Sender<(String, String, RpcCmd)>,
 }
 
 impl RpcClient {
     pub fn send(&self, endpoint: &str, token: &str, cmd: RpcCmd) {
-        let _ = self.tx.send((endpoint.to_string(), token.to_string(), cmd));
+        // Route Live start/stop and ConfirmReply off the main lane so in-flight SendPrompt never deadlocks approvals.
+        let target = if matches!(cmd, RpcCmd::LiveStart | RpcCmd::LiveStop | RpcCmd::ConfirmReply { .. }) { &self.live_tx } else { &self.tx };
+        let _ = target.send((endpoint.to_string(), token.to_string(), cmd));
     }
 }
 
@@ -281,14 +303,21 @@ fn parse_rpc_envelope(raw: &str) -> Result<Value, String> {
 
 pub fn spawn_rpc() -> (RpcClient, Sender<UiEvent>, Receiver<UiEvent>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<(String, String, RpcCmd)>();
+    let (live_tx, live_rx) = mpsc::channel::<(String, String, RpcCmd)>();
     let (ev_tx, ev_rx) = mpsc::channel::<UiEvent>();
+    let ev_tx_live = ev_tx.clone();
+    std::thread::spawn(move || {
+        while let Ok((ep, tok, cmd)) = live_rx.recv() {
+            handle_cmd(&ep, &tok, cmd, &ev_tx_live);
+        }
+    });
     let ev_tx_bg = ev_tx.clone();
     std::thread::spawn(move || {
         while let Ok((ep, tok, cmd)) = cmd_rx.recv() {
             handle_cmd(&ep, &tok, cmd, &ev_tx_bg);
         }
     });
-    (RpcClient { tx: cmd_tx }, ev_tx, ev_rx)
+    (RpcClient { tx: cmd_tx, live_tx }, ev_tx, ev_rx)
 }
 
 pub fn open_external(target: &str) {
@@ -309,6 +338,29 @@ pub fn open_external(target: &str) {
     {
         let payload = json!({ "url": target }).to_string();
         let _ = crate::android_jni::dispatch_android_cmd("open_external", &payload);
+    }
+}
+
+/// Opens an HTML artifact inside Android's in-app `WebViewActivity` (never external browser),
+/// and uses app-mode browser/system handler on desktop.
+pub fn open_html_artifact(artifact_id: &str, url: &str, title: &str) {
+    #[cfg(target_os = "android")]
+    {
+        let payload = json!({
+            "artifact_id": artifact_id,
+            "http_url": url,
+            "title": title,
+        })
+        .to_string();
+        if crate::android_jni::dispatch_android_cmd("open_html_artifact", &payload) {
+            return;
+        }
+        open_external(url);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (artifact_id, title);
+        open_external(url);
     }
 }
 

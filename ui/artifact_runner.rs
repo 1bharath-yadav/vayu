@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 use serde_json::{Value, json};
 use crate::artifact_panel::render_concepts_panel;
 use crate::models::{ActiveTab, ArtifactItem};
-use crate::rpc::{RpcCmd, open_external};
+use crate::rpc::{RpcCmd, open_html_artifact};
 use crate::state::DesktopState;
 use crate::theme::{
     accent, bg, border, green, IC_BACK, IC_PANEL,
@@ -27,10 +27,14 @@ pub(super) fn render_runner(s: &DesktopState, art: &ArtifactItem) -> El {
             .child(icon_btn("run-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
                 if !st.selected_concept_id.is_empty() { st.selected_concept_id.clear(); } else { st.selected_artifact_id.clear(); }
             }))
-            .child(crate::theme::lbl_b(title, 20.0, white()).grow(1.0))
+            .child(crate::theme::lbl_b(&title, 20.0, white()).grow(1.0))
             .child(if art.has_html && !art.http_url.is_empty() {
                 let u = art.http_url.clone();
-                primary_pill("run-web", "Open in Browser").on_press(move |_: &mut DesktopState| open_external(&u))
+                let aid = art.id.clone();
+                let nm = title.clone();
+                primary_pill("run-web", "Open").on_press(move |_: &mut DesktopState| {
+                    open_html_artifact(&aid, &u, &nm);
+                })
             } else { el() })
             .child(if !art.concepts().is_empty() {
                 icon_btn(

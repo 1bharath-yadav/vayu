@@ -8,7 +8,7 @@ use crate::components::{
     group_heading, page_header, segmented_groove, settings_group, settings_row,
     settings_switch_row, status_badge, tone_ok,
 };
-use crate::icons::IC_AGENTS;
+use crate::icons::agent_icon;
 use crate::rpc::RpcCmd;
 use crate::state::{AGENTS, DesktopState};
 use crate::theme::{green, input_box, muted, primary_pill, secondary_pill, status_dot, text_col};
@@ -224,6 +224,9 @@ pub fn render_agents(s: &DesktopState) -> El {
             "Agents",
             None,
             vec![
+                secondary_pill("ag-memory", "Memory", text_col()).on_press(|st: &mut DesktopState| {
+                    st.open_html_direct("memory-studio");
+                }),
                 secondary_pill("ag-reset", "Reload", text_col()).on_press(|st: &mut DesktopState| {
                     st.send_rpc(RpcCmd::SyncAll);
                     st.show_toast("Reloaded agent config from daemon");
@@ -238,7 +241,7 @@ pub fn render_agents(s: &DesktopState) -> El {
         .child(settings_group(vec![
             settings_row(
                 None,
-                Some(&IC_AGENTS),
+                Some(agent_icon(&s.selected_agent_cfg)),
                 agent_title(&s.selected_agent_cfg),
                 if is_def { "Default agent for chat & voice" } else { "Switch default runtime for new turns" },
                 if is_def { green() } else { muted() },

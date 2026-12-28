@@ -63,6 +63,10 @@ impl DesktopState {
                             meta: "streaming…".into(),
                             turn_id: 0,
                             attachments: Vec::new(),
+                            tools: Vec::new(),
+                            thought: String::new(),
+                            duration_ms: 0,
+                            out_tokens: 0,
                         });
                     }
                     tx.scroll_to_bottom("chat-messages");
@@ -93,7 +97,7 @@ impl DesktopState {
                     self.overlays.pair_busy = false;
                     if ok {
                         self.prefs.token = token.clone();
-                        self.cfg_token = TextEdit::new(&token);
+                        self.cfg_token = TextEdit::new(&token).secure();
                         self.prefs.save();
                         self.overlays.pair_code_in.clear();
                         self.overlays.pair_error.clear();
@@ -151,19 +155,59 @@ impl DesktopState {
                     self.overlays.issued_pair_link = format!("vayu://pair?ep={chosen}&code={code}");
                     self.show_toast(format!("Pairing code: {code}"));
                 }
+                UiEvent::DaemonAuthUpdated { ok, auth_mode, token, err } => {
+                    if ok {
+                        if !self.server_status.is_object() {
+                            self.server_status = json!({});
+                        }
+                        if let Some(m) = self.server_status.as_object_mut() {
+                            m.insert("auth_mode".into(), json!(auth_mode));
+                            m.insert("token_ready".into(), json!(auth_mode == "bearer"));
+                        }
+                        if let Some(tok) = token {
+                            self.prefs.token = tok.clone();
+                            self.cfg_token = TextEdit::new(&tok).secure();
+                            self.prefs.save();
+                        }
+                        let msg = if auth_mode == "bearer" {
+                            "Server password updated"
+                        } else {
+                            "Server password cleared (open mode)"
+                        };
+                        self.show_toast(msg);
+                    } else {
+                        self.show_toast(format!("Auth update failed: {err}"));
+                    }
+                }
                 UiEvent::HudHidden(h) => self.hud_hidden = h,
                 UiEvent::Sessions(s) => self.sessions = s,
                 UiEvent::Projects(p) => self.projects = p,
                 UiEvent::Skills(sk) => self.skills = sk,
                 UiEvent::Artifacts(a) => self.artifacts = a,
+                UiEvent::DiscoverArtifacts(items) => self.discover_items = items,
                 UiEvent::Catalog(c) => self.catalog = c,
                 UiEvent::ArtifactHttpUrl { id, url } => {
+                    let mut title = id.clone();
                     if let Some(a) = self.artifacts.iter_mut().find(|x| x.id == id) {
-                        a.http_url = url;
+                        a.http_url = url.clone();
+                        title = a.name.clone();
+                    }
+                    if self.pending_open_html.as_deref() == Some(id.as_str()) {
+                        self.pending_open_html = None;
+                        if !url.is_empty() {
+                            crate::rpc::open_html_artifact(&id, &url, &title);
+                        }
                     }
                 }
-                UiEvent::AgentConfig { default_backend, agents } => {
+                UiEvent::AgentModels { agent, models } => {
+                    self.agent_models.insert(agent, models);
+                    self.agent_models_loading = false;
+                }
+                UiEvent::AgentConfig { default_backend, installed_agents, agents } => {
                     self.prefs.default_agent = default_backend;
+                    if !installed_agents.is_empty() {
+                        self.installed_agents = installed_agents;
+                    }
                     self.agent_configs = agents;
                     self.sync_agent_edits();
                 }
@@ -216,11 +260,20 @@ impl DesktopState {
                 UiEvent::ServerStatus(v) => {
                     self.server_status = v;
                 }
-                UiEvent::ConfirmRequest { req_id, summary, reason, confirm_id } => {
-                    self.pending_confirm = Some((req_id, summary, reason, confirm_id));
+                UiEvent::ConfirmRequest { req_id, summary, reason, confirm_id, tool, target, kind, options } => {
+                    self.pending_confirm = Some(crate::state::PendingConfirm {
+                        req_id,
+                        summary,
+                        reason,
+                        confirm_id,
+                        tool,
+                        target,
+                        kind,
+                        options,
+                    });
                 }
                 UiEvent::ConfirmResolved { req_id } => {
-                    if self.pending_confirm.as_ref().is_some_and(|(id, _, _, _)| id == &req_id) {
+                    if self.pending_confirm.as_ref().is_some_and(|c| c.req_id == req_id) {
                         self.pending_confirm = None;
                     }
                 }
@@ -244,12 +297,20 @@ impl DesktopState {
                 }
                 UiEvent::ArtifactStorage(v) => self.artifact_storage = v,
                 UiEvent::JobsList(jobs) => self.jobs_list = jobs,
+                UiEvent::PermissionRules(rules) => self.permission_rules = rules,
                 UiEvent::PromptReply { ok, canceled, agent, text, err } => {
                     self.prompt_busy = false;
-                    self.last_msg_usage_tok = self.live_usage_tok;
+                    let turn_tok = self.live_usage_tok;
+                    let turn_ms = if self.prompt_started_at > 0.0 && self.now >= self.prompt_started_at {
+                        ((self.now - self.prompt_started_at) * 1000.0) as u64
+                    } else {
+                        0
+                    };
+                    self.last_msg_usage_tok = turn_tok;
                     self.live_usage_tok = 0;
-                    self.live_tools.clear();
-                    self.live_thought.clear();
+                    let turn_tools = std::mem::take(&mut self.live_tools);
+                    let turn_thought = std::mem::take(&mut self.live_thought);
+                    self.expanded_tools.remove("live");
                     self.pending_grace = None;
                     let should_speak = std::mem::take(&mut self.speak_next_reply);
                     if canceled {
@@ -258,8 +319,22 @@ impl DesktopState {
                         if let Some(last) = self.messages.last_mut().filter(|m| !m.from_user && m.meta == "streaming…") {
                             last.text = text.clone();
                             last.meta = agent;
+                            last.tools = turn_tools;
+                            last.thought = turn_thought;
+                            last.duration_ms = turn_ms;
+                            last.out_tokens = turn_tok;
                         } else {
-                            self.messages.push(ChatMessage { from_user: false, text: text.clone(), meta: agent, turn_id: 0, attachments: Vec::new() });
+                            self.messages.push(ChatMessage {
+                                from_user: false,
+                                text: text.clone(),
+                                meta: agent,
+                                turn_id: 0,
+                                attachments: Vec::new(),
+                                tools: turn_tools,
+                                thought: turn_thought,
+                                duration_ms: turn_ms,
+                                out_tokens: turn_tok,
+                            });
                         }
                         if should_speak && !text.trim().is_empty() {
                             self.send_rpc(RpcCmd::VoiceSpeak {
@@ -272,7 +347,17 @@ impl DesktopState {
                             });
                         }
                     } else {
-                        self.messages.push(ChatMessage { from_user: false, text: format!("Error: {err}"), meta: "error".into(), turn_id: 0, attachments: Vec::new() });
+                        self.messages.push(ChatMessage {
+                            from_user: false,
+                            text: format!("Error: {err}"),
+                            meta: "error".into(),
+                            turn_id: 0,
+                            attachments: Vec::new(),
+                            tools: turn_tools,
+                            thought: turn_thought,
+                            duration_ms: turn_ms,
+                            out_tokens: turn_tok,
+                        });
                     }
                     tx.scroll_to_bottom("chat-messages");
                 }
@@ -286,8 +371,8 @@ impl DesktopState {
                     self.sess_summary_in = TextEdit::new(&summary);
                     self.messages.clear();
                     for (u, a) in turns {
-                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0, attachments: Vec::new() }); }
-                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new() }); }
+                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
+                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
                     }
                     self.active_tab = ActiveTab::Chat;
                     self.chat_mode = "chat".into();
@@ -391,7 +476,7 @@ impl DesktopState {
                                     self.active_dot_id.clone()
                                 };
                                 let job_id = format!("gr_{}", (self.now * 1000.0) as u64);
-                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: format!("→ {dot_target}"), turn_id: 0, attachments: Vec::new() });
+                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: format!("→ {dot_target}"), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
                                 self.prompt_busy = true;
                                 self.prompt_started_at = self.now;
                                 self.speak_next_reply = true;

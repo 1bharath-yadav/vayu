@@ -6,7 +6,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 use crate::composer::{COMPOSER_MAX_W, render_composer};
 use crate::composer_cards::render_attachment_strip;
 use crate::hud::render_chakra_orb;
-use crate::icons::{IC_COPY, IC_QUOTE, IC_SEARCH, IC_SHIELD};
+use crate::icons::{IC_CHEVRON, IC_CHEVRON_DOWN, IC_COPY, IC_QUOTE, IC_SEARCH, IC_SHIELD};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::swarm_view::worker_color;
@@ -85,28 +85,153 @@ fn render_header(s: &DesktopState) -> El {
                 }),
         );
 
-    // Pin order in Rune is `(left, top, right, bottom)`: toggle sits at exact 50% regardless of right icon count.
-    el().w_full()
+    row().w_full()
         .h(56.0)
+        .px(14.0)
+        .center_y()
+        .gap(8.0)
         .child(
-            el().pin(Some(18.0), Some(0.0), Some(18.0), Some(0.0))
-                .center()
-                .child(toggle),
+            icon_btn("toggle-sidebar", &IC_MENU, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                st.sidebar_open = !st.sidebar_open;
+            }),
         )
-        .child(
-            el().pin(Some(18.0), Some(0.0), None, Some(0.0))
-                .center_y()
-                .child(
-                    icon_btn("toggle-sidebar", &IC_MENU, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
-                        st.sidebar_open = !st.sidebar_open;
-                    }),
-                ),
-        )
-        .child(
-            el().pin(None, Some(0.0), Some(18.0), Some(0.0))
-                .center_y()
-                .child(right_actions),
-        )
+        .child(el().grow(1.0).min_w(0.0))
+        .child(toggle)
+        .child(el().grow(1.0).min_w(0.0))
+        .child(right_actions)
+}
+
+/// Extract a concise single-word tool name from a raw command or title (never dump full args collapsed).
+fn short_tool_label(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return "tool".into();
+    }
+    let first = t.split_whitespace().next().unwrap_or(t);
+    let base = first.rsplit('/').next().unwrap_or(first);
+    match base {
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "cmd" | "powershell" => "shell".into(),
+        _ => base.chars().take(24).collect(),
+    }
+}
+
+/// OpenCode/ChatGPT-style collapsible disclosure: quiet single line when collapsed (`› <tool>`),
+/// expands on tap into a bordered inset card with thought text and full wrapped tool calls.
+fn render_tool_disclosure(
+    disc_key: String,
+    tools: &[(String, String, String)],
+    thought: &str,
+    open: bool,
+    running: bool,
+    now: f64,
+) -> El {
+    let has_tools = !tools.is_empty();
+    let has_thought = !thought.trim().is_empty();
+    if !has_tools && !has_thought {
+        return el();
+    }
+    let summary = if has_tools {
+        if tools.len() == 1 {
+            let name = short_tool_label(&tools[0].1);
+            if running { format!("Running {name}") } else { format!("Used {name}") }
+        } else {
+            let unique: Vec<String> = {
+                let mut seen = Vec::new();
+                for (_, title, _) in tools {
+                    let s = short_tool_label(title);
+                    if !seen.contains(&s) {
+                        seen.push(s);
+                    }
+                }
+                seen
+            };
+            if unique.len() == 1 {
+                format!("{} {} ({}×)", if running { "Running" } else { "Used" }, unique[0], tools.len())
+            } else {
+                format!("{} {} tools", if running { "Running" } else { "Used" }, tools.len())
+            }
+        }
+    } else if running {
+        "Thinking".into()
+    } else {
+        "Thought".into()
+    };
+
+    let k_toggle = disc_key.clone();
+    let hdr = row()
+        .key(format!("disc-hdr-{disc_key}"))
+        .role("button")
+        .self_start()
+        .px(8.0)
+        .py(4.0)
+        .radius(8.0)
+        .border(1.0, if open { accent().alpha(0.55) } else { border().alpha(0.0) })
+        .fill(if open { surface() } else { surface().alpha(0.0) })
+        .center_y()
+        .gap(6.0)
+        .child(if running {
+            crate::opencode_anim::soft_radar_spinner(now, 12.0, accent())
+        } else {
+            status_dot(if has_tools { green() } else { muted() }, 5.5)
+        })
+        .child(lbl(summary, 11.8, if open { text_col() } else { muted() }))
+        .child(icon(if open { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
+        .on_press(move |st: &mut DesktopState| {
+            if !st.expanded_tools.remove(&k_toggle) {
+                st.expanded_tools.insert(k_toggle.clone());
+            }
+        });
+
+    let mut out = col().w_full().min_w(0.0).gap(5.0).child(hdr);
+    if open {
+        let mut body = col()
+            .w_full()
+            .min_w(0.0)
+            .px(10.0)
+            .py(8.0)
+            .radius(10.0)
+            .fill(surface())
+            .border(1.0, border())
+            .gap(6.0);
+        if has_thought {
+            body = body.child(
+                rune::text(thought.trim().to_string())
+                    .font(rune::TextStyle::new(11.4, 420.0).lh(16.5))
+                    .color(muted())
+                    .wrap_anywhere(),
+            );
+        }
+        if has_thought && has_tools {
+            body = body.child(el().w_full().h(1.0).fill(border()));
+        }
+        for (tid, title, status) in tools {
+            let done = status == "completed" || status == "done";
+            body = body.child(
+                row()
+                    .key(format!("tc-detail-{disc_key}-{tid}"))
+                    .w_full()
+                    .min_w(0.0)
+                    .center_y()
+                    .gap(8.0)
+                    .child(if done {
+                        status_dot(green(), 6.0)
+                    } else {
+                        crate::opencode_anim::soft_radar_spinner(now, 12.0, accent())
+                    })
+                    .child(
+                        rune::text(title.clone())
+                            .font(rune::TextStyle::new(11.4, 440.0).mono().lh(16.0))
+                            .color(text_col())
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .wrap_anywhere(),
+                    )
+                    .child(lbl(status.clone(), 10.5, muted())),
+            );
+        }
+        out = out.child(body);
+    }
+    out
 }
 
 fn render_session_memory_bar(s: &DesktopState) -> El {
@@ -296,46 +421,58 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
                     .w_full()
                     .min_w(0.0)
                     .gap(6.0)
+                    .child(if !m.tools.is_empty() || !m.thought.trim().is_empty() {
+                        let dk = format!("msg-{i}");
+                        let is_open = s.expanded_tools.contains(&dk);
+                        render_tool_disclosure(dk, &m.tools, &m.thought, is_open, false, s.now)
+                    } else {
+                        el()
+                    })
                     .child(crate::chat_render::render_assistant_message(&m.text, openui_on, i))
                     .child(
-                        row()
-                            .w_full()
-                            .flex_wrap()
-                            .gap(10.0)
-                            .center_y()
-                            .pt(2.0)
-                            .child(if !m.meta.is_empty() && m.meta != "streaming…" {
-                                lbl_b(m.meta.clone(), 11.0, muted())
-                            } else {
-                                el()
-                            })
-                            .child({
-                                let is_last_reply = i + 1 == s.messages.len();
-                                if is_last_reply && s.last_msg_usage_tok > 0 {
-                                    lbl(format!("{} tok", s.last_msg_usage_tok), 11.0, muted())
+                        {
+                            // OpenCode settled_tail footer: Copy + Quote, then quiet `model · 1.4s · 42 tok` metadata.
+                            let mut meta_parts: Vec<String> = Vec::new();
+                            if !m.meta.is_empty() && m.meta != "streaming…" {
+                                meta_parts.push(m.meta.clone());
+                            }
+                            if m.duration_ms >= 100 {
+                                meta_parts.push(format!("{:.1}s", m.duration_ms as f64 / 1000.0));
+                            }
+                            if m.out_tokens > 0 {
+                                meta_parts.push(format!("{} tok", m.out_tokens));
+                            }
+                            let meta_line = meta_parts.join(" · ");
+                            row()
+                                .w_full()
+                                .flex_wrap()
+                                .gap(10.0)
+                                .center_y()
+                                .pt(2.0)
+                                .child(
+                                    row().key(format!("copy-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
+                                        .child(icon(&IC_COPY, 12.0).color(muted()))
+                                        .child(lbl("Copy", 11.0, muted()))
+                                        .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
+                                            tx.copy(txt.clone());
+                                            st.show_toast("Copied reply");
+                                        }),
+                                )
+                                .child(
+                                    row().key(format!("quote-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
+                                        .child(icon(&IC_QUOTE, 12.0).color(muted()))
+                                        .child(lbl("Quote", 11.0, muted()))
+                                        .on_press(move |st: &mut DesktopState| {
+                                            let snip: String = q_txt.chars().take(180).collect();
+                                            st.quoted_reply = Some((q_role.clone(), snip));
+                                        }),
+                                )
+                                .child(if !meta_line.is_empty() {
+                                    lbl(meta_line, 11.0, muted())
                                 } else {
-                                    let est_tok = (m.text.chars().count() + 3) / 4;
-                                    if est_tok > 0 { lbl(format!("~{est_tok} tok"), 11.0, muted()) } else { el() }
-                                }
-                            })
-                            .child(
-                                row().key(format!("copy-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
-                                    .child(icon(&IC_COPY, 12.0).color(muted()))
-                                    .child(lbl("Copy", 11.0, muted()))
-                                    .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
-                                        tx.copy(txt.clone());
-                                        st.show_toast("Copied reply");
-                                    }),
-                            )
-                            .child(
-                                row().key(format!("quote-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
-                                    .child(icon(&IC_QUOTE, 12.0).color(muted()))
-                                    .child(lbl("Quote", 11.0, muted()))
-                                    .on_press(move |st: &mut DesktopState| {
-                                        let snip: String = q_txt.chars().take(180).collect();
-                                        st.quoted_reply = Some((q_role.clone(), snip));
-                                    }),
-                            ),
+                                    el()
+                                })
+                        },
                     ),
             );
         }
@@ -351,11 +488,6 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
         } else {
             "Thinking"
         };
-        let live_tok = if s.live_usage_tok > 0 {
-            s.live_usage_tok
-        } else {
-            streaming.map(|m| ((m.text.chars().count() + 3) / 4) as u64).unwrap_or(0)
-        };
         let elapsed = if s.prompt_started_at > 0.0 && s.now >= s.prompt_started_at {
             s.now - s.prompt_started_at
         } else {
@@ -367,12 +499,7 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
             .child(if streaming.is_some() { crate::opencode_anim::streaming_cursor(s.now) } else { el() })
             .child(lbl(ag, 11.5, muted()));
         if elapsed >= 0.1 {
-            status_row = status_row.child(lbl(format!("{elapsed:.1}s"), 11.5, muted()));
-        }
-        if s.live_usage_tok > 0 {
-            status_row = status_row.child(lbl(format!("{live_tok} tok"), 11.5, muted()));
-        } else if live_tok > 0 {
-            status_row = status_row.child(lbl(format!("~{live_tok} tok"), 11.5, muted()));
+            status_row = status_row.child(lbl(format!("· {elapsed:.1}s"), 11.5, muted()));
         }
         status_row = status_row.child(el().grow(1.0).min_w(0.0)).child(
             el().key("thinking-stop").role("button").px(8.0).py(3.0).radius(6.0).fill(surface_alt())
@@ -384,30 +511,16 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
         );
         let mut activity = col().w_full().min_w(0.0).gap(5.0)
             .child(status_row);
-        if !s.live_thought.trim().is_empty() {
-            let tail: String = s.live_thought.trim().chars().rev().take(160).collect::<String>().chars().rev().collect();
-            activity = activity.child(
-                row().w_full().min_w(0.0).px(10.0).py(6.0).radius(8.0).fill(surface()).gap(8.0)
-                    .child(el().w(2.0).grow(0.0).min_h(14.0).radius(1.0).fill(accent().alpha(0.55)))
-                    .child(lbl(tail, 11.2, muted()).grow(1.0).min_w(0.0).wrap()),
-            );
-        }
-        if !s.live_tools.is_empty() {
-            let mut tc_col = col().w_full().min_w(0.0).gap(3.0);
-            for (tid, title, status) in s.live_tools.iter().rev().take(4).rev() {
-                let done = status == "completed" || status == "done";
-                tc_col = tc_col.child(
-                    row().key(format!("live-tc-{tid}")).w_full().min_w(0.0).px(10.0).py(5.0).radius(7.0).fill(surface()).center_y().gap(8.0)
-                        .child(if done {
-                            status_dot(green(), 6.5)
-                        } else {
-                            crate::opencode_anim::soft_radar_spinner(s.now, 14.0, accent())
-                        })
-                        .child(lbl(title.clone(), 11.4, text_col()).grow(1.0).min_w(0.0).wrap())
-                        .child(lbl(status.clone(), 10.6, muted())),
-                );
-            }
-            activity = activity.child(tc_col);
+        if !s.live_tools.is_empty() || !s.live_thought.trim().is_empty() {
+            let is_open = s.expanded_tools.contains("live");
+            activity = activity.child(render_tool_disclosure(
+                "live".into(),
+                &s.live_tools,
+                &s.live_thought,
+                is_open,
+                has_running_tool || s.live_tools.is_empty(),
+                s.now,
+            ));
         }
         list = list.child(activity);
     }
@@ -423,27 +536,139 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
 
 pub fn render_chat_view(s: &DesktopState, win_w: f32) -> El {
     let side_pad = if win_w > 0.0 && win_w < 600.0 { 16.0 } else { 24.0 };
-    let confirm_banner = if let Some((req_id, summary, reason, confirm_id)) = &s.pending_confirm {
-        let id_yes = req_id.clone();
-        let id_no = req_id.clone();
-        let cid_yes = confirm_id.clone();
-        let cid_no = confirm_id.clone();
-        el().w_full().max_w(COMPOSER_MAX_W).pb(8.0).child(
-            row().w_full().padding(12.0).radius(12.0).fill(surface()).border(1.0, accent()).center_y().gap(10.0)
-                .child(icon(&IC_SHIELD, 18.0).color(accent()))
+    // OpenCode dock/permission.rs visual grammar: icon + wrapped human heading,
+    // inset monospace code block for shell commands, wrapped right-aligned action footer.
+    let confirm_banner = if let Some(cf) = &s.pending_confirm {
+        let is_question = cf.kind.as_deref() == Some("question") && !cf.options.is_empty();
+        let tool_name = cf.tool.as_deref().unwrap_or("").trim();
+        let is_shell = matches!(tool_name, "bash" | "shell" | "execute");
+        let target_txt = cf.target.as_deref().unwrap_or("").trim();
+        let can_always = !is_question && !tool_name.is_empty() && !target_txt.is_empty();
+        let heading_str = if is_question {
+            cf.summary.clone()
+        } else {
+            match tool_name {
+                "bash" | "shell" | "execute" => "Allow this command?".into(),
+                "edit" | "write" => "Allow this file change?".into(),
+                "permissions" => "Allow additional permissions?".into(),
+                "" => cf.summary.clone(),
+                other => format!("Allow {other}?"),
+            }
+        };
+        let detail_text = if !is_shell && !target_txt.is_empty() {
+            target_txt.to_string()
+        } else if !cf.reason.trim().is_empty() && cf.reason.trim() != "Command approval requested" {
+            cf.reason.trim().to_string()
+        } else {
+            String::new()
+        };
+        let id_no = cf.req_id.clone();
+        let cid_no = cf.confirm_id.clone();
+        let id_once = cf.req_id.clone();
+        let cid_once = cf.confirm_id.clone();
+        let id_always = cf.req_id.clone();
+        let cid_always = cf.confirm_id.clone();
+
+        let mut actions = row().key("permission-actions").w_full().flex_wrap().justify_end().center_y().gap(8.0);
+        if is_question {
+            for (i, opt) in cf.options.iter().enumerate() {
+                let id_o = cf.req_id.clone();
+                let cid_o = cf.confirm_id.clone();
+                let ans = opt.clone();
+                let label = opt.clone();
+                actions = actions.child(
+                    secondary_pill(format!("chat-q-opt-{i}"), label, accent()).on_press(move |st: &mut DesktopState| {
+                        st.send_rpc(RpcCmd::ConfirmReply {
+                            req_id: id_o.clone(),
+                            confirm_id: cid_o.clone(),
+                            approved: true,
+                            decision: "answer".into(),
+                            answer: Some(ans.clone()),
+                        });
+                        st.pending_confirm = None;
+                    }),
+                );
+            }
+            actions = actions.child(secondary_pill("chat-conf-deny", "Dismiss", muted()).on_press(move |st: &mut DesktopState| {
+                st.send_rpc(RpcCmd::ConfirmReply {
+                    req_id: id_no.clone(),
+                    confirm_id: cid_no.clone(),
+                    approved: false,
+                    decision: "deny".into(),
+                    answer: None,
+                });
+                st.pending_confirm = None;
+            }));
+        } else {
+            actions = actions.child(secondary_pill("chat-conf-deny", "Deny", red()).on_press(move |st: &mut DesktopState| {
+                st.send_rpc(RpcCmd::ConfirmReply {
+                    req_id: id_no.clone(),
+                    confirm_id: cid_no.clone(),
+                    approved: false,
+                    decision: "deny".into(),
+                    answer: None,
+                });
+                st.pending_confirm = None;
+            }));
+            if can_always {
+                actions = actions.child(secondary_pill("chat-conf-always", "Allow always", text_col()).on_press(move |st: &mut DesktopState| {
+                    st.send_rpc(RpcCmd::ConfirmReply {
+                        req_id: id_always.clone(),
+                        confirm_id: cid_always.clone(),
+                        approved: true,
+                        decision: "allow_always".into(),
+                        answer: None,
+                    });
+                    st.pending_confirm = None;
+                }));
+            }
+            actions = actions.child(primary_pill("chat-conf-allow", if can_always { "Allow once" } else { "Allow" }).on_press(move |st: &mut DesktopState| {
+                st.send_rpc(RpcCmd::ConfirmReply {
+                    req_id: id_once.clone(),
+                    confirm_id: cid_once.clone(),
+                    approved: true,
+                    decision: "allow_once".into(),
+                    answer: None,
+                });
+                st.pending_confirm = None;
+            }));
+        }
+
+        let code_box = (is_shell && !target_txt.is_empty()).then(|| {
+            col().w_full().min_w(0.0).max_h(160.0).scroll(ScrollSpec::default())
+                .px(10.0).py(7.0).radius(8.0)
+                .fill(bg()).border(1.0, border())
                 .child(
-                    col().grow(1.0).min_w(0.0).gap(2.0)
-                        .child(lbl_b(format!("Confirm action: {summary}"), 12.8, white()))
-                        .child(lbl(reason.clone(), 11.3, muted())),
+                    rune::text(target_txt.to_string())
+                        .font(rune::TextStyle::new(12.2, 440.0).mono().lh(18.0))
+                        .color(text_col())
+                        .wrap_anywhere(),
                 )
-                .child(secondary_pill("chat-conf-deny", "Deny", red()).on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_no.clone(), confirm_id: cid_no.clone(), approved: false });
-                    st.pending_confirm = None;
-                }))
-                .child(primary_pill("chat-conf-allow", "Allow").on_press(move |st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::ConfirmReply { req_id: id_yes.clone(), confirm_id: cid_yes.clone(), approved: true });
-                    st.pending_confirm = None;
-                })),
+        });
+        let detail_el = (!detail_text.is_empty()).then(|| {
+            rune::text(detail_text)
+                .font(rune::TextStyle::new(12.0, 420.0).lh(17.0))
+                .color(muted())
+                .wrap_anywhere()
+        });
+        el().w_full().max_w(COMPOSER_MAX_W).pb(8.0).child(
+            col().key("permission-dock").w_full().min_w(0.0).padding(12.0).gap(10.0)
+                .radius(14.0).fill(surface()).border(1.0, border())
+                .child(
+                    row().w_full().min_w(0.0).center_y().gap(8.0)
+                        .child(el().size(20.0, 20.0).center().child(icon(&IC_SHIELD, 16.0).color(accent())))
+                        .child(
+                            rune::text(heading_str)
+                                .font(rune::TextStyle::new(13.0, 560.0).lh(20.0))
+                                .color(white())
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap_anywhere(),
+                        ),
+                )
+                .children(detail_el)
+                .children(code_box)
+                .child(actions),
         )
     } else {
         el()

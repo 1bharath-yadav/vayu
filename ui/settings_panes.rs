@@ -260,11 +260,11 @@ pub(super) fn render_device(s: &DesktopState, ctx: UiContext) -> El {
                 settings_row(
                     None,
                     Some(&IC_KEY),
-                    "Bearer token",
-                    "Optional auth token for remote TCP daemon",
+                    "Server password / token",
+                    "Optional; when set, every client must send it",
                     muted(),
                     in_box(
-                        input_box(&s.cfg_token, "dev-tok", "Token", "Optional")
+                        input_box(&s.cfg_token, "dev-tok", "Token", "Optional (blank = open)")
                             .on_edit(|st: &mut DesktopState| &mut st.cfg_token),
                     ),
                 ),
@@ -293,12 +293,49 @@ pub(super) fn render_device(s: &DesktopState, ctx: UiContext) -> El {
         )
         .child(
             col().w_full().child(group_heading("Security & Pairing")).child(settings_group(vec![
+                {
+                    let auth_mode = s.server_status.get("auth_mode").and_then(Value::as_str).unwrap_or(
+                        if s.server_status.get("token_ready").and_then(Value::as_bool).unwrap_or(false) { "bearer" } else { "open" }
+                    );
+                    let is_protected = auth_mode == "bearer";
+                    let armed_clear_auth = s.confirm_state.is_armed("clear-daemon-auth", s.now);
+                    settings_row(
+                        None,
+                        Some(&IC_SHIELD),
+                        "Server auth mode",
+                        if is_protected {
+                            "Password required on TCP & IPC (OpenCode model)"
+                        } else {
+                            "Unauthenticated — set a password before exposing TCP"
+                        },
+                        if is_protected { green() } else { red() },
+                        row().flex_wrap().gap(6.0).center_y()
+                            .child(status_badge(
+                                if is_protected { "Protected" } else { "Open" },
+                                if is_protected { green() } else { red() },
+                                if is_protected { tone_ok() } else { tone_bad() },
+                            ))
+                            .child(secondary_pill("dev-auth-rotate", "Rotate", text_col()).on_press(|st: &mut DesktopState| {
+                                st.send_rpc(RpcCmd::SetDaemonAuth { token: String::new(), rotate: true });
+                            }))
+                            .child(if is_protected {
+                                confirm_pill("dev-auth-clear", "Clear", "Confirm open?", armed_clear_auth)
+                                    .on_press(|st: &mut DesktopState, tx: &mut rune::Tx| {
+                                        if st.confirm_state.press("clear-daemon-auth", st.now, tx) {
+                                            st.send_rpc(RpcCmd::SetDaemonAuth { token: String::new(), rotate: false });
+                                        }
+                                    })
+                            } else {
+                                el()
+                            }),
+                    )
+                },
                 settings_row(
                     None,
                     Some(&IC_SHIELD),
                     "One-time pairing code",
                     if s.overlays.issued_pair_code.is_empty() {
-                        "Generate a single-use 6-digit code to pair another device (Funnel rejected)".into()
+                        "Generate a single-use 6-digit code to pair another device".into()
                     } else {
                         format!("Active code: {} · {}", s.overlays.issued_pair_code, s.overlays.issued_pair_link)
                     },
@@ -443,6 +480,54 @@ pub(super) fn render_safety(s: &DesktopState, ctx: UiContext) -> El {
                 }),
             ])),
         )
+        .child({
+            let rule_rows: Vec<El> = if s.permission_rules.is_empty() {
+                vec![settings_row(
+                    None,
+                    Some(&IC_SHIELD),
+                    "No saved rules",
+                    "Tap Allow always on a permission card to save a reusable rule",
+                    muted(),
+                    el(),
+                )]
+            } else {
+                s.permission_rules
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, (tool, target, allow))| {
+                        settings_row(
+                            None,
+                            Some(&IC_SHIELD),
+                            format!("[{tool}]"),
+                            target.clone(),
+                            muted(),
+                            row().center_y().gap(6.0)
+                                .child(status_badge(
+                                    if *allow { "Allow" } else { "Deny" },
+                                    if *allow { green() } else { red() },
+                                    if *allow { tone_ok() } else { tone_bad() },
+                                ))
+                                .child(
+                                    secondary_pill(format!("safe-rule-del-{idx}"), "Remove", red())
+                                        .on_press(move |st: &mut DesktopState| {
+                                            st.send_rpc(RpcCmd::DeletePermissionRule(idx));
+                                        }),
+                                ),
+                        )
+                    })
+                    .collect()
+            };
+            col()
+                .w_full()
+                .child(
+                    row().w_full().center_y().gap(8.0)
+                        .child(el().grow(1.0).child(group_heading("Saved permission rules")))
+                        .child(secondary_pill("safe-rules-refresh", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
+                            st.send_rpc(RpcCmd::ListPermissionRules);
+                        })),
+                )
+                .child(settings_group(rule_rows))
+        })
 }
 
 pub(super) fn render_readiness(s: &DesktopState) -> El {

@@ -26,6 +26,11 @@ pub(super) struct ConfirmPrompt {
     pub(super) req_id: String,
     pub(super) summary: String,
     pub(super) reason: String,
+    pub(super) confirm_id: Option<String>,
+    pub(super) tool: Option<String>,
+    pub(super) target: Option<String>,
+    pub(super) kind: Option<String>,
+    pub(super) options: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -325,8 +330,74 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
         return el().w_full().h_full();
     };
     let confirm_card = snap.confirm.as_ref().map(|c| {
-        let req_allow = c.req_id.clone();
-        let req_deny = c.req_id.clone();
+        let is_question = c.kind.as_deref() == Some("question") && !c.options.is_empty();
+        let can_always = !is_question && c.tool.as_deref().is_some_and(|t| !t.is_empty()) && c.target.as_deref().is_some_and(|t| !t.is_empty());
+        let mut btns = row().gap(6.0);
+        if is_question {
+            for opt in c.options.iter().take(4) {
+                let rq = c.req_id.clone();
+                let cid = c.confirm_id.clone();
+                let ans = opt.clone();
+                let lbl_txt = opt.clone();
+                btns = btns.child(
+                    el().px(10.0).py(5.0).radius(8.0).fill(hud::ACCENT).hit()
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |h: &mut HudState, tx: &mut Tx| {
+                            if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
+                            let mut p = serde_json::json!({ "req_id": rq, "approved": true, "decision": "answer", "answer": ans });
+                            if let Some(c) = &cid { p["confirm_id"] = serde_json::json!(c); }
+                            send_daemon_fire_and_forget("confirm_reply", p, 0);
+                            tx.instant();
+                        })
+                        .child(text(lbl_txt).color(rune::Color::WHITE)),
+                );
+            }
+        } else {
+            let rq_allow = c.req_id.clone();
+            let cid_allow = c.confirm_id.clone();
+            btns = btns.child(
+                el().px(10.0).py(5.0).radius(8.0).fill(hud::GREEN).hit()
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |h: &mut HudState, tx: &mut Tx| {
+                        if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
+                        let mut p = serde_json::json!({ "req_id": rq_allow, "approved": true, "decision": "allow_once" });
+                        if let Some(c) = &cid_allow { p["confirm_id"] = serde_json::json!(c); }
+                        send_daemon_fire_and_forget("confirm_reply", p, 0);
+                        tx.instant();
+                    })
+                    .child(text(if can_always { "Once" } else { "Allow" }).color(rune::Color::WHITE)),
+            );
+            if can_always {
+                let rq_aw = c.req_id.clone();
+                let cid_aw = c.confirm_id.clone();
+                btns = btns.child(
+                    el().px(10.0).py(5.0).radius(8.0).fill(hud::ACCENT).hit()
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |h: &mut HudState, tx: &mut Tx| {
+                            if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
+                            let mut p = serde_json::json!({ "req_id": rq_aw, "approved": true, "decision": "allow_always" });
+                            if let Some(c) = &cid_aw { p["confirm_id"] = serde_json::json!(c); }
+                            send_daemon_fire_and_forget("confirm_reply", p, 0);
+                            tx.instant();
+                        })
+                        .child(text("Always").color(rune::Color::WHITE)),
+                );
+            }
+        }
+        let rq_deny = c.req_id.clone();
+        let cid_deny = c.confirm_id.clone();
+        btns = btns.child(
+            el().px(10.0).py(5.0).radius(8.0).fill(hud::RED).hit()
+                .cursor(Cursor::Pointer)
+                .on_press(move |h: &mut HudState, tx: &mut Tx| {
+                    if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
+                    let mut p = serde_json::json!({ "req_id": rq_deny, "approved": false, "decision": "deny" });
+                    if let Some(c) = &cid_deny { p["confirm_id"] = serde_json::json!(c); }
+                    send_daemon_fire_and_forget("confirm_reply", p, 0);
+                    tx.instant();
+                })
+                .child(text("Deny").color(rune::Color::WHITE)),
+        );
         col()
             .max_w(380.0)
             .gap(6.0)
@@ -336,30 +407,7 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
             .border(1.2, hud::ACCENT.alpha(0.75))
             .child(text(c.summary.clone()).color(hud::TEXT).wrap())
             .child(text(c.reason.clone()).color(hud::MUTED).wrap())
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(
-                        el().px(12.0).py(5.0).radius(8.0).fill(hud::GREEN).hit()
-                            .cursor(Cursor::Pointer)
-                            .on_press(move |h: &mut HudState, tx: &mut Tx| {
-                                if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
-                                send_daemon_fire_and_forget("confirm_reply", serde_json::json!({ "req_id": req_allow, "approved": true }), 0);
-                                tx.instant();
-                            })
-                            .child(text("Allow").color(rune::Color::WHITE)),
-                    )
-                    .child(
-                        el().px(12.0).py(5.0).radius(8.0).fill(hud::RED).hit()
-                            .cursor(Cursor::Pointer)
-                            .on_press(move |h: &mut HudState, tx: &mut Tx| {
-                                if let Ok(mut st) = h.shared.lock() { st.confirm = None; }
-                                send_daemon_fire_and_forget("confirm_reply", serde_json::json!({ "req_id": req_deny, "approved": false }), 0);
-                                tx.instant();
-                            })
-                            .child(text("Deny").color(rune::Color::WHITE)),
-                    ),
-            )
+            .child(btns)
     });
     let has_confirm = confirm_card.is_some();
     let has_pill = pill.is_some() || has_confirm;

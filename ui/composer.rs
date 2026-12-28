@@ -6,14 +6,14 @@ use rune::{Color, El, Icon, Shape, Tx, col, el, icon, row, text_input};
 
 use crate::composer_cards::render_attachment_strip;
 use crate::icons::{
-    IC_CHECK, IC_CHEVRON_DOWN, IC_CLOSE, IC_MIC, IC_PLUS, IC_QUOTE, IC_SEND, IC_STOP,
-    IC_WAVEFORM,
+    IC_CHECK, IC_CHEVRON_DOWN, IC_CLOSE, IC_MIC, IC_PLUS, IC_QUOTE, IC_SEND, IC_SHIELD,
+    IC_STOP, IC_WAVEFORM, agent_icon,
 };
 use crate::models::{ChatMessage, ComposerPopover};
 use crate::rpc::RpcCmd;
 use crate::state::DesktopState;
 use crate::theme::{
-    accent, border, divider, lbl, lbl_b, muted, red, surface, surface_alt,
+    accent, border, divider, green, lbl, lbl_b, muted, red, surface, surface_alt,
     text_col, white,
 };
 
@@ -53,6 +53,7 @@ pub(super) const BUILTIN_SLASH: &[(&str, &str)] = &[
     ("/clear", "Clear draft, quotes, and attachments"),
 ];
 
+#[cfg(test)]
 fn agent_label(id: &str) -> &'static str {
     AGENT_META.iter().find(|(k, _, _)| *k == id).map(|(_, l, _)| *l).unwrap_or("Agent")
 }
@@ -125,7 +126,7 @@ pub fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
     };
     s.overlays.record_prompt(&raw);
     let display = if quote.is_some() { payload.clone() } else { raw };
-    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0, attachments: atts.clone() });
+    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0, attachments: atts.clone(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
     s.composer.clear();
     s.composer_popover = ComposerPopover::None;
     s.mention_files.clear();
@@ -205,7 +206,7 @@ fn flat_icon_btn(key: impl Into<String>, ic: &'static Icon, fg: Color) -> El {
 }
 
 pub(super) fn popover_shell(width: f32, body: El) -> El {
-    col().w(width).radius(14.0).fill(surface()).border(1.0, border()).padding(6.0).gap(2.0).child(body)
+    col().w(width).max_h(320.0).scroll(rune::ScrollSpec::default()).radius(14.0).fill(surface()).border(1.0, border()).padding(6.0).gap(2.0).child(body)
 }
 
 pub(super) fn option_row(key: impl Into<String>, title: &str, desc: &str, selected: bool) -> El {
@@ -228,7 +229,7 @@ pub(super) fn menu_item(key: impl Into<String>, ic: &'static Icon, label: &str, 
 
 
 use crate::composer_popovers::{
-    render_add_menu, render_effort_popover, render_mention_popover, render_model_popover,
+    render_add_menu, render_effort_popover, render_mention_popover, render_model_list_popover, render_model_popover,
     render_permission_popover, render_project_popover, render_slash_popover,
 };
 
@@ -489,34 +490,59 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
             })
     };
 
-    let model_open = matches!(s.composer_popover, ComposerPopover::Model | ComposerPopover::Effort);
+    let model_open = matches!(s.composer_popover, ComposerPopover::Model | ComposerPopover::ModelList | ComposerPopover::Effort);
     let perm_open = s.composer_popover == ComposerPopover::Permission;
-    let perm_label = title_case(s.permission_mode());
+    let perm_label = s.current_agent_perm_label();
     let effort_lbl = title_case(&s.current_agent_effort());
 
     let model_pill = row().key("comp-agent-chip").role("button").px(9.0).py(4.5).radius(8.0)
         .fill(if model_open { surface_alt() } else { surface().alpha(0.0) })
         .center_y().gap(5.0)
-        .child(lbl_b(agent_label(&s.active_agent()), 12.0, if model_open { white() } else { text_col() }))
+        .child(icon(agent_icon(&s.active_agent()), 16.0).color(if model_open { white() } else { text_col() }))
         .child(if s.live_running { el() } else { lbl(effort_lbl, 11.8, muted()) })
         .on_press(|st: &mut DesktopState| {
-            st.composer_popover = if matches!(st.composer_popover, ComposerPopover::Model | ComposerPopover::Effort) {
-                ComposerPopover::None
+            if matches!(st.composer_popover, ComposerPopover::Model | ComposerPopover::ModelList | ComposerPopover::Effort) {
+                st.composer_popover = ComposerPopover::None;
             } else {
-                ComposerPopover::Model
-            };
+                let ag = st.active_agent();
+                if !st.agent_models.contains_key(&ag) {
+                    st.agent_models_loading = true;
+                    st.send_rpc(RpcCmd::ListAgentModels(ag));
+                }
+                st.composer_popover = ComposerPopover::Model;
+            }
         });
 
-    let perm_pill = el().key("comp-gate-chip").role("button").px(9.0).py(4.5).radius(8.0)
-        .fill(if perm_open { surface_alt() } else { surface().alpha(0.0) })
-        .child(lbl_b(perm_label, 12.0, if perm_open { white() } else { text_col() }))
-        .on_press(|st: &mut DesktopState| {
-            st.composer_popover = if st.composer_popover == ComposerPopover::Permission {
-                ComposerPopover::None
-            } else {
-                ComposerPopover::Permission
-            };
-        });
+    let perm_cur = s.current_agent_perm();
+    let perm_tint = match perm_cur.as_str() {
+        "never" | "bypassPermissions" | "full" | "yolo" | "auto" => red(),
+        "untrusted" | "manual" | "strict" | "ask" => accent(),
+        _ => green(),
+    };
+    let perm_pill = if cfg!(target_os = "android") {
+        el().key("comp-gate-chip").role("button").px(7.0).py(4.5).radius(8.0)
+            .fill(if perm_open { surface_alt() } else { surface().alpha(0.0) })
+            .center()
+            .child(icon(&IC_SHIELD, 15.0).color(if perm_open { white() } else { perm_tint }))
+            .on_press(|st: &mut DesktopState| {
+                st.composer_popover = if st.composer_popover == ComposerPopover::Permission {
+                    ComposerPopover::None
+                } else {
+                    ComposerPopover::Permission
+                };
+            })
+    } else {
+        el().key("comp-gate-chip").role("button").px(9.0).py(4.5).radius(8.0)
+            .fill(if perm_open { surface_alt() } else { surface().alpha(0.0) })
+            .child(lbl_b(perm_label, 12.0, if perm_open { white() } else { text_col() }))
+            .on_press(|st: &mut DesktopState| {
+                st.composer_popover = if st.composer_popover == ComposerPopover::Permission {
+                    ComposerPopover::None
+                } else {
+                    ComposerPopover::Permission
+                };
+            })
+    };
 
     let is_openui = s.orch.ui_mode == "openui"
         || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
@@ -541,6 +567,7 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
     let floating = match s.composer_popover {
         ComposerPopover::AddMenu => Some(el().pin(Some(0.0), None, None, Some(up_y)).child(render_add_menu())),
         ComposerPopover::Model => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_model_popover(s))),
+        ComposerPopover::ModelList => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_model_list_popover(s))),
         ComposerPopover::Effort => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_effort_popover(s))),
         ComposerPopover::Project => {
             let p = render_project_popover(s);
@@ -550,14 +577,7 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
                 Some(el().pin(Some(0.0), None, None, Some(up_y)).child(p))
             }
         }
-        ComposerPopover::Permission => {
-            let p = render_permission_popover(s);
-            if is_empty_chat {
-                Some(el().pin(None, Some(up_y), Some(0.0), None).child(p))
-            } else {
-                Some(el().pin(None, None, Some(0.0), Some(up_y)).child(p))
-            }
-        }
+        ComposerPopover::Permission => Some(el().pin(None, None, Some(0.0), Some(up_y)).child(render_permission_popover(s))),
         ComposerPopover::None => {
             if let Some(q) = s.active_slash_query() {
                 render_slash_popover(s, &q).map(|p| el().pin(Some(0.0), None, None, Some(up_y)).child(p))

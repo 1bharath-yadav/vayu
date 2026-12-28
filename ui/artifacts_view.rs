@@ -12,10 +12,10 @@ use crate::components::{
     PAGE_PAD, confirm_pill, content_rail, empty_state, group_heading,
     settings_group, settings_row, status_badge, tone_ok, tone_warn,
 };
-use crate::icons::{IC_ARTIFACTS, IC_GRID, IC_LIST, IC_SEARCH};
+use crate::icons::{IC_ARTIFACTS, IC_COMPASS, IC_DOWNLOAD, IC_FILTER, IC_LINK, IC_SEARCH, IC_WAVEFORM};
 use crate::models::{ActiveTab, ArtifactItem, JobItem};
-use crate::platform_ui::{UiContext, WindowSizeClass};
-use crate::rpc::{RpcCmd, open_external};
+use crate::platform_ui::UiContext;
+use crate::rpc::{RpcCmd, open_external, open_html_artifact};
 use crate::state::DesktopState;
 use crate::theme::{
     accent, amber, bg, border, divider, green, IC_BACK, IC_CHECK, IC_CHEVRON, IC_CLOSE,
@@ -24,10 +24,56 @@ use crate::theme::{
     tab_chip,
 };
 
-fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
-    let compact = ui_ctx.size_class == WindowSizeClass::Compact;
+fn render_discover_card(s: &DesktopState) -> El {
+    let count = s.discover_items.len().max(1);
+    let float_tile = |ic: &'static rune::Icon, tint: rune::Color, mt: f32| {
+        el().w(36.0).h(36.0).radius(11.0)
+            .mt(mt)
+            .fill(surface_alt())
+            .border(1.2, tint.alpha(0.45))
+            .center()
+            .child(icon(ic, 16.0).color(tint))
+    };
+    let cluster = row().center_y().gap(6.0)
+        .child(float_tile(&IC_DOWNLOAD, rune::Color::srgb(0x89b4fa), 12.0))
+        .child(
+            el().w(44.0).h(44.0).radius(13.0)
+                .fill(rune::Color::srgb(0x313244))
+                .border(1.5, rune::Color::srgb(0xcba6f7).alpha(0.7))
+                .center()
+                .child(icon(&IC_LINK, 20.0).color(rune::Color::srgb(0xcba6f7))),
+        )
+        .child(float_tile(&IC_WAVEFORM, rune::Color::srgb(0x94e2d5), 14.0));
+
+    el().key("art-discover-hero")
+        .role("button")
+        .w_full()
+        .padding(14.0)
+        .radius(16.0)
+        .fill(surface())
+        .border(1.0, rune::Color::srgb(0xcba6f7).alpha(0.35))
+        .child(
+            row().w_full().center_y().gap(10.0)
+                .child(
+                    col().grow(1.0).min_w(0.0).gap(6.0)
+                        .child(
+                            row().center_y().gap(6.0)
+                                .child(icon(&IC_COMPASS, 15.0).color(rune::Color::srgb(0xcba6f7)))
+                                .child(crate::theme::lbl_b("Discover Artifacts", 15.0, white()).wrap()),
+                        )
+                        .child(status_badge(format!("{count} ready"), rune::Color::srgb(0xcba6f7), surface_alt())),
+                )
+                .child(cluster),
+        )
+        .on_press(|st: &mut DesktopState| {
+            st.artifact_discover_open = true;
+            st.send_rpc(RpcCmd::DiscoverArtifacts);
+        })
+}
+
+fn render_gallery(s: &DesktopState, _ui_ctx: UiContext) -> El {
     let q = s.artifact_search.text.trim().to_lowercase();
-    let cats = ["all", "Inference", "DevStack", "Media", "Audio", "Utility"];
+    let cats = ["all", "Sync", "Inference", "DevStack", "Media", "Audio", "Utility"];
     let mut cat_seg = row().w_full().flex_wrap().center_y().gap(6.0);
     for c in cats {
         let cs = c.to_string();
@@ -36,8 +82,8 @@ fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
         cat_seg = cat_seg.child(
             el().key(format!("art-cat-{c}"))
                 .role("button")
-                .px(13.0)
-                .py(6.5)
+                .px(12.0)
+                .py(5.5)
                 .radius(999.0)
                 .fill(if active { white() } else { surface() })
                 .border(1.0, if active { white() } else { divider() })
@@ -47,45 +93,37 @@ fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
                 } else {
                     crate::theme::lbl(label, 12.0, muted())
                 })
-                .on_press(move |st: &mut DesktopState| { st.artifact_cat = cs.clone(); }),
+                .on_press(move |st: &mut DesktopState| {
+                    st.artifact_cat = cs.clone();
+                    st.artifact_filter_open = false;
+                }),
         );
     }
 
-    let items: Vec<&ArtifactItem> = s
-        .artifacts
-        .iter()
-        .filter(|a| s.artifact_cat == "all" || a.category.eq_ignore_ascii_case(&s.artifact_cat))
-        .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
-        .collect();
-
-    let mut body = col().w_full().gap(16.0);
-    let actions = row().flex_wrap().center_y().gap(8.0)
-        .child(
-            icon_btn("art-view-mode", if s.artifact_grid { &IC_LIST } else { &IC_GRID }, 34.0, surface_alt(), text_col())
-                .on_press(|st: &mut DesktopState| { st.artifact_grid = !st.artifact_grid; }),
-        )
-        .child(
-            secondary_pill("art-import-btn", "Import", text_col())
-                .on_press(|st: &mut DesktopState| { st.import_open = !st.import_open; }),
-        )
-        .child(
-            primary_pill("art-make-btn", if compact { "Create" } else { "Make your own" })
-                .on_press(|st: &mut DesktopState| {
-                    st.composer = rune::TextEdit::new("Create a Vayu artifact JSON manifest (concepts, presets, parameterized argv[] actions) for: ");
-                    st.active_tab = ActiveTab::Chat;
-                    st.chat_mode = "chat".into();
-                }),
-        );
+    let mut body = col().w_full().gap(14.0);
     body = body.child(
-        row().w_full().flex_wrap().center_y().gap(10.0)
+        row().w_full().center_y().gap(8.0)
+            .child(icon_btn("art-gal-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+                if st.artifact_discover_open {
+                    st.artifact_discover_open = false;
+                } else {
+                    st.active_tab = ActiveTab::Chat;
+                }
+            }))
+            .child(crate::theme::lbl_b(if s.artifact_discover_open { "Discover" } else { "Artifacts" }, 22.0, white()))
+            .child(el().grow(1.0).min_w(0.0))
             .child(
-                row().center_y().gap(10.0).grow(1.0).min_w(140.0)
-                    .child(icon_btn("art-gal-back", &IC_BACK, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
-                        st.active_tab = ActiveTab::Chat;
-                    }))
-                    .child(crate::theme::lbl_b("Artifacts", 22.0, white())),
+                secondary_pill("art-import-btn", "Import", text_col())
+                    .on_press(|st: &mut DesktopState| { st.import_open = !st.import_open; }),
             )
-            .child(actions),
+            .child(
+                primary_pill("art-make-btn", "Create")
+                    .on_press(|st: &mut DesktopState| {
+                        st.composer = rune::TextEdit::new("Create a Vayu artifact JSON manifest (concepts, presets, parameterized argv[] actions) for: ");
+                        st.active_tab = ActiveTab::Chat;
+                        st.chat_mode = "chat".into();
+                    }),
+            ),
     );
 
     if s.import_open {
@@ -111,8 +149,9 @@ fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
         );
     }
 
+    let filter_active = s.artifact_filter_open || s.artifact_cat != "all";
     body = body.child(
-        row().w_full().h(36.0).px(12.0).gap(8.0).radius(10.0)
+        row().w_full().h(38.0).pl(12.0).pr(4.0).gap(8.0).radius(11.0)
             .fill(search_bg()).border(1.0, divider()).center_y()
             .child(icon(&IC_SEARCH, 15.0).color(muted()))
             .child(
@@ -120,61 +159,93 @@ fn render_gallery(s: &DesktopState, ui_ctx: UiContext) -> El {
                     .label("Search artifacts").placeholder("Search artifacts…", muted())
                     .color(text_col()).grow(1.0)
                     .on_edit(|st: &mut DesktopState| &mut st.artifact_search),
+            )
+            .child(
+                el().key("art-filter-btn")
+                    .role("button")
+                    .w(30.0)
+                    .h(30.0)
+                    .radius(8.0)
+                    .fill(if filter_active { surface_alt() } else { search_bg() })
+                    .center()
+                    .child(icon(&IC_FILTER, 16.0).color(if filter_active { white() } else { muted() }))
+                    .on_press(|st: &mut DesktopState| { st.artifact_filter_open = !st.artifact_filter_open; }),
             ),
     );
-    body = body.child(row().w_full().child(cat_seg));
+    if s.artifact_filter_open {
+        body = body.child(row().w_full().child(cat_seg));
+    }
 
-    if items.is_empty() {
-        body = body.child(empty_state(
-            &IC_ARTIFACTS,
-            "No artifacts match",
-            "Connect daemon or import an artifact manifest JSON bundle.",
-            None,
-        ));
-    } else if s.artifact_grid && !compact {
-        let mut r = row().w_full().gap(10.0);
-        for (idx, a) in items.iter().enumerate() {
-            let aid = a.id.clone();
-            r = r.child(
-                col().key(format!("ag-{aid}")).role("button").grow(1.0).min_w(0.0).padding(14.0).radius(14.0)
-                    .fill(surface()).border(1.0, divider()).gap(6.0)
-                    .child(status_badge(if a.has_html { "HTML" } else { &a.category }, accent(), tone_warn()))
-                    .child(crate::theme::lbl_b(a.name.clone(), 14.0, white()).wrap())
-                    .child(crate::theme::lbl(a.description.clone(), 11.8, muted()).wrap())
-                    .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
-            );
-            if idx % 2 == 1 { body = body.child(r); r = row().w_full().gap(10.0); }
-        }
-        if items.len() % 2 == 1 { body = body.child(r.child(el().grow(1.0))); }
-    } else if s.artifact_grid {
-        for a in items {
-            let aid = a.id.clone();
-            body = body.child(
-                col().key(format!("ag-{aid}")).role("button").w_full().min_w(0.0).padding(14.0).radius(14.0)
-                    .fill(surface()).border(1.0, divider()).gap(6.0)
-                    .child(status_badge(if a.has_html { "HTML" } else { &a.category }, accent(), tone_warn()))
-                    .child(crate::theme::lbl_b(a.name.clone(), 14.5, white()).wrap())
-                    .child(crate::theme::lbl(a.description.clone(), 12.0, muted()).wrap())
-                    .on_press(move |st: &mut DesktopState| st.open_artifact(&aid)),
-            );
+    if s.artifact_discover_open {
+        let ditems: Vec<&Value> = s
+            .discover_items
+            .iter()
+            .filter(|v| {
+                let cat = v.get("category").and_then(Value::as_str).unwrap_or("");
+                let name = v.get("name").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                let desc = v.get("description").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                (s.artifact_cat == "all" || cat.eq_ignore_ascii_case(&s.artifact_cat))
+                    && (q.is_empty() || name.contains(&q) || desc.contains(&q))
+            })
+            .collect();
+        if ditems.is_empty() {
+            body = body.child(empty_state(&IC_COMPASS, "No discoverable artifacts", "Refresh or clear search filter.", None));
+        } else {
+            let rows: Vec<El> = ditems.into_iter().map(|v| {
+                let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = v.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+                let desc = v.get("description").and_then(Value::as_str).unwrap_or("").to_string();
+                let installed = v.get("installed").and_then(Value::as_bool).unwrap_or(false);
+                let id_act = id.clone();
+                let trail = if installed {
+                    secondary_pill(format!("disc-open-{id}"), "Open", text_col())
+                        .on_press(move |st: &mut DesktopState| {
+                            st.artifact_discover_open = false;
+                            st.open_artifact(&id_act);
+                        })
+                } else {
+                    primary_pill(format!("disc-inst-{id}"), "Install")
+                        .on_press(move |st: &mut DesktopState| {
+                            st.send_rpc(RpcCmd::InstallDiscoveredArtifact(id_act.clone()));
+                        })
+                };
+                settings_row(Some(format!("disc-{id}")), Some(&IC_LINK), name, desc, muted(), trail)
+            }).collect();
+            body = body.child(settings_group(rows));
         }
     } else {
-        let rows: Vec<El> = items.into_iter().map(|a| {
-            let aid = a.id.clone();
-            settings_row(
-                Some(format!("al-{aid}")),
-                Some(&IC_ARTIFACTS),
-                a.name.clone(),
-                a.description.clone(),
-                muted(),
-                row().center_y().gap(8.0)
-                    .child(status_badge(if a.has_html { "Web" } else { &a.category }, accent(), tone_warn()))
-                    .child(icon(&IC_CHEVRON, 15.0).color(muted())),
-            )
-            .role("button")
-            .on_press(move |st: &mut DesktopState| st.open_artifact(&aid))
-        }).collect();
-        body = body.child(settings_group(rows));
+        body = body.child(render_discover_card(s));
+        let items: Vec<&ArtifactItem> = s
+            .artifacts
+            .iter()
+            .filter(|a| s.artifact_cat == "all" || a.category.eq_ignore_ascii_case(&s.artifact_cat))
+            .filter(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.description.to_lowercase().contains(&q))
+            .collect();
+        if items.is_empty() {
+            body = body.child(empty_state(
+                &IC_ARTIFACTS,
+                "No artifacts match",
+                "Clear filter or explore Discover.",
+                None,
+            ));
+        } else {
+            let rows: Vec<El> = items.into_iter().map(|a| {
+                let aid = a.id.clone();
+                settings_row(
+                    Some(format!("al-{aid}")),
+                    Some(&IC_ARTIFACTS),
+                    a.name.clone(),
+                    a.description.clone(),
+                    muted(),
+                    row().center_y().gap(8.0)
+                        .child(status_badge(if a.has_html { "Web" } else { &a.category }, accent(), tone_warn()))
+                        .child(icon(&IC_CHEVRON, 15.0).color(muted())),
+                )
+                .role("button")
+                .on_press(move |st: &mut DesktopState| st.open_artifact(&aid))
+            }).collect();
+            body = body.child(settings_group(rows));
+        }
     }
 
     if !s.jobs_list.is_empty() {
@@ -255,7 +326,11 @@ pub(super) fn render_showcase(s: &DesktopState, art: &ArtifactItem) -> El {
             .child(crate::theme::lbl_b(art.name.clone(), 22.0, white()).grow(1.0))
             .child(if art.has_html && !art.http_url.is_empty() {
                 let u = art.http_url.clone();
-                primary_pill("art-open-web", "Open Dashboard").on_press(move |_: &mut DesktopState| open_external(&u))
+                let aid = art.id.clone();
+                let name = art.name.clone();
+                primary_pill("art-open-web", "Open").on_press(move |_: &mut DesktopState| {
+                    open_html_artifact(&aid, &u, &name);
+                })
             } else {
                 el()
             })

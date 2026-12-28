@@ -16,6 +16,18 @@ use crate::swarm_view::{LinkPulse, WorkerNode};
 
 pub const AGENTS: &[&str] = &["codex", "claude", "opencode", "omp", "agy"];
 
+#[derive(Debug, Clone)]
+pub struct PendingConfirm {
+    pub req_id: String,
+    pub summary: String,
+    pub reason: String,
+    pub confirm_id: Option<String>,
+    pub tool: Option<String>,
+    pub target: Option<String>,
+    pub kind: Option<String>,
+    pub options: Vec<String>,
+}
+
 pub struct DesktopState {
     pub rpc: RpcClient,
     pub ev_rx: Arc<Mutex<Receiver<UiEvent>>>,
@@ -41,6 +53,9 @@ pub struct DesktopState {
     pub composer: TextEdit,
     pub composer_popover: ComposerPopover,
     pub proj_search: TextEdit,
+    pub model_search: TextEdit,
+    pub agent_models: std::collections::BTreeMap<String, Vec<(String, String)>>,
+    pub agent_models_loading: bool,
     pub quoted_reply: Option<(String, String)>,
     pub mention_files: Vec<String>,
     pub last_mention_query: String,
@@ -51,6 +66,7 @@ pub struct DesktopState {
     pub prompt_started_at: f64,
     pub live_tools: Vec<(String, String, String)>,
     pub live_thought: String,
+    pub expanded_tools: std::collections::BTreeSet<String>,
     pub live_usage_tok: u64,
     pub last_msg_usage_tok: u64,
     pub voice_busy: bool,
@@ -91,7 +107,9 @@ pub struct DesktopState {
 
     // Artifacts
     pub artifacts: Vec<ArtifactItem>,
-    pub artifact_grid: bool,
+    pub artifact_filter_open: bool,
+    pub artifact_discover_open: bool,
+    pub discover_items: Vec<Value>,
     pub artifact_cat: String,
     pub artifact_search: TextEdit,
     pub selected_artifact_id: String,
@@ -129,6 +147,7 @@ pub struct DesktopState {
     pub voice_status: String,
     pub selected_agent_cfg: String,
     pub agent_configs: Value,
+    pub installed_agents: Vec<String>,
     pub agent_edits: BTreeMap<String, TextEdit>,
     pub swarm_config: Value,
     pub swarm_edits: BTreeMap<String, TextEdit>,
@@ -151,13 +170,15 @@ pub struct DesktopState {
     pub app_config: Value,
     pub artifact_storage: Value,
     pub jobs_list: Vec<JobItem>,
+    pub permission_rules: Vec<(String, String, bool)>,
     pub proj_edit_id: Option<String>,
     pub dots: Vec<Value>,
     pub active_dot_id: String,
     pub pending_grace: Option<(String, String, String)>, // (job_id, target, text)
+    pub pending_open_html: Option<String>,
     pub server_status: Value,
     pub orch: crate::settings_orchestration::OrchestrationState,
-    pub pending_confirm: Option<(String, String, String, Option<String>)>, // (req_id, summary, reason, confirm_id)
+    pub pending_confirm: Option<PendingConfirm>,
     pub confirm_state: crate::components::ConfirmState,
     pub palette_open: bool,
     pub palette_query: TextEdit,
@@ -196,6 +217,9 @@ impl DesktopState {
             composer: TextEdit::new(""),
             composer_popover: ComposerPopover::None,
             proj_search: TextEdit::new(""),
+            model_search: TextEdit::new(""),
+            agent_models: std::collections::BTreeMap::new(),
+            agent_models_loading: false,
             quoted_reply: None,
             mention_files: Vec::new(),
             last_mention_query: String::new(),
@@ -206,6 +230,7 @@ impl DesktopState {
             prompt_started_at: 0.0,
             live_tools: Vec::new(),
             live_thought: String::new(),
+            expanded_tools: std::collections::BTreeSet::new(),
             live_usage_tok: 0,
             last_msg_usage_tok: 0,
             voice_busy: false,
@@ -240,7 +265,9 @@ impl DesktopState {
             skill_desc_in: TextEdit::new(""),
             skill_body_in: TextEdit::new(""),
             artifacts: Vec::new(),
-            artifact_grid: false,
+            artifact_filter_open: false,
+            artifact_discover_open: false,
+            discover_items: Vec::new(),
             artifact_cat: "all".into(),
             artifact_search: TextEdit::new(""),
             selected_artifact_id: String::new(),
@@ -276,6 +303,7 @@ impl DesktopState {
             voice_status: String::new(),
             selected_agent_cfg: def_agent,
             agent_configs: json!({}),
+            installed_agents: Vec::new(),
             agent_edits: BTreeMap::new(),
             swarm_config: json!({}),
             swarm_edits: BTreeMap::new(),
@@ -315,10 +343,12 @@ impl DesktopState {
             }),
             artifact_storage: json!({}),
             jobs_list: Vec::new(),
+            permission_rules: Vec::new(),
             proj_edit_id: None,
             dots: Vec::new(),
             active_dot_id: "firstmate".into(),
             pending_grace: None,
+            pending_open_html: None,
             server_status: json!({}),
             orch: crate::settings_orchestration::OrchestrationState::default(),
             pending_confirm: None,
@@ -372,6 +402,10 @@ impl DesktopState {
                 meta,
                 turn_id,
                 attachments: Vec::new(),
+                tools: Vec::new(),
+                thought: String::new(),
+                duration_ms: 0,
+                out_tokens: 0,
             });
         }
     }

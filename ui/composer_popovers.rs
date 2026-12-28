@@ -4,7 +4,7 @@ use rune::{El, col, el, icon, row, text_input};
 
 use crate::icons::{
     IC_CHECK, IC_CHEVRON, IC_FILE, IC_FOLDER, IC_IMAGE, IC_PLUS, IC_SEARCH, IC_SETTINGS,
-    IC_TERMINAL, IC_CAMERA,
+    IC_TERMINAL, IC_CAMERA, agent_icon,
 };
 use crate::models::{ActiveTab, ComposerPopover, SettingsSubTab};
 use crate::rpc::RpcCmd;
@@ -106,18 +106,50 @@ pub(super) fn render_project_popover(s: &DesktopState) -> El {
 pub(super) fn render_model_popover(s: &DesktopState) -> El {
     let cur = s.active_agent();
     let effort = title_case(&s.current_agent_effort());
+    let cur_model = s.current_agent_model();
+    let model_disp = if cur_model.is_empty() { "Default".to_string() } else { cur_model };
     let mut rows = col().w_full().gap(1.0);
+    let has_installed = !s.installed_agents.is_empty();
     for &(id, title, desc) in AGENT_META {
+        if has_installed && !s.installed_agents.iter().any(|a| a.eq_ignore_ascii_case(id)) {
+            continue;
+        }
         let aid = id.to_string();
+        let aid_fetch = id.to_string();
+        let selected = cur == id;
         rows = rows.child(
-            option_row(format!("pop-ag-{id}"), title, desc, cur == id).on_press(move |st: &mut DesktopState| {
-                st.active_agent_override = aid.clone();
-                st.composer_popover = ComposerPopover::None;
-            }),
+            row().key(format!("pop-ag-{id}")).role("button").w_full().px(10.0).py(8.0).radius(9.0).center_y().gap(9.0)
+                .fill(if selected { surface_alt().alpha(0.55) } else { surface() })
+                .child(icon(agent_icon(id), 18.0).color(if selected { white() } else { text_col() }))
+                .child(
+                    col().grow(1.0).min_w(0.0).gap(2.0)
+                        .child(lbl_b(title.to_string(), 12.8, white()))
+                        .child(lbl(desc.to_string(), 11.2, muted()).wrap().w_full()),
+                )
+                .child(if selected { icon(&IC_CHECK, 15.0).color(accent()) } else { el().w(15.0) })
+                .on_press(move |st: &mut DesktopState| {
+                    st.active_agent_override = aid.clone();
+                    st.agent_models_loading = true;
+                    st.send_rpc(RpcCmd::ListAgentModels(aid_fetch.clone()));
+                    st.composer_popover = ComposerPopover::None;
+                }),
         );
     }
     rows = rows
         .child(el().w_full().h(1.0).fill(divider()).my(3.0))
+        .child(
+            row().key("pop-model-open").role("button").w_full().px(10.0).py(8.0).radius(8.0).center_y().gap(8.0)
+                .child(lbl_b("Model", 12.6, white()).grow(1.0))
+                .child(lbl(model_disp, 11.8, muted()))
+                .child(icon(&IC_CHEVRON, 14.0).color(muted()))
+                .on_press(|st: &mut DesktopState| {
+                    let ag = st.active_agent();
+                    st.model_search.clear();
+                    st.agent_models_loading = true;
+                    st.send_rpc(RpcCmd::ListAgentModels(ag));
+                    st.composer_popover = ComposerPopover::ModelList;
+                }),
+        )
         .child(
             row().key("pop-effort-open").role("button").w_full().px(10.0).py(8.0).radius(8.0).center_y().gap(8.0)
                 .child(lbl_b("Effort", 12.6, white()).grow(1.0))
@@ -138,6 +170,66 @@ pub(super) fn render_model_popover(s: &DesktopState) -> El {
                 }),
         );
     popover_shell(296.0, rows)
+}
+
+pub(super) fn render_model_list_popover(s: &DesktopState) -> El {
+    let ag = s.active_agent();
+    let cur = s.current_agent_model();
+    let list = s.agent_models.get(&ag).map(Vec::as_slice).unwrap_or(&[]);
+    let q = s.model_search.text.trim().to_ascii_lowercase();
+    let header = row().key("pop-models-hdr").role("button").w_full().px(10.0).py(6.5).radius(8.0).center_y().gap(6.0)
+        .child(icon(agent_icon(&ag), 15.0).color(text_col()))
+        .child(lbl_b(format!("‹  {} models", ag.to_ascii_uppercase()), 11.8, muted()).grow(1.0))
+        .on_press(|st: &mut DesktopState| { st.composer_popover = ComposerPopover::Model; });
+    let mut body = col().w_full().gap(1.0)
+        .child(header)
+        .child(el().w_full().h(1.0).fill(divider()).my(2.0));
+    if list.len() > 6 {
+        body = body
+            .child(
+                row().w_full().px(9.0).py(3.0).radius(8.0).fill(search_bg()).center_y().gap(6.0)
+                    .child(icon(&IC_SEARCH, 13.5).color(muted()))
+                    .child(
+                        text_input(&s.model_search, rune::tok::type_::BODY)
+                            .key("model-pop-search")
+                            .py(5.0)
+                            .label("Filter models")
+                            .placeholder("Filter models", muted())
+                            .color(text_col())
+                            .grow(1.0)
+                            .on_edit(|st: &mut DesktopState| &mut st.model_search),
+                    ),
+            )
+            .child(el().h(3.0));
+    }
+    body = body.child(
+        option_row("pop-mod-default", "Default", "Use the CLI's default model", cur.is_empty()).on_press(|st: &mut DesktopState| {
+            st.set_active_agent_model("");
+            st.composer_popover = ComposerPopover::None;
+        }),
+    );
+    let mut shown = 0usize;
+    for (i, (id, label)) in list.iter().enumerate() {
+        if !q.is_empty() && !id.to_ascii_lowercase().contains(&q) && !label.to_ascii_lowercase().contains(&q) {
+            continue;
+        }
+        shown += 1;
+        let mid = id.clone();
+        let desc = if label != id { id.as_str() } else { "" };
+        body = body.child(
+            option_row(format!("pop-mod-{i}"), label, desc, cur == *id).on_press(move |st: &mut DesktopState| {
+                st.set_active_agent_model(&mid);
+                st.composer_popover = ComposerPopover::None;
+            }),
+        );
+    }
+    if list.is_empty() {
+        let msg = if s.agent_models_loading { "Loading models…" } else { "No models reported by CLI" };
+        body = body.child(el().px(10.0).py(8.0).child(lbl(msg, 11.8, muted())));
+    } else if shown == 0 {
+        body = body.child(el().px(10.0).py(8.0).child(lbl("No matching models", 11.8, muted())));
+    }
+    popover_shell(296.0, body)
 }
 
 pub(super) fn render_effort_popover(s: &DesktopState) -> El {
@@ -161,19 +253,33 @@ pub(super) fn render_effort_popover(s: &DesktopState) -> El {
 }
 
 pub(super) fn render_permission_popover(s: &DesktopState) -> El {
-    let cur = s.permission_mode();
+    let (_, heading, agent_opts) = s.agent_perm_spec();
+    let cur_ag = s.current_agent_perm();
+    let cur_gate = s.permission_mode();
     let mut body = col().w_full().gap(1.0)
-        .child(el().px(10.0).pt(6.0).pb(4.0).child(lbl("Permission mode", 11.6, muted())));
+        .child(el().px(10.0).pt(6.0).pb(4.0).child(lbl(heading, 11.6, muted())));
+    for &(id, title, desc) in agent_opts {
+        let val = id.to_string();
+        body = body.child(
+            option_row(format!("pop-agp-{id}"), title, desc, cur_ag == id).on_press(move |st: &mut DesktopState| {
+                st.set_active_agent_perm(&val);
+                st.composer_popover = ComposerPopover::None;
+            }),
+        );
+    }
+    body = body
+        .child(el().w_full().h(1.0).fill(divider()).my(3.0))
+        .child(el().px(10.0).pt(2.0).pb(3.0).child(lbl("Vayu safety gate", 11.0, muted())));
     for &(id, title, desc) in PERM_META {
         let mode = id.to_string();
         body = body.child(
-            option_row(format!("pop-perm-{id}"), title, desc, cur == id).on_press(move |st: &mut DesktopState| {
+            option_row(format!("pop-perm-{id}"), title, desc, cur_gate == id).on_press(move |st: &mut DesktopState| {
                 st.set_permission_mode(&mode);
                 st.composer_popover = ComposerPopover::None;
             }),
         );
     }
-    popover_shell(276.0, body)
+    popover_shell(284.0, body)
 }
 
 pub(super) fn render_slash_popover(s: &DesktopState, query: &str) -> Option<El> {

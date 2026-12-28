@@ -61,8 +61,8 @@ impl DesktopState {
         ];
         self.pulses = vec![LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 }];
         self.messages = vec![
-            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0, attachments: Vec::new() },
-            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new() },
+            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
+            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 1400, out_tokens: 34 },
         ];
         self.artifacts = vec![
             ArtifactItem {
@@ -180,8 +180,8 @@ impl DesktopState {
                     AttachmentRef { name: "24f1001694_tables.pdf".into(), path: "/tmp/demo.pdf".into(), mime: "application/pdf".into(), bytes: 420_000 },
                 ];
                 self.messages = vec![
-                    ChatMessage { from_user: true, text: "Summarize both attached documents.".into(), meta: String::new(), turn_id: 0, attachments: sent_atts },
-                    ChatMessage { from_user: false, text: "Reviewed both files and extracted the key tables and action items.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new() },
+                    ChatMessage { from_user: true, text: "Summarize both attached documents.".into(), meta: String::new(), turn_id: 0, attachments: sent_atts, tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
+                    ChatMessage { from_user: false, text: "Reviewed both files and extracted the key tables and action items.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 900, out_tokens: 18 },
                 ];
                 self.pending_attachments = vec![
                     AttachmentRef { name: "23f2004169-notes.ipynb".into(), path: "/tmp/notes.ipynb".into(), mime: "application/json".into(), bytes: 185_000 },

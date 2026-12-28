@@ -11,6 +11,22 @@ use crate::models::{
 };
 use crate::rpc::{RpcCmd, UiEvent, pick_native_path, rpc_call, rpc_call_stream};
 
+fn parse_permission_rules(r: &Value) -> Vec<(String, String, bool)> {
+    r.get("rules")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    let tool = x.get("tool").and_then(Value::as_str)?.to_string();
+                    let target = x.get("target").and_then(Value::as_str)?.to_string();
+                    let allow = x.get("allow").and_then(Value::as_bool).unwrap_or(true);
+                    Some((tool, target, allow))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEvent>) {
     let Some(cmd) = crate::rpc_dots::handle_dot_cmd(ep, tok, cmd, ev_tx) else {
         return;
@@ -34,10 +50,20 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             if let Ok(r) = rpc_call(ep, tok, "list_projects", json!({})) { let _ = ev_tx.send(UiEvent::Projects(parse_projects(&r))); }
             if let Ok(r) = rpc_call(ep, tok, "list_skills", json!({})) { let _ = ev_tx.send(UiEvent::Skills(parse_skills(&r))); }
             if let Ok(r) = rpc_call(ep, tok, "list_artifacts", json!({})) { let _ = ev_tx.send(UiEvent::Artifacts(parse_artifacts(&r))); }
+            if let Ok(r) = rpc_call(ep, tok, "discover_artifacts", json!({}))
+                && let Some(arr) = r.get("artifacts").and_then(Value::as_array)
+            {
+                let _ = ev_tx.send(UiEvent::DiscoverArtifacts(arr.clone()));
+            }
             if let Ok(r) = rpc_call(ep, tok, "get_agent_config", json!({})) {
                 let db = r.get("default_backend").and_then(Value::as_str).unwrap_or("codex").to_string();
                 let ag = r.get("agents").cloned().unwrap_or(json!({}));
-                let _ = ev_tx.send(UiEvent::AgentConfig { default_backend: db, agents: ag });
+                let installed: Vec<String> = r
+                    .get("installed_agents")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::AgentConfig { default_backend: db, installed_agents: installed, agents: ag });
             }
             if let Ok(r) = rpc_call(ep, tok, "get_swarm_config", json!({})) {
                 let _ = ev_tx.send(UiEvent::SwarmConfig(r.get("swarm").cloned().unwrap_or(json!({}))));
@@ -75,6 +101,9 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     .map(|a| a.iter().map(parse_job).collect()).unwrap_or_default();
                 let _ = ev_tx.send(UiEvent::JobsList(jobs));
             }
+            if let Ok(r) = rpc_call(ep, tok, "list_permission_rules", json!({})) {
+                let _ = ev_tx.send(UiEvent::PermissionRules(parse_permission_rules(&r)));
+            }
         }
         RpcCmd::SendPrompt { text, agent, project_id, attachments, dot_id, grace_ms, job_id, ui_plugin } => {
             let mut p = json!({ "prompt": text, "stream": true });
@@ -104,8 +133,44 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let _ = tx_ev.send(UiEvent::PromptToolCall { id, title, status });
                 }
                 "usage" => {
-                    if let Some(total) = v.get("total_tokens").and_then(Value::as_u64) {
-                        let _ = tx_ev.send(UiEvent::PromptUsage { total_tokens: total });
+                    let out = v.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+                    let tok = if out > 0 {
+                        out
+                    } else {
+                        v.get("total_tokens").and_then(Value::as_u64).unwrap_or(0)
+                    };
+                    if tok > 0 {
+                        let _ = tx_ev.send(UiEvent::PromptUsage { total_tokens: tok });
+                    }
+                }
+                "confirm_request" => {
+                    let req_id = v.get("req_id").and_then(Value::as_str).unwrap_or("").to_string();
+                    if !req_id.is_empty() {
+                        let summary = v.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
+                        let reason = v.get("reason").and_then(Value::as_str).unwrap_or("").to_string();
+                        let confirm_id = v.get("confirm_id").and_then(Value::as_str).map(String::from);
+                        let tool = v.get("tool").and_then(Value::as_str).map(String::from);
+                        let target = v.get("target").and_then(Value::as_str).map(String::from);
+                        let kind = v.get("kind").and_then(Value::as_str).map(String::from);
+                        let options = v.get("options")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                            .unwrap_or_default();
+                        let _ = tx_ev.send(UiEvent::ConfirmRequest {
+                            req_id,
+                            summary,
+                            reason,
+                            confirm_id,
+                            tool,
+                            target,
+                            kind,
+                            options,
+                        });
+                    }
+                }
+                "confirm_resolved" => {
+                    if let Some(req_id) = v.get("req_id").and_then(Value::as_str) {
+                        let _ = tx_ev.send(UiEvent::ConfirmResolved { req_id: req_id.to_string() });
                     }
                 }
                 _ => {}
@@ -412,6 +477,24 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             }
             if let Ok(r) = rpc_call(ep, tok, "list_skills", json!({})) { let _ = ev_tx.send(UiEvent::Skills(parse_skills(&r))); }
         }
+        RpcCmd::ListAgentModels(agent) => {
+            if let Ok(r) = rpc_call(ep, tok, "list_agent_models", json!({ "agent": agent })) {
+                let models = r
+                    .get("models")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| {
+                                let id = m.get("id").and_then(Value::as_str)?;
+                                let label = m.get("label").and_then(Value::as_str).unwrap_or(id);
+                                Some((id.to_string(), label.to_string()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let _ = ev_tx.send(UiEvent::AgentModels { agent, models });
+            }
+        }
         RpcCmd::SaveAgentConfig { default_backend, agents } => {
             match rpc_call(ep, tok, "set_agent_config", json!({ "default_backend": default_backend, "agents": agents })) {
                 Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Agent config saved".into())); }
@@ -431,6 +514,27 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::ArtifactHttpUrl { id, url: u.to_string() });
             }
         }
+        RpcCmd::DiscoverArtifacts => {
+            match rpc_call(ep, tok, "discover_artifacts", json!({})) {
+                Ok(r) => {
+                    let arr = r.get("artifacts").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let _ = ev_tx.send(UiEvent::DiscoverArtifacts(arr));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Discover error: {e}"))); }
+            }
+        }
+        RpcCmd::InstallDiscoveredArtifact(id) => {
+            match rpc_call(ep, tok, "install_discovered_artifact", json!({ "id": id })) {
+                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast(format!("Installed {id}"))); }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Install error: {e}"))); }
+            }
+            if let Ok(r) = rpc_call(ep, tok, "list_artifacts", json!({})) { let _ = ev_tx.send(UiEvent::Artifacts(parse_artifacts(&r))); }
+            if let Ok(r) = rpc_call(ep, tok, "discover_artifacts", json!({}))
+                && let Some(arr) = r.get("artifacts").and_then(Value::as_array)
+            {
+                let _ = ev_tx.send(UiEvent::DiscoverArtifacts(arr.clone()));
+            }
+        }
         RpcCmd::InstallArtifact { manifest_json, html } => {
             match rpc_call(ep, tok, "install_artifact", json!({ "manifest": manifest_json, "html": html })) {
                 Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Artifact imported".into())); }
@@ -441,6 +545,11 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
         RpcCmd::DeleteArtifact(id) => {
             let _ = rpc_call(ep, tok, "delete_artifact", json!({ "id": id }));
             if let Ok(r) = rpc_call(ep, tok, "list_artifacts", json!({})) { let _ = ev_tx.send(UiEvent::Artifacts(parse_artifacts(&r))); }
+            if let Ok(r) = rpc_call(ep, tok, "discover_artifacts", json!({}))
+                && let Some(arr) = r.get("artifacts").and_then(Value::as_array)
+            {
+                let _ = ev_tx.send(UiEvent::DiscoverArtifacts(arr.clone()));
+            }
         }
         RpcCmd::InstallArtifactDep { artifact_id, bin } => {
             let mut p = json!({ "artifact_id": artifact_id });
@@ -623,9 +732,26 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::JobsList(jobs));
             }
         }
-        RpcCmd::ConfirmReply { req_id, confirm_id, approved } => {
-            let mut p = json!({ "req_id": req_id, "approved": approved, "device_id": "desktop" });
+        RpcCmd::ListPermissionRules => {
+            if let Ok(r) = rpc_call(ep, tok, "list_permission_rules", json!({})) {
+                let _ = ev_tx.send(UiEvent::PermissionRules(parse_permission_rules(&r)));
+            }
+        }
+        RpcCmd::DeletePermissionRule(idx) => {
+            let _ = rpc_call(ep, tok, "delete_permission_rule", json!({ "index": idx }));
+            if let Ok(r) = rpc_call(ep, tok, "list_permission_rules", json!({})) {
+                let _ = ev_tx.send(UiEvent::PermissionRules(parse_permission_rules(&r)));
+            }
+        }
+        RpcCmd::ConfirmReply { req_id, confirm_id, approved, decision, answer } => {
+            let mut p = json!({
+                "req_id": req_id,
+                "approved": approved,
+                "decision": decision,
+                "device_id": "desktop",
+            });
             if let Some(cid) = confirm_id { p["confirm_id"] = json!(cid); }
+            if let Some(ans) = answer { p["answer"] = json!(ans); }
             let _ = rpc_call(ep, tok, "confirm_reply", p);
             let _ = ev_tx.send(UiEvent::ConfirmResolved { req_id });
         }
@@ -709,6 +835,19 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::Toast(format!("Pairing code error: {e}")));
             }
         },
+        RpcCmd::SetDaemonAuth { token, rotate } => {
+            let params = if rotate { json!({ "rotate": true }) } else { json!({ "token": token }) };
+            match rpc_call(ep, tok, "set_daemon_auth", params) {
+                Ok(r) => {
+                    let mode = r.get("auth_mode").and_then(Value::as_str).unwrap_or("open").to_string();
+                    let new_tok = r.get("token").and_then(Value::as_str).map(String::from).or_else(|| (!rotate).then_some(token));
+                    let _ = ev_tx.send(UiEvent::DaemonAuthUpdated { ok: true, auth_mode: mode, token: new_tok, err: String::new() });
+                }
+                Err(e) => {
+                    let _ = ev_tx.send(UiEvent::DaemonAuthUpdated { ok: false, auth_mode: String::new(), token: None, err: e });
+                }
+            }
+        }
         _ => {}
     }
 }

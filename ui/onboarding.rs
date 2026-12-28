@@ -176,14 +176,14 @@ fn render_pair_sheet(s: &DesktopState) -> El {
     } else {
         fields = fields.child(
             col().w_full().gap(5.0)
-                .child(lbl_b("Paired Bearer token", 12.0, muted()))
+                .child(lbl_b("Server password / token", 12.0, muted()))
                 .child(
                     row().w_full().h(46.0).px(12.0).radius(10.0).fill(surface_alt()).border(1.0, divider()).center_y().child(
                         text_input(&s.cfg_token, rune::tok::type_::BODY)
                             .key("ps-tok")
                             .single_line()
-                            .label("Bearer token")
-                            .placeholder("Required for TCP daemon", muted())
+                            .label("Server password")
+                            .placeholder("Optional (blank for open server)", muted())
                             .color(text_col())
                             .grow(1.0)
                             .on_edit(|st: &mut DesktopState| &mut st.cfg_token),
@@ -260,12 +260,7 @@ fn render_pair_sheet(s: &DesktopState) -> El {
                         st.overlays.pair_busy = true;
                         st.send_rpc(RpcCmd::PairExchange { code });
                     } else {
-                        let tok = st.cfg_token.text.trim().to_string();
-                        if tok.is_empty() {
-                            st.overlays.pair_error = "Bearer token is required for authenticated TCP pairing".into();
-                            return;
-                        }
-                        st.prefs.token = tok;
+                        st.prefs.token = st.cfg_token.text.trim().to_string();
                         st.overlays.pair_busy = true;
                         st.send_rpc(RpcCmd::VerifyManualServer);
                     }
@@ -273,7 +268,7 @@ fn render_pair_sheet(s: &DesktopState) -> El {
         )
         .child(
             row().w_full().center().child(
-                lbl("Bearer auth enforced · Tailscale Funnel rejected · 5-attempt rate limit", 10.6, muted()).wrap(),
+                lbl("Optional server password · Full API after auth · 5-attempt pair limit", 10.6, muted()).wrap(),
             ),
         );
 
