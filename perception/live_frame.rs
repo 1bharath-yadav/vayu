@@ -2,6 +2,7 @@
 //! supporting both `PixelFormat::Rgb8` (`grim -t ppm`) and `PixelFormat::Rgba8` (GDI / Android).
 
 use std::borrow::Cow;
+use std::time::Instant;
 
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
@@ -15,6 +16,20 @@ pub const DEFAULT_JPEG_QUALITY: u8 = 75;
 pub const DEFAULT_TILE_SIZE: u32 = 16;
 /// Ignore `<= 2` dirty `16x16` tiles on idle/proactive checks (cursor blinks, clock ticks).
 pub const DEFAULT_MIN_DIRTY_TILES: usize = 3;
+/// Normalized half-window (`±60` in `[0..1000]`) checked for local UI changes around a click.
+pub const DEFAULT_CLICK_DRIFT_HALF_NORM: f32 = 60.0;
+pub const CLICK_LOCAL_DIRTY_THRESHOLD_PCT: f32 = 20.0;
+pub const CLICK_GLOBAL_DIRTY_THRESHOLD_PCT: f32 = 35.0;
+pub const CLICK_AGED_GLOBAL_DIRTY_THRESHOLD_PCT: f32 = 8.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameDrift {
+    pub has_baseline: bool,
+    pub age_ms: u64,
+    pub global_dirty_pct: f32,
+    pub local_dirty_pct: f32,
+    pub stale: bool,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveFrame {
@@ -155,6 +170,7 @@ pub struct LiveFrameEncoder {
     min_dirty_tiles: usize,
     resizer: Resizer,
     prev_hashes: Option<((u32, u32), PixelFormat, Vec<(TileRect, u64)>)>,
+    last_sent_at: Option<Instant>,
 }
 
 impl Default for LiveFrameEncoder {
@@ -177,27 +193,16 @@ impl LiveFrameEncoder {
             min_dirty_tiles,
             resizer: Resizer::new(),
             prev_hashes: None,
+            last_sent_at: None,
         }
     }
 
     pub fn reset(&mut self) {
         self.prev_hashes = None;
+        self.last_sent_at = None;
     }
 
-    /// Downscale `src` (`Rgb8` or `Rgba8`), run `diff::tile_hashes()` on the resized buffer,
-    /// and JPEG-encode if `force` is true or at least `min_dirty_tiles` changed since the last sent frame.
-    pub fn encode_if_dirty(&mut self, src: &CapturedFrame, force: bool) -> Result<Option<LiveFrame>> {
-        self.encode_with_overlay(src, force, None)
-    }
-
-    /// Like `encode_if_dirty()`, drawing `overlay` strictly AFTER `tile_hashes()` so grid lines
-    /// never inflate `dirty_count` and never mutate the caller's clean `CapturedFrame`.
-    pub fn encode_with_overlay(
-        &mut self,
-        src: &CapturedFrame,
-        force: bool,
-        overlay: Option<&crate::grid_overlay::GridOverlaySpec>,
-    ) -> Result<Option<LiveFrame>> {
+    fn prepare_resized<'a>(&mut self, src: &'a CapturedFrame) -> Result<(Cow<'a, CapturedFrame>, (u32, u32))> {
         let sw = src.width();
         let sh = src.height();
         if sw == 0 || sh == 0 {
@@ -219,19 +224,16 @@ impl LiveFrameEncoder {
                 src.format.bytes_per_pixel()
             )));
         }
-
         let encoded_size = fit_within_max_edge(sw, sh, self.max_edge);
         let (ew, eh) = encoded_size;
         if ew > u16::MAX as u32 || eh > u16::MAX as u32 {
             return Err(VayuError::InvalidArgs("encoded dimensions exceed JPEG u16 limit".into()));
         }
-
-        let (px_type, jpeg_ct) = match src.format {
-            PixelFormat::Rgb8 => (PixelType::U8x3, JpegColorType::Rgb),
-            PixelFormat::Rgba8 => (PixelType::U8x4, JpegColorType::Rgba),
+        let px_type = match src.format {
+            PixelFormat::Rgb8 => PixelType::U8x3,
+            PixelFormat::Rgba8 => PixelType::U8x4,
         };
-
-        let resized: Cow<'_, CapturedFrame> = if encoded_size == (sw, sh) {
+        let resized = if encoded_size == (sw, sh) {
             Cow::Borrowed(src)
         } else {
             let src_img = ImageRef::new(sw, sh, &src.pixels, px_type)
@@ -251,6 +253,88 @@ impl LiveFrameEncoder {
                 origin: src.origin,
                 scale_factor: src.scale_factor,
             })
+        };
+        Ok((resized, encoded_size))
+    }
+
+    /// Record a freshly captured full-display frame as the baseline the model just saw
+    /// (e.g. when `zoom_region` sends a native crop derived from `src`).
+    pub fn record_baseline(&mut self, src: &CapturedFrame) -> Result<()> {
+        let (resized, encoded_size) = self.prepare_resized(src)?;
+        let hashes = tile_hashes(&resized, self.tile_size);
+        self.prev_hashes = Some((encoded_size, src.format, hashes));
+        self.last_sent_at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Compare a newly captured frame against the last baseline sent to the model.
+    /// Flags `stale = true` when the area around `target_norm` changed (`>= 20%`), the overall
+    /// screen changed substantially (`>= 35%`), or the baseline aged past `max_age_ms` with
+    /// non-trivial change — while allowing instant clicks on unchanged static screens.
+    pub fn assess_click_drift(
+        &mut self,
+        src: &CapturedFrame,
+        target_norm: (f32, f32),
+        max_age_ms: u64,
+    ) -> Result<FrameDrift> {
+        let age_ms = self.last_sent_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(u64::MAX);
+        let (resized, encoded_size) = self.prepare_resized(src)?;
+        let hashes = tile_hashes(&resized, self.tile_size);
+        let (Some((prev_size, prev_fmt, prev)), total) = (&self.prev_hashes, hashes.len()) else {
+            return Ok(FrameDrift {
+                has_baseline: false,
+                age_ms,
+                global_dirty_pct: 100.0,
+                local_dirty_pct: 100.0,
+                stale: true,
+            });
+        };
+        if *prev_size != encoded_size || *prev_fmt != src.format || total == 0 {
+            return Ok(FrameDrift {
+                has_baseline: false,
+                age_ms,
+                global_dirty_pct: 100.0,
+                local_dirty_pct: 100.0,
+                stale: true,
+            });
+        }
+        let dirty = dirty_tiles(prev, &hashes);
+        let global_dirty_pct = (dirty.len() as f32 / total as f32) * 100.0;
+        let (ew, eh) = encoded_size;
+        let tx0 = (((target_norm.0 - DEFAULT_CLICK_DRIFT_HALF_NORM).clamp(0.0, 1000.0) * 0.001) * ew as f32).floor() as u32;
+        let ty0 = (((target_norm.1 - DEFAULT_CLICK_DRIFT_HALF_NORM).clamp(0.0, 1000.0) * 0.001) * eh as f32).floor() as u32;
+        let tx1 = (((target_norm.0 + DEFAULT_CLICK_DRIFT_HALF_NORM).clamp(0.0, 1000.0) * 0.001) * ew as f32).ceil() as u32;
+        let ty1 = (((target_norm.1 + DEFAULT_CLICK_DRIFT_HALF_NORM).clamp(0.0, 1000.0) * 0.001) * eh as f32).ceil() as u32;
+        let overlaps = |r: &TileRect| r.x < tx1 && r.x + r.w > tx0 && r.y < ty1 && r.y + r.h > ty0;
+        let local_total = hashes.iter().filter(|(r, _)| overlaps(r)).count();
+        let local_dirty = dirty.iter().filter(|r| overlaps(r)).count();
+        let local_dirty_pct = if local_total == 0 { 0.0 } else { (local_dirty as f32 / local_total as f32) * 100.0 };
+        let aged = age_ms >= max_age_ms;
+        let stale = local_dirty_pct >= CLICK_LOCAL_DIRTY_THRESHOLD_PCT
+            || global_dirty_pct >= CLICK_GLOBAL_DIRTY_THRESHOLD_PCT
+            || (aged && (local_dirty_pct > 0.0 || global_dirty_pct >= CLICK_AGED_GLOBAL_DIRTY_THRESHOLD_PCT));
+        Ok(FrameDrift { has_baseline: true, age_ms, global_dirty_pct, local_dirty_pct, stale })
+    }
+
+    /// Downscale `src` (`Rgb8` or `Rgba8`), run `diff::tile_hashes()` on the resized buffer,
+    /// and JPEG-encode if `force` is true or at least `min_dirty_tiles` changed since the last sent frame.
+    pub fn encode_if_dirty(&mut self, src: &CapturedFrame, force: bool) -> Result<Option<LiveFrame>> {
+        self.encode_with_overlay(src, force, None)
+    }
+
+    /// Like `encode_if_dirty()`, drawing `overlay` strictly AFTER `tile_hashes()` so grid lines
+    /// never inflate `dirty_count` and never mutate the caller's clean `CapturedFrame`.
+    pub fn encode_with_overlay(
+        &mut self,
+        src: &CapturedFrame,
+        force: bool,
+        overlay: Option<&crate::grid_overlay::GridOverlaySpec>,
+    ) -> Result<Option<LiveFrame>> {
+        let (resized, encoded_size) = self.prepare_resized(src)?;
+        let (ew, eh) = encoded_size;
+        let jpeg_ct = match src.format {
+            PixelFormat::Rgb8 => JpegColorType::Rgb,
+            PixelFormat::Rgba8 => JpegColorType::Rgba,
         };
 
         let hashes = tile_hashes(&resized, self.tile_size);
@@ -284,6 +368,7 @@ impl LiveFrameEncoder {
             .map_err(|e| VayuError::Runtime(format!("jpeg encode failed: {e}")))?;
 
         self.prev_hashes = Some((encoded_size, src.format, hashes));
+        self.last_sent_at = Some(Instant::now());
 
         Ok(Some(LiveFrame {
             logical_size: src.logical_size,
@@ -428,6 +513,31 @@ mod tests {
             assert!(!changed.forced);
             assert!(changed.dirty_count >= DEFAULT_MIN_DIRTY_TILES);
         }
+    }
+
+    #[test]
+    fn assess_click_drift_allows_static_and_blocks_changed_target() {
+        let mut enc = LiveFrameEncoder::default();
+        let mut f = synth_frame(640, 360, PixelFormat::Rgba8);
+
+        // No baseline -> stale so model must inspect fresh frame first.
+        let d0 = enc.assess_click_drift(&f, (500.0, 500.0), 900).unwrap();
+        assert!(d0.stale && !d0.has_baseline);
+
+        let _ = enc.encode_if_dirty(&f, true).unwrap().unwrap();
+        // Unchanged screen -> allowed immediately.
+        let d1 = enc.assess_click_drift(&f, (500.0, 500.0), 900).unwrap();
+        assert!(!d1.stale && d1.has_baseline && d1.local_dirty_pct == 0.0);
+
+        // Mutate far corner slightly -> target at center remains safe.
+        paint_rect(&mut f, 0, 0, 40, 40, [255, 0, 0]);
+        let d2 = enc.assess_click_drift(&f, (500.0, 500.0), 900).unwrap();
+        assert!(!d2.stale, "distant small change should not block click: {d2:?}");
+
+        // Mutate directly under click target -> blocked as stale!
+        paint_rect(&mut f, 290, 150, 80, 60, [0, 255, 128]);
+        let d3 = enc.assess_click_drift(&f, (500.0, 500.0), 900).unwrap();
+        assert!(d3.stale && d3.local_dirty_pct >= CLICK_LOCAL_DIRTY_THRESHOLD_PCT, "expected stale: {d3:?}");
     }
 
     #[test]

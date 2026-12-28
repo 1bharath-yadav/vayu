@@ -5,7 +5,7 @@ use crate::PlatformBackend;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 use vayu_core::env::has_binary;
 use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
@@ -428,6 +428,10 @@ impl AndroidBackend {
         Ok(format!("input keycombination {}", codes.join(" ")))
     }
 
+    pub fn is_unicode_text(text: &str) -> bool {
+        !text.is_ascii()
+    }
+
     pub fn build_type_cmds(text: &str) -> Vec<String> {
         let mut cmds = Vec::new();
         let lines: Vec<&str> = text.split('\n').collect();
@@ -442,6 +446,44 @@ impl AndroidBackend {
             }
         }
         cmds
+    }
+
+    fn set_termux_clipboard(text: &str) -> Result<()> {
+        let mut child = Command::new("termux-clipboard-set")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                VayuError::Unsupported(format!(
+                    "Unicode text requires termux-api (`termux-clipboard-set`): {e}. Alternatively use URL-encoded deep links or ADBKeyboard."
+                ))
+            })?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(text.as_bytes())?;
+        }
+        let status = child.wait()?;
+        if !status.success() {
+            return Err(VayuError::Runtime("termux-clipboard-set failed".into()));
+        }
+        Ok(())
+    }
+
+    fn paste_unicode_text(text: &str) -> Result<()> {
+        let prev = Command::new("termux-clipboard-get")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok());
+        Self::set_termux_clipboard(text)?;
+        Self::run_android_cmd("input keyevent 279")?;
+        if let Some(old) = prev {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let _ = Self::set_termux_clipboard(&old);
+        }
+        Ok(())
     }
 
 }
@@ -542,6 +584,9 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
+        if Self::is_unicode_text(text) {
+            return Self::paste_unicode_text(text);
+        }
         for cmd in Self::build_type_cmds(text) {
             Self::run_android_cmd(&cmd)?;
         }

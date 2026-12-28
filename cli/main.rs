@@ -64,6 +64,7 @@ use vayu_platform::default_backend;
 mod cli_args;
 mod cli_args_ext;
 mod cli_cmd_ops;
+mod live_tool_defs;
 mod live_tools;
 use cli_args::*;
 

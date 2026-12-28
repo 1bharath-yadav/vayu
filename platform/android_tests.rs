@@ -135,6 +135,14 @@
     }
 
     #[test]
+    fn detects_unicode_text_for_clipboard_paste() {
+        assert!(!AndroidBackend::is_unicode_text("hello world 123!"));
+        assert!(AndroidBackend::is_unicode_text("నమస్కారం అమ్మ"));
+        assert!(AndroidBackend::is_unicode_text("नमस्ते"));
+        assert!(AndroidBackend::is_unicode_text("ok 👍"));
+    }
+
+    #[test]
     fn parses_fast_ax_http_ok_body() {
         let ok = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n<hierarchy";
         assert_eq!(AndroidBackend::parse_http_ok_body(ok).as_deref(), Some("<hierarchy"));

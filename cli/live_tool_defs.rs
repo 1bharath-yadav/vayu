@@ -1,0 +1,206 @@
+//! Gemini Live tool declarations sent in `BidiGenerateContentSetup`.
+
+use serde_json::{Value, json};
+
+pub fn default_live_tools() -> Vec<(String, String, Value)> {
+    vec![
+        (
+            "point_at".into(),
+            "Highlight a normalized [0..1000] screen coordinate with a pulsing pointer.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "x": { "type": "NUMBER" },
+                    "y": { "type": "NUMBER" },
+                    "label": { "type": "STRING" },
+                    "ttl_ms": { "type": "INTEGER" }
+                },
+                "required": ["x", "y"]
+            }),
+        ),
+        (
+            "draw_annotation".into(),
+            "Draw box, circle, arrow, underline, text, or badge in normalized [0..1000] coords.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "kind": { "type": "STRING" },
+                    "x": { "type": "NUMBER" },
+                    "y": { "type": "NUMBER" },
+                    "w": { "type": "NUMBER" },
+                    "h": { "type": "NUMBER" },
+                    "label": { "type": "STRING" },
+                    "color": { "type": "STRING" },
+                    "id": { "type": "STRING" },
+                    "ttl_ms": { "type": "INTEGER" }
+                },
+                "required": ["kind", "x", "y"]
+            }),
+        ),
+        (
+            "clear_overlay".into(),
+            "Clear one annotation by id, or all annotations when id is omitted.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "id": { "type": "STRING" } }
+            }),
+        ),
+        (
+            "inspect_screen".into(),
+            "Capture and send a fresh full-display screenshot immediately.".into(),
+            json!({ "type": "OBJECT", "properties": {} }),
+        ),
+        (
+            "inspect_camera".into(),
+            "Capture and send a fresh camera/webcam frame (Linux V4L2/libcamera, Windows dshow, Android front/back). Pass optional device ('front'/'back'/'/dev/videoN') or enable:true/false.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "device": { "type": "STRING" },
+                    "enable": { "type": "BOOLEAN" }
+                }
+            }),
+        ),
+        (
+            "zoom_region".into(),
+            "Crop a native-resolution patch of a y-first [ymin, xmin, ymax, xmax] [0..1000] region with full-screen [0..1000] coordinate rulers burned onto the borders. Read click coordinates directly from the labels.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "ymin": { "type": "NUMBER" },
+                    "xmin": { "type": "NUMBER" },
+                    "ymax": { "type": "NUMBER" },
+                    "xmax": { "type": "NUMBER" }
+                },
+                "required": ["ymin", "xmin", "ymax", "xmax"]
+            }),
+        ),
+        (
+            "click_text".into(),
+            "Preferred click tool for ANY visible button, tab, menu, toggle, or label. Snaps via local AX/OCR exact-match to pixel center at any scale. If ambiguous:true is returned with candidates, re-call with near_y/near_x in [0..1000] to pick the exact one.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "label": { "type": "STRING" },
+                    "near_y": { "type": "NUMBER" },
+                    "near_x": { "type": "NUMBER" },
+                    "button": { "type": "STRING" }
+                },
+                "required": ["label"]
+            }),
+        ),
+        (
+            "delegate_task".into(),
+            "Offload a multi-step coding/build/file task asynchronously to an agent CLI.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "prompt": { "type": "STRING" },
+                    "agent": { "type": "STRING" }
+                },
+                "required": ["prompt"]
+            }),
+        ),
+        (
+            "click".into(),
+            "Click a target using y-first [0..1000] full-screen coordinates (prefer ymin/xmin/ymax/xmax box center for small icons, or y/x). Verifies screen freshness before clicking; if stale_frame:true is returned, inspect the attached fresh frame and retry.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "y": { "type": "NUMBER" },
+                    "x": { "type": "NUMBER" },
+                    "ymin": { "type": "NUMBER" },
+                    "xmin": { "type": "NUMBER" },
+                    "ymax": { "type": "NUMBER" },
+                    "xmax": { "type": "NUMBER" },
+                    "button": { "type": "STRING" }
+                }
+            }),
+        ),
+        (
+            "drag".into(),
+            "Drag or swipe from (y1, x1) to (y2, x2) in [0..1000] full-screen coordinates (for app drawers, sliders, rearranging icons, notification shade, or canvas drags; safety-gated).".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "y1": { "type": "NUMBER" },
+                    "x1": { "type": "NUMBER" },
+                    "y2": { "type": "NUMBER" },
+                    "x2": { "type": "NUMBER" }
+                },
+                "required": ["y1", "x1", "y2", "x2"]
+            }),
+        ),
+        (
+            "type_text".into(),
+            "Type literal text into the focused field (safety-gated). On Android, non-ASCII text (Telugu, Hindi, emojis) auto-pastes via termux-clipboard-set + KEYCODE_PASTE.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "text": { "type": "STRING" } },
+                "required": ["text"]
+            }),
+        ),
+        (
+            "press_key".into(),
+            "Press a single key or shortcut chord (e.g. home, back, recents, Enter, ctrl+l; safety-gated).".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "key": { "type": "STRING" } },
+                "required": ["key"]
+            }),
+        ),
+        (
+            "scroll".into(),
+            "Scroll at y-first [0..1000] full-screen coordinates (safety-gated).".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "y": { "type": "NUMBER" },
+                    "x": { "type": "NUMBER" },
+                    "dx": { "type": "INTEGER" },
+                    "dy": { "type": "INTEGER" }
+                },
+                "required": ["dy"]
+            }),
+        ),
+        (
+            "open_app".into(),
+            "Focus a running app, launch an app by name (e.g. 'chrome'), or open an http(s):// / mailto: URL. Waits up to 1.5s for focus and returns updated open windows.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ),
+        (
+            "focus_window".into(),
+            "List open windows when target is omitted/'list', or fuzzy-focus a matching window and return updated window list.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } }
+            }),
+        ),
+        (
+            "switch_workspace".into(),
+            "Switch to a workspace/desktop by number or name and return updated open windows.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ),
+        (
+            "run_command".into(),
+            "Run a bash/PowerShell/Termux command. Simple read-only argv commands execute immediately (secret-scrubbed, 2000-char cap, 15s timeout); mutating or chained commands ask user confirmation.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "cmd": { "type": "STRING" },
+                    "cwd": { "type": "STRING" },
+                    "timeout_sec": { "type": "INTEGER" }
+                },
+                "required": ["cmd"]
+            }),
+        ),
+    ]
+}

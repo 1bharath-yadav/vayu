@@ -305,6 +305,8 @@ pub fn is_safe_readonly_argv(argv: &[String]) -> bool {
             let sub = args.first().map(String::as_str).unwrap_or("");
             matches!(sub, "status" | "windows" | "observe")
         }
+        "termux-battery-status" | "termux-wifi-connectioninfo" => args.is_empty(),
+        "termux-volume" => args.is_empty(),
         _ => false,
     }
 }
