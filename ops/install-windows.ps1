@@ -5,6 +5,8 @@ param(
     [switch]$Check,
     [switch]$Update,
     [string]$Version = "",
+    [ValidateSet("auto", "mise", "zip")]
+    [string]$Method = "auto",
     [string]$Prefix = (Join-Path $env:LOCALAPPDATA "Programs\vayu"),
     [switch]$NoPath,
     [switch]$NoService
@@ -68,6 +70,40 @@ function Start-VayuDaemon {
     }
 }
 
+function Install-ViaMise {
+    $MiseCmd = Get-Command mise -ErrorAction SilentlyContinue
+    if (-not $MiseCmd) {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id jdx.mise -e --accept-source-agreements --accept-package-agreements | Out-Null
+        } elseif (Get-Command scoop -ErrorAction SilentlyContinue) {
+            scoop install mise | Out-Null
+        }
+        $MiseCmd = Get-Command mise -ErrorAction SilentlyContinue
+    }
+    if (-not $MiseCmd) { return $false }
+    try {
+        $ProfPath = $PROFILE.CurrentUserAllHosts
+        $ProfDir = Split-Path -Parent $ProfPath
+        if (-not (Test-Path $ProfDir)) { New-Item -ItemType Directory -Force -Path $ProfDir | Out-Null }
+    $MiseShims = Join-Path $env:USERPROFILE ".local\share\mise\shims"
+    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if (-not $UserPath) { $UserPath = "" }
+    $Parts = $UserPath -split ';' | Where-Object { $_ -ne "" }
+    if ($Parts -notcontains $MiseShims) {
+        [Environment]::SetEnvironmentVariable("Path", (($Parts + $MiseShims) -join ';'), "User")
+        $env:PATH = "$MiseShims;$env:PATH"
+    }
+    $Hook = "(&mise activate pwsh) | Out-String | Invoke-Expression"
+    if (-not (Test-Path $ProfPath) -or -not (Select-String -Path $ProfPath -SimpleMatch "mise activate pwsh" -Quiet)) {
+        Add-Content -Path $ProfPath -Value "`n$Hook"
+    }
+    } catch { }
+    $SpecVer = if ($Version) { $Version -replace '^v', '' } else { "latest" }
+    $env:MISE_USE_VERSIONS_HOST = "0"
+    & $MiseCmd.Source use -g "github:${Repo}[asset_pattern=vayu-*-${Target}.zip,bin=vayu.exe]@${SpecVer}"
+    return ($LASTEXITCODE -eq 0)
+}
+
 $DestExe = Join-Path $Prefix "vayu.exe"
 if ($Cur -eq $Ver -and -not $Update) {
     Write-Output "vayu $Ver is already installed (use -Update to reinstall)."
@@ -75,6 +111,15 @@ if ($Cur -eq $Ver -and -not $Update) {
     exit 0
 }
 
+$InstalledWithMise = $false
+if ($Method -eq "mise" -or $Method -eq "auto") {
+    $InstalledWithMise = Install-ViaMise
+    if (-not $InstalledWithMise -and $Method -eq "mise") {
+        throw "mise installation failed (pass -Method zip to fall back)."
+    }
+}
+
+if (-not $InstalledWithMise) {
 $Asset = "vayu-$Ver-$Target.zip"
 $Base = "https://github.com/$Repo/releases/download/v$Ver"
 $Work = Join-Path ([System.IO.Path]::GetTempPath()) ("vayu-install-" + [guid]::NewGuid().ToString("N"))
@@ -139,6 +184,7 @@ try {
 } finally {
     Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
 }
+}
 
 try {
     $RawBase = "https://raw.githubusercontent.com/$Repo/main"
@@ -155,8 +201,10 @@ try {
     # Non-fatal when offline or before skills are pushed to main.
 }
 
-Start-VayuDaemon -ExePath $DestExe
+$ActiveExe = if (Test-Path $DestExe) { $DestExe } else { (Get-Command vayu -ErrorAction SilentlyContinue).Source }
+if ($ActiveExe) { Start-VayuDaemon -ExePath $ActiveExe }
 
 Write-Output "status: ok"
 Write-Output "vayu: $(Get-InstalledVersion)"
+Write-Output "next: mise upgrade         # update vayu in place later (no need to re-run this script)"
 Write-Output "next: vayu setup --models"

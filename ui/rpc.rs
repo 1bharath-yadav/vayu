@@ -72,6 +72,7 @@ pub enum RpcCmd {
     GetAppConfig,
     SaveAppConfig(Value),
     SetAutostart(bool),
+    SelfUpdate,
     ExportDiagnostics,
     GetArtifactStorage,
     CleanArtifactStorage,

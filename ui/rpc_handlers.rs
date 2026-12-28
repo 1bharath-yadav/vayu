@@ -572,6 +572,15 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Autostart error: {e}"))); }
             }
         }
+        RpcCmd::SelfUpdate => {
+            match rpc_call(ep, tok, "self_update", json!({})) {
+                Ok(r) => {
+                    if let Some(j) = r.get("job") { let _ = ev_tx.send(UiEvent::JobUpdate(parse_job(j))); }
+                    let _ = ev_tx.send(UiEvent::Toast("Running mise upgrade…".into()));
+                }
+                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Update: {e}"))); }
+            }
+        }
         RpcCmd::ExportDiagnostics => {
             match rpc_call(ep, tok, "export_config", json!({})) {
                 Ok(r) => {

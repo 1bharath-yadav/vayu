@@ -299,10 +299,17 @@ impl DesktopState {
                     });
                     let was_catalog = prev_running.is_some_and(|p| p.artifact_id == "catalog");
                     let was_auth = prev_running.is_some_and(|p| p.artifact_id == "agent_auth");
-                    if (was_catalog || was_auth) && j.status != "running" {
-                        self.send_rpc(RpcCmd::GetCatalog);
+                    let was_update = prev_running.is_some_and(|p| p.artifact_id == "self_update");
+                    if (was_catalog || was_auth || was_update) && j.status != "running" {
+                        if was_update {
+                            self.send_rpc(RpcCmd::GetSystemInfo);
+                        } else {
+                            self.send_rpc(RpcCmd::GetCatalog);
+                        }
                         if j.status == "done" {
-                            let msg = if was_auth {
+                            let msg = if was_update {
+                                "Updated vayu via mise".to_string()
+                            } else if was_auth {
                                 format!("Signed in to {}", j.action_id)
                             } else {
                                 format!("Installed {}", j.label.trim_start_matches("Install "))
@@ -310,7 +317,7 @@ impl DesktopState {
                             self.show_toast(msg);
                         } else {
                             let tail = j.logs.last().map(String::as_str).unwrap_or(j.status_line.as_str());
-                            let kind = if was_auth { "Sign-in" } else { "Install" };
+                            let kind = if was_update { "Update" } else if was_auth { "Sign-in" } else { "Install" };
                             self.show_toast(format!("{kind} failed: {tail}"));
                         }
                     }

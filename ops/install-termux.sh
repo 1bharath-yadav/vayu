@@ -29,7 +29,7 @@ Options:
   --method <auto|mise|tarball>
                            Install method (default: auto = mise, fallback tarball)
   --bin-dir <dir>          Install dir for tarball fallback (default: ~/.local/bin)
-  --no-deps                Skip automatic `pkg install` checks (curl, tar, tesseract, uv, mise)
+  --no-deps                Skip automatic `pkg install` checks (core CLI tools, tesseract, uv, mise)
   --with-api               Also install `termux-api` package (idempotent)
   --no-service             Skip installing/configuring `termux-services` (runit) daemon service
   -h, --help               Show this help
@@ -105,13 +105,37 @@ clear_mise_cache() {
   rm -rf "$HOME/.cache/mise/github-${REPO//\//-}" "$HOME/.cache/mise/github"/*vayu* 2>/dev/null || true
 }
 
+ensure_mise_activated() {
+  local mise_cmd="mise"
+  [[ -x "${HOME}/.local/bin/mise" ]] && mise_cmd="${HOME}/.local/bin/mise"
+  local rc hook
+  for rc in "${HOME}/.bashrc" "${HOME}/.profile"; do
+    touch "$rc"
+    hook="eval \"\$(${mise_cmd} activate bash)\""
+    if ! grep -qF "mise activate bash" "$rc" 2>/dev/null; then
+      printf '\n# Activated by Vayu installer for `mise upgrade`\n%s\n' "$hook" >> "$rc"
+    fi
+  done
+  local zrc="${ZDOTDIR:-$HOME}/.zshrc"
+  if [[ -f "$zrc" ]] && ! grep -qF "mise activate zsh" "$zrc" 2>/dev/null; then
+    printf '\n# Activated by Vayu installer for `mise upgrade`\neval "$(%s activate zsh)"\n' "$mise_cmd" >> "$zrc"
+  fi
+  local frc="${HOME}/.config/fish/config.fish"
+  if [[ -f "$frc" ]] && ! grep -qF "mise activate fish" "$frc" 2>/dev/null; then
+    printf '\n# Activated by Vayu installer for `mise upgrade`\n%s activate fish | source\n' "$mise_cmd" >> "$frc"
+  fi
+}
+
 install_via_mise() {
   if ! command -v mise >/dev/null 2>&1; then
     [[ "$INSTALL_DEPS" -eq 1 ]] && command -v pkg >/dev/null 2>&1 || return 1
     pkg install -y mise
   fi
+  ensure_mise_activated
   clear_mise_cache
-  MISE_USE_VERSIONS_HOST=0 mise use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${VER}"
+  local spec_ver="${REQ_VER#v}"
+  [[ -n "$spec_ver" ]] || spec_ver="latest"
+  MISE_USE_VERSIONS_HOST=0 mise use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${spec_ver}"
 }
 
 WORK_DIR=""
@@ -146,19 +170,35 @@ install_via_tarball() {
 }
 
 ensure_path() {
-  local line="export PATH=\"${BIN_DIR}:\$PATH\""
-  local rc
-  export PATH="${BIN_DIR}:${PATH}"
+  local mise_shims="${HOME}/.local/share/mise/shims"
+  local dir rc marker line
+  for dir in "$BIN_DIR" "$mise_shims"; do
+    case ":${PATH}:" in
+      *":${dir}:"*) ;;
+      *) export PATH="${dir}:${PATH}" ;;
+    esac
+  done
+
+  marker="# vayu-paths"
+  line="case \":\$PATH:\" in *\":${BIN_DIR}:\"*) ;; *) export PATH=\"${BIN_DIR}:\$PATH\" ;; esac; case \":\$PATH:\" in *\":${mise_shims}:\"*) ;; *) export PATH=\"${mise_shims}:\$PATH\" ;; esac ${marker}"
   for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${HOME}/.zshrc"; do
     if [[ "$rc" == "${HOME}/.zshrc" && ! -f "$rc" ]]; then
       continue
     fi
     touch "$rc"
-    if ! grep -Fq "${BIN_DIR}" "$rc" 2>/dev/null; then
+    if grep -Fq "$marker" "$rc" 2>/dev/null; then
+      continue
+    fi
+    if ! grep -Fq "$mise_shims" "$rc" 2>/dev/null || ! grep -Fq "$BIN_DIR" "$rc" 2>/dev/null; then
       printf '\n%s\n' "$line" >> "$rc"
-      echo "path: added ${BIN_DIR} to ${rc}"
+      echo "path: added ${BIN_DIR} and ${mise_shims} to ${rc}"
     fi
   done
+  local frc="${HOME}/.config/fish/config.fish"
+  if [[ -f "$frc" ]] && ! grep -Fq "$mise_shims" "$frc" 2>/dev/null; then
+    printf '\nfish_add_path -g "%s" "%s" # vayu-paths\n' "$BIN_DIR" "$mise_shims" >> "$frc"
+    echo "path: added ${BIN_DIR} and ${mise_shims} to ${frc}"
+  fi
 }
 
 install_core_deps() {
@@ -167,14 +207,44 @@ install_core_deps() {
     echo "hint: Termux 'pkg' not found; skipped dependency installs." >&2
     return 0
   fi
-  for tool in curl tar tesseract; do
-    command -v "$tool" >/dev/null 2>&1 || pkg install -y "$tool"
+  export DEBIAN_FRONTEND=noninteractive
+  local pkgs=()
+  local pair bin pkg_name
+  for pair in \
+    "which:which" \
+    "curl:curl" \
+    "wget:wget" \
+    "git:git" \
+    "rg:ripgrep" \
+    "fd:fd" \
+    "jq:jq" \
+    "tree:tree" \
+    "tar:tar" \
+    "unzip:unzip" \
+    "zip:zip" \
+    "ssh:openssh" \
+    "tmux:tmux" \
+    "termux-reload-settings:termux-tools" \
+    "adb:android-tools" \
+    "ffmpeg:ffmpeg" \
+    "tesseract:tesseract"; do
+    bin="${pair%%:*}"
+    pkg_name="${pair##*:}"
+    command -v "$bin" >/dev/null 2>&1 || pkgs+=("$pkg_name")
   done
+  if [[ ${#pkgs[@]} -gt 0 ]]; then
+    echo "deps: installing ${pkgs[*]}"
+    pkg update -y >/dev/null 2>&1 || true
+    pkg install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" "${pkgs[@]}"
+  fi
   if ! command -v uv >/dev/null 2>&1; then
     if ! pkg install -y uv >/dev/null 2>&1; then
       command -v pip >/dev/null 2>&1 || pkg install -y python
       pip install --prefer-binary uv || echo "hint: uv install failed; install manually" >&2
     fi
+  fi
+  if command -v uv >/dev/null 2>&1 && ! command -v yt-dlp >/dev/null 2>&1; then
+    uv tool install yt-dlp || echo "hint: yt-dlp install failed; run 'uv tool install yt-dlp' manually" >&2
   fi
   if [[ "$WITH_API" -eq 1 ]] && ! command -v termux-clipboard-set >/dev/null 2>&1; then
     pkg install -y termux-api
@@ -201,14 +271,22 @@ else
   esac
 fi
 
-# Enable Termux external app execution automatically so the Vayu Android app can run installs directly.
+# Ensure mise shims & activation even when vayu was already installed on an earlier run.
+command -v mise >/dev/null 2>&1 && ensure_mise_activated || true
+
+# Enable Termux external app execution cleanly (replaces false/commented entries without duplicates).
 TERMUX_PROP="${HOME}/.termux/termux.properties"
 if [[ -n "${TERMUX_VERSION:-}" ]] || [[ "$(uname -o 2>/dev/null || true)" == "Android" ]]; then
   mkdir -p "${HOME}/.termux"
-  if ! grep -qE '^allow-external-apps[[:space:]]*=[[:space:]]*true' "$TERMUX_PROP" 2>/dev/null; then
+  if grep -qE '^#?[[:space:]]*allow-external-apps[[:space:]]*=' "$TERMUX_PROP" 2>/dev/null; then
+    sed -i -E 's/^#?[[:space:]]*allow-external-apps[[:space:]]*=.*/allow-external-apps=true/' "$TERMUX_PROP"
+  else
     echo 'allow-external-apps=true' >> "$TERMUX_PROP"
-    command -v termux-reload-settings >/dev/null 2>&1 && termux-reload-settings || true
   fi
+  if ! grep -qE '^bell-character[[:space:]]*=' "$TERMUX_PROP" 2>/dev/null; then
+    echo 'bell-character=ignore' >> "$TERMUX_PROP"
+  fi
+  command -v termux-reload-settings >/dev/null 2>&1 && termux-reload-settings || true
 fi
 
 install_platform_skills() {
@@ -290,6 +368,7 @@ setup_runit_service
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"
 echo "vayu: ${FINAL}"
+echo "next: mise upgrade         # update vayu in place later (no need to re-run this script)"
 echo "next: sv status vayu       # check runit service (requires new Termux session or runsvdir)"
-echo "next: vayu observe --raw   # requires Self-ADB (Vayu Device tab) or Shizuku rish"
+echo "next: vayu observe --raw   # requires Self-ADB (Setup -> Perception) or Shizuku rish"
 echo "next: vayu setup --models  # inspect perception & voice adapter readiness"

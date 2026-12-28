@@ -139,10 +139,63 @@ install_via_deb() {
   fi
 }
 
+ensure_mise_installed() {
+  if command -v mise >/dev/null 2>&1 || [[ -x "${HOME}/.local/bin/mise" ]]; then
+    return 0
+  fi
+  if command -v pacman >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
+    pacman -S --needed --noconfirm mise && return 0
+  fi
+  curl -fsSL https://mise.run | sh
+}
+
+ensure_mise_activated() {
+  local mise_cmd="mise"
+  [[ -x "${HOME}/.local/bin/mise" ]] && mise_cmd="${HOME}/.local/bin/mise"
+  local mise_shims="${HOME}/.local/share/mise/shims"
+  local dir rc marker line
+  for dir in "$BIN_DIR" "$mise_shims"; do
+    case ":${PATH}:" in
+      *":${dir}:"*) ;;
+      *) export PATH="${dir}:${PATH}" ;;
+    esac
+  done
+  marker="# vayu-paths"
+  line="case \":\$PATH:\" in *\":${BIN_DIR}:\"*) ;; *) export PATH=\"${BIN_DIR}:\$PATH\" ;; esac; case \":\$PATH:\" in *\":${mise_shims}:\"*) ;; *) export PATH=\"${mise_shims}:\$PATH\" ;; esac ${marker}"
+  for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${ZDOTDIR:-$HOME}/.zshrc"; do
+    [[ -f "$rc" ]] || continue
+    if ! grep -Fq "$marker" "$rc" 2>/dev/null && ! grep -Fq "$mise_shims" "$rc" 2>/dev/null; then
+      printf '\n%s\n' "$line" >> "$rc"
+    fi
+  done
+  if [[ -f "${HOME}/.bashrc" ]] && ! grep -qF "mise activate bash" "${HOME}/.bashrc" 2>/dev/null; then
+    printf '\n# Activated by Vayu installer for `mise upgrade`\neval "$(%s activate bash)"\n' "$mise_cmd" >> "${HOME}/.bashrc"
+  fi
+  local zrc="${ZDOTDIR:-$HOME}/.zshrc"
+  if [[ -f "$zrc" ]] && ! grep -qF "mise activate zsh" "$zrc" 2>/dev/null; then
+    printf '\n# Activated by Vayu installer for `mise upgrade`\neval "$(%s activate zsh)"\n' "$mise_cmd" >> "$zrc"
+  fi
+  local frc="${HOME}/.config/fish/config.fish"
+  if [[ -f "$frc" ]]; then
+    if ! grep -Fq "$mise_shims" "$frc" 2>/dev/null; then
+      printf '\nfish_add_path -g "%s" "%s" # vayu-paths\n' "$BIN_DIR" "$mise_shims" >> "$frc"
+    fi
+    if ! grep -qF "mise activate fish" "$frc" 2>/dev/null; then
+      printf '\n# Activated by Vayu installer for `mise upgrade`\n%s activate fish | source\n' "$mise_cmd" >> "$frc"
+    fi
+  fi
+}
+
 install_via_mise() {
-  command -v mise >/dev/null 2>&1 || { echo "error: mise not found (use --method tarball)" >&2; exit 1; }
+  ensure_mise_installed || return 1
+  local mise_bin
+  mise_bin="$(command -v mise 2>/dev/null || echo "${HOME}/.local/bin/mise")"
+  [[ -x "$mise_bin" ]] || return 1
+  ensure_mise_activated
   rm -rf "$HOME/.cache/mise/github-${REPO//\//-}" "$HOME/.cache/mise/github"/*vayu* 2>/dev/null || true
-  MISE_USE_VERSIONS_HOST=0 mise use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${VER}"
+  local spec_ver="${REQ_VER#v}"
+  [[ -n "$spec_ver" ]] || spec_ver="latest"
+  MISE_USE_VERSIONS_HOST=0 "$mise_bin" use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${spec_ver}"
 }
 
 VER="${REQ_VER#v}"
@@ -231,17 +284,20 @@ if [[ "$METHOD" == "auto" ]]; then
     echo "Update via AUR/pacman, or pass --method tarball to install into ${BIN_DIR}."
     install_platform_skills
     exit 0
-  elif [[ "$EXISTING_PATH" == *"/.local/share/mise/"* ]]; then
-    METHOD="mise"
   else
-    METHOD="tarball"
+    METHOD="mise"
   fi
 fi
 
 case "$METHOD" in
   tarball) install_via_tarball ;;
   deb)     install_via_deb ;;
-  mise)    install_via_mise ;;
+  mise)
+    if ! install_via_mise; then
+      echo "mise unavailable or failed; falling back to verified GitHub tarball..."
+      install_via_tarball
+    fi
+    ;;
 esac
 
 install_platform_skills
@@ -250,4 +306,5 @@ start_user_service
 FINAL="$(installed_version || echo "$VER")"
 echo "status: ok"
 echo "vayu: ${FINAL}"
+echo "next: mise upgrade         # update vayu in place later (no need to re-run this script)"
 echo "next: vayu setup --models"

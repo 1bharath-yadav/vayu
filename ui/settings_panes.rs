@@ -577,5 +577,95 @@ pub(super) fn render_about(s: &DesktopState) -> El {
                 ),
             ])),
         )
+        .child(render_updates_section(s, os, arch))
+}
+
+fn copy_cmd_btn(key: &'static str, cmd: String) -> El {
+    secondary_pill(key, "Copy", text_col()).on_press(move |st: &mut DesktopState| {
+        #[cfg(target_os = "android")]
+        {
+            let pay = serde_json::json!({ "text": cmd }).to_string();
+            let _ = crate::android_jni::dispatch_android_cmd("copy_text", &pay);
+        }
+        st.show_toast(format!("Copied: {cmd}"));
+    })
+}
+
+fn render_updates_section(s: &DesktopState, os: &str, arch: &str) -> El {
+    let (target, ext, bin, script_cmd) = match (os, arch) {
+        ("android", _) => (
+            "aarch64-linux-android",
+            "tar.gz",
+            "vayu",
+            "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash",
+        ),
+        ("windows", "aarch64") => (
+            "aarch64-pc-windows-msvc",
+            "zip",
+            "vayu.exe",
+            "irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex",
+        ),
+        ("windows", _) => (
+            "x86_64-pc-windows-msvc",
+            "zip",
+            "vayu.exe",
+            "irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex",
+        ),
+        (_, "aarch64") => (
+            "aarch64-unknown-linux-gnu",
+            "tar.gz",
+            "vayu",
+            "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash",
+        ),
+        _ => (
+            "x86_64-unknown-linux-gnu",
+            "tar.gz",
+            "vayu",
+            "curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash",
+        ),
+    };
+    let mise_upgrade = "mise upgrade github:1bharath-yadav/vayu".to_string();
+    let mise_use = format!(
+        "mise use -g \"github:1bharath-yadav/vayu[asset_pattern=vayu-*-{target}.{ext},bin={bin}]@latest\""
+    );
+    let busy = s.active_job.as_ref().is_some_and(|j| {
+        j.artifact_id == "self_update" && j.status == "running"
+    });
+    let update_act = if busy {
+        status_badge("Updating…", accent(), tone_warn())
+    } else {
+        row().gap(6.0).center_y()
+            .child(copy_cmd_btn("about-copy-up", mise_upgrade.clone()))
+            .child(
+                primary_pill("about-update-now", "Update")
+                    .on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::SelfUpdate)),
+            )
+    };
+    col().w_full().child(group_heading("Updates")).child(settings_group(vec![
+        settings_row(
+            None,
+            None,
+            "Upgrade via mise",
+            mise_upgrade,
+            muted(),
+            update_act,
+        ),
+        settings_row(
+            None,
+            None,
+            "Add to mise.toml",
+            mise_use.clone(),
+            muted(),
+            copy_cmd_btn("about-copy-mise-use", mise_use),
+        ),
+        settings_row(
+            None,
+            None,
+            "Install script",
+            script_cmd,
+            muted(),
+            copy_cmd_btn("about-copy-script", script_cmd.to_string()),
+        ),
+    ]))
 }
 

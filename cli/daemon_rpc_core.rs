@@ -210,6 +210,31 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
             }
         }
+        "self_update" => {
+            if !vayu_core::env::has_binary("mise") {
+                return Some(RpcResponse::err(
+                    &req.id,
+                    "not_found",
+                    "mise not found — copy the `mise use -g` or install script command below",
+                    None,
+                ));
+            }
+            let jid = state.jobs.next_id();
+            match state.jobs.start(
+                jid,
+                "self_update".into(),
+                "vayu".into(),
+                "Update vayu via mise".into(),
+                "mise".into(),
+                vec!["upgrade".into(), "github:1bharath-yadav/vayu".into()],
+                "lines".into(),
+                String::new(),
+                None,
+            ) {
+                Ok(job) => RpcResponse::ok(&req.id, json!({ "job": job })),
+                Err(e) => RpcResponse::err(&req.id, e.code(), e.to_string(), None),
+            }
+        }
         "list_projects" => {
             let rows = crate::sessions::list_project_summaries();
             RpcResponse::ok(&req.id, json!({ "projects": rows, "count": rows.len() }))
