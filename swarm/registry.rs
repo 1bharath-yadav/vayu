@@ -70,7 +70,9 @@ pub struct WorkerRecord {
 }
 
 fn default_worktree_tool() -> String {
-    "git".to_string()
+    // Empty marks a pre-field record so removal can use the legacy auto-detection
+    // behavior instead of guessing which tool created an existing worktree.
+    String::new()
 }
 
 impl WorkerRecord {
@@ -386,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn old_worker_record_defaults_to_git_worktree_tool() {
+    fn old_worker_record_marks_worktree_tool_unknown() {
         let old = serde_json::json!({
             "id":"w1", "agent":"omp", "repo":"/repo", "worktree":"/repo-wt",
             "branch":"vayu/w1", "backend":"tmux", "target":"%1", "status":"running",
@@ -394,7 +396,7 @@ mod tests {
             "last_transition":1
         });
         let record: WorkerRecord = serde_json::from_value(old).unwrap();
-        assert_eq!(record.worktree_tool, "git");
+        assert!(record.worktree_tool.is_empty());
     }
 
     #[test]
