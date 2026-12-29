@@ -1,6 +1,6 @@
 //! Firstmate-inspired atomic JSON worker registry (`<state_dir>/swarm.json`).
 
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -52,6 +52,10 @@ pub struct WorkerRecord {
     pub agent: String,
     pub repo: String,
     pub worktree: String,
+    /// Tool that created this worktree (`git` or `treehouse`), persisted so removal
+    /// continues through the matching backend even if repository config changes.
+    #[serde(default = "default_worktree_tool")]
+    pub worktree_tool: String,
     pub branch: String,
     pub backend: String,
     pub target: String,
@@ -65,6 +69,12 @@ pub struct WorkerRecord {
     pub stalled: bool,
 }
 
+fn default_worktree_tool() -> String {
+    // Empty marks a pre-field record so removal can use the legacy auto-detection
+    // behavior instead of guessing which tool created an existing worktree.
+    String::new()
+}
+
 impl WorkerRecord {
     /// Creates a new running worker record initialized at timestamp `now`.
     #[allow(clippy::too_many_arguments)]
@@ -76,7 +86,8 @@ impl WorkerRecord {
         let initial = "running".to_string();
         Self {
             id: id.into(), agent: agent.into(), repo: repo.into(),
-            worktree: worktree.into(), branch: branch.into(), backend: backend.into(),
+            worktree: worktree.into(), worktree_tool: default_worktree_tool(),
+            branch: branch.into(), backend: backend.into(),
             target: target.into(), status: initial.clone(), task: task.into(),
             started_at: now, last_status: initial, status_since: now,
             last_transition: now, stalled: false,
@@ -89,6 +100,9 @@ impl WorkerRecord {
 pub struct SwarmRegistry {
     path: PathBuf,
     workers: Vec<WorkerRecord>,
+    /// Snapshot this instance was loaded from. `save` uses it to rebase local edits
+    /// onto the latest on-disk state while holding the inter-process lock.
+    baseline: Vec<WorkerRecord>,
 }
 
 impl SwarmRegistry {
@@ -100,20 +114,12 @@ impl SwarmRegistry {
     /// Loads a registry from `path`; returns an empty registry if the file does not exist.
     pub fn load(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
-        if !path.exists() {
-            return Ok(Self {
-                path,
-                workers: Vec::new(),
-            });
-        }
-        let raw = fs::read_to_string(&path)?;
-        let trimmed = raw.trim();
-        let workers = if trimmed.is_empty() {
-            Vec::new()
-        } else {
-            serde_json::from_str::<Vec<WorkerRecord>>(trimmed)?
-        };
-        Ok(Self { path, workers })
+        let workers = read_workers(&path)?;
+        Ok(Self {
+            path,
+            baseline: workers.clone(),
+            workers,
+        })
     }
 
     /// Loads the registry from `<state_dir>/swarm.json`.
@@ -126,13 +132,30 @@ impl SwarmRegistry {
         &self.path
     }
 
-    /// Persists the registry atomically (sibling temp file + sync + rename).
-    pub fn save(&self) -> Result<()> {
+    /// Persists local changes atomically and merges independent concurrent updates.
+    ///
+    /// The lock is held from the latest disk reload through the replacement rename.
+    /// Edits are computed against the snapshot loaded by this instance, then applied
+    /// to the latest file so two stale registries updating different workers cannot
+    /// overwrite each other's records.
+    pub fn save(&mut self) -> Result<()> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
         }
+
+        let lock_path = lock_path(&self.path);
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        lock_file.lock()?;
+
+        let mut latest = read_workers(&self.path)?;
+        merge_local_changes(&self.baseline, &self.workers, &mut latest);
 
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let file_name = self
@@ -143,13 +166,16 @@ impl SwarmRegistry {
         let tmp_name = format!(".{file_name}.{}.{seq}.tmp", std::process::id());
         let tmp_path = self.path.with_file_name(tmp_name);
 
-        let payload = serde_json::to_vec_pretty(&self.workers)?;
+        let payload = serde_json::to_vec_pretty(&latest)?;
         let write_result = (|| -> std::io::Result<()> {
-            let mut file = File::create(&tmp_path)?;
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
             }
             file.write_all(&payload)?;
             file.write_all(b"\n")?;
@@ -162,6 +188,9 @@ impl SwarmRegistry {
             let _ = fs::remove_file(&tmp_path);
             return Err(VayuError::Io(err));
         }
+
+        self.workers.clone_from(&latest);
+        self.baseline.clone_from(&latest);
         Ok(())
     }
 
@@ -232,6 +261,59 @@ impl SwarmRegistry {
     }
 }
 
+fn lock_path(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("swarm.json");
+    path.with_file_name(format!(".{file_name}.lock"))
+}
+
+fn read_workers(path: &Path) -> Result<Vec<WorkerRecord>> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(VayuError::Io(err)),
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        Ok(Vec::new())
+    } else {
+        Ok(serde_json::from_str::<Vec<WorkerRecord>>(trimmed)?)
+    }
+}
+
+fn merge_local_changes(
+    baseline: &[WorkerRecord],
+    local: &[WorkerRecord],
+    latest: &mut Vec<WorkerRecord>,
+) {
+    // A deletion made by this instance is an explicit local change. Apply it even
+    // when another writer changed the same record after this instance was loaded.
+    for old in baseline {
+        if !local.iter().any(|worker| worker.id == old.id) {
+            latest.retain(|worker| worker.id != old.id);
+        }
+    }
+
+    // Only records changed or added by this instance are written. Unchanged stale
+    // records leave any newer concurrent value from `latest` intact.
+    for worker in local {
+        let unchanged = baseline
+            .iter()
+            .find(|old| old.id == worker.id)
+            .is_some_and(|old| old == worker);
+        if unchanged {
+            continue;
+        }
+        if let Some(current) = latest.iter_mut().find(|current| current.id == worker.id) {
+            *current = worker.clone();
+        } else {
+            latest.push(worker.clone());
+        }
+    }
+}
+
 fn compute_stalled(status: &str, status_since: u64, now: u64, stall_sec: u64) -> bool {
     stall_sec > 0 && !is_terminal_status(status) && now.saturating_sub(status_since) >= stall_sec
 }
@@ -289,16 +371,72 @@ mod tests {
         reg.upsert(sample_worker("w1", 100)).unwrap();
         reg.save().unwrap();
 
-        let entries: Vec<_> = fs::read_dir(file.parent().unwrap())
+        let mut entries: Vec<_> = fs::read_dir(file.parent().unwrap())
             .unwrap()
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(entries, vec!["swarm.json".to_string()]);
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![".swarm.json.lock".to_string(), "swarm.json".to_string()]
+        );
 
         let reloaded = SwarmRegistry::load(&file).unwrap();
         assert_eq!(reloaded.list().len(), 1);
         assert_eq!(reloaded.get("w1").unwrap().branch, "vayu/w1");
+    }
+
+    #[test]
+    fn old_worker_record_marks_worktree_tool_unknown() {
+        let old = serde_json::json!({
+            "id":"w1", "agent":"omp", "repo":"/repo", "worktree":"/repo-wt",
+            "branch":"vayu/w1", "backend":"tmux", "target":"%1", "status":"running",
+            "task":"fix bug", "started_at":1, "last_status":"running", "status_since":1,
+            "last_transition":1
+        });
+        let record: WorkerRecord = serde_json::from_value(old).unwrap();
+        assert!(record.worktree_tool.is_empty());
+    }
+
+    #[test]
+    fn concurrent_saves_preserve_updates_from_stale_snapshots() {
+        const WRITERS: usize = 8;
+        let dir = TempDir::new("concurrent");
+        let file = dir.path().join("swarm.json");
+        SwarmRegistry::load(&file).unwrap().save().unwrap();
+
+        let loaded = std::sync::Barrier::new(WRITERS);
+        let ready_to_save = std::sync::Barrier::new(WRITERS);
+        std::thread::scope(|scope| {
+            for index in 0..WRITERS {
+                let file = file.clone();
+                let loaded = &loaded;
+                let ready_to_save = &ready_to_save;
+                scope.spawn(move || {
+                    let mut registry = SwarmRegistry::load(file).unwrap();
+                    registry
+                        .upsert(sample_worker(&format!("w{index}"), index as u64))
+                        .unwrap();
+                    loaded.wait();
+                    ready_to_save.wait();
+                    registry.save().unwrap();
+                });
+            }
+        });
+
+        let registry = SwarmRegistry::load(&file).unwrap();
+        assert_eq!(registry.list().len(), WRITERS);
+        for index in 0..WRITERS {
+            assert!(registry.get(&format!("w{index}")).is_some());
+        }
+        let raw = fs::read_to_string(file).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<WorkerRecord>>(&raw)
+                .unwrap()
+                .len(),
+            WRITERS
+        );
     }
 
     #[test]

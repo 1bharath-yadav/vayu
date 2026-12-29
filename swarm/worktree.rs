@@ -15,6 +15,15 @@ pub enum WorktreeTool {
     Git,
 }
 
+impl WorktreeTool {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Treehouse => "treehouse",
+            Self::Git => "git",
+        }
+    }
+}
+
 /// Pure tool-selection helper (deterministic for testing).
 pub fn choose_tool(has_treehouse_toml: bool, has_treehouse_bin: bool, requested: &str) -> WorktreeTool {
     match requested.trim().to_ascii_lowercase().as_str() {
@@ -75,9 +84,21 @@ fn run_cmd(program: &str, args: &[String], cwd: Option<&Path>) -> Result<String>
 
 /// Creates a disposable worktree for worker `id` and returns `(worktree_path, branch_name)`.
 pub fn create_worktree(repo: &Path, id: &str, tool: &str) -> Result<(PathBuf, String)> {
+    let (path, branch, _) = create_worktree_with_tool(repo, id, tool)?;
+    Ok((path, branch))
+}
+
+/// Creates a worktree and returns the exact tool used so callers can persist
+/// the backend decision for later cleanup.
+pub fn create_worktree_with_tool(
+    repo: &Path,
+    id: &str,
+    tool: &str,
+) -> Result<(PathBuf, String, WorktreeTool)> {
     validate_worker_id(id)?;
     let branch = branch_name(id);
-    match detect_tool(repo, tool) {
+    let selected_tool = detect_tool(repo, tool);
+    match selected_tool {
         WorktreeTool::Treehouse => {
             let args = vec![
                 "get".into(),
@@ -97,7 +118,7 @@ pub fn create_worktree(repo: &Path, id: &str, tool: &str) -> Result<(PathBuf, St
                 .ok_or_else(|| {
                     VayuError::Runtime("treehouse get --lease returned empty path".into())
                 })?;
-            Ok((path, branch))
+            Ok((path, branch, selected_tool))
         }
         WorktreeTool::Git => {
             let path = default_worktree_path(repo, id);
@@ -114,35 +135,55 @@ pub fn create_worktree(repo: &Path, id: &str, tool: &str) -> Result<(PathBuf, St
                 path.to_string_lossy().into_owned(),
             ];
             let _ = run_cmd("git", &args, None)?;
-            Ok((path, branch))
+            Ok((path, branch, selected_tool))
         }
     }
 }
 
 /// Removes a worktree and deletes its branch when non-empty.
 pub fn remove_worktree(repo: &Path, path: &Path, branch: &str, force: bool) -> Result<()> {
-    if repo.join("treehouse.toml").is_file() && has_binary("treehouse") {
+    let tool = if repo.join("treehouse.toml").is_file() && has_binary("treehouse") {
+        WorktreeTool::Treehouse
+    } else {
+        WorktreeTool::Git
+    };
+    remove_worktree_with_tool(repo, path, branch, force, tool)
+}
+
+/// Removes a worktree using the backend that created it.
+pub fn remove_worktree_with_tool(
+    repo: &Path,
+    path: &Path,
+    branch: &str,
+    force: bool,
+    tool: WorktreeTool,
+) -> Result<()> {
+    if tool == WorktreeTool::Treehouse {
+        if !has_binary("treehouse") {
+            return Err(VayuError::NotFound(
+                "treehouse is required to return this leased worktree".into(),
+            ));
+        }
         let mut args = vec!["return".into(), path.to_string_lossy().into_owned()];
         if force {
             args.push("--force".into());
         }
-        if run_cmd("treehouse", &args, Some(repo)).is_ok() {
-            if !branch.trim().is_empty() {
-                let flag = if force { "-D" } else { "-d" };
-                let _ = run_cmd(
-                    "git",
-                    &[
-                        "-C".into(),
-                        repo.to_string_lossy().into_owned(),
-                        "branch".into(),
-                        flag.into(),
-                        branch.into(),
-                    ],
-                    None,
-                );
-            }
-            return Ok(());
+        run_cmd("treehouse", &args, Some(repo))?;
+        if !branch.trim().is_empty() {
+            let flag = if force { "-D" } else { "-d" };
+        run_cmd(
+            "git",
+            &[
+                "-C".into(),
+                repo.to_string_lossy().into_owned(),
+                "branch".into(),
+                flag.into(),
+                branch.into(),
+            ],
+            None,
+        )?;
         }
+        return Ok(());
     }
 
     let mut args = vec![
@@ -159,7 +200,7 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str, force: bool) -> R
 
     if !branch.trim().is_empty() {
         let flag = if force { "-D" } else { "-d" };
-        let _ = run_cmd(
+    run_cmd(
             "git",
             &[
                 "-C".into(),
@@ -169,7 +210,7 @@ pub fn remove_worktree(repo: &Path, path: &Path, branch: &str, force: bool) -> R
                 branch.into(),
             ],
             None,
-        );
+    )?;
     }
     Ok(())
 }

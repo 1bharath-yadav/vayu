@@ -313,6 +313,11 @@ impl SwarmManager {
         cmd: Option<&str>,
     ) -> Result<WorkerRecord> {
         validate_worker_id(id)?;
+        if self.registry.get(id).is_some() {
+            return Err(VayuError::Denied(format!(
+                "worker '{id}' already exists in the registry"
+            )));
+        }
         let active = self
             .registry
             .list()
@@ -327,7 +332,8 @@ impl SwarmManager {
         }
         self.check_project_capacity(repo)?;
         let backend = self.resolve_backend()?;
-        let (wt_path, branch) = worktree::create_worktree(repo, id, &self.config.worktree_tool)?;
+        let (wt_path, branch, worktree_tool) =
+            worktree::create_worktree_with_tool(repo, id, &self.config.worktree_tool)?;
         let resolved = self.resolve_dispatch_profile(task);
         let agent_name = agent
             .filter(|s| !s.trim().is_empty())
@@ -341,18 +347,58 @@ impl SwarmManager {
         let default_cmd = Self::build_worker_cmd(&launch_profile);
         let launch_cmd = cmd.unwrap_or(&default_cmd);
 
-        let target = match backend {
-            "herdr" => herdr::spawn_tab(&self.session, id, &wt_path, launch_cmd)?,
-            "tmux" => tmux::spawn(&self.session, id, &wt_path, launch_cmd)?,
+        let target_result = match backend {
+            "herdr" => herdr::spawn_tab(&self.session, id, &wt_path, launch_cmd),
+            "tmux" => tmux::spawn(&self.session, id, &wt_path, launch_cmd),
             _ => unreachable!(),
         };
+        let target = match target_result {
+            Ok(target) => target,
+            Err(cause) => {
+                let cleanup_errors = cleanup_spawn_resources(
+                    None,
+                    repo,
+                    &wt_path,
+                    &branch,
+                    worktree_tool,
+                    false,
+                );
+                return Err(with_cleanup_context(cause, cleanup_errors));
+            }
+        };
 
-        let record = WorkerRecord::new(
+        let mut record = WorkerRecord::new(
             id, agent_name, repo.to_string_lossy(), wt_path.to_string_lossy(),
             branch, backend, target, task, now_unix(),
         );
-        self.registry.upsert(record.clone())?;
-        self.registry.save()?;
+        record.worktree_tool = worktree_tool.as_str().to_string();
+        if let Err(cause) = self.registry.upsert(record.clone()) {
+            let cleanup_errors = cleanup_spawn_resources(
+                Some((&record.backend, &record.target)),
+                repo,
+                &wt_path,
+                &record.branch,
+                worktree_tool,
+                true,
+            );
+            return Err(with_cleanup_context(cause, cleanup_errors));
+        }
+        if let Err(cause) = self.registry.save() {
+            self.registry.remove(id);
+            let mut cleanup_errors = Vec::new();
+            if let Err(err) = self.registry.save() {
+                cleanup_errors.push(format!("could not roll back registry record: {err}"));
+            }
+            cleanup_errors.extend(cleanup_spawn_resources(
+                Some((&record.backend, &record.target)),
+                repo,
+                &wt_path,
+                &record.branch,
+                worktree_tool,
+                true,
+            ));
+            return Err(with_cleanup_context(cause, cleanup_errors));
+        }
         Ok(record)
     }
 
@@ -444,12 +490,18 @@ impl SwarmManager {
             stop_res?;
         }
         if remove_wt && !worker.worktree.is_empty() && !worker.repo.is_empty() {
-            let _ = worktree::remove_worktree(
+            let tool = recorded_worktree_tool(
+                &worker.worktree_tool,
+                Path::new(&worker.repo),
+                &self.config.worktree_tool,
+            )?;
+            worktree::remove_worktree_with_tool(
                 Path::new(&worker.repo),
                 Path::new(&worker.worktree),
                 &worker.branch,
                 force,
-            );
+                tool,
+            )?;
         }
         self.registry
             .set_status(id, "stopped", now_unix(), self.config.stall_sec)?;
@@ -523,6 +575,75 @@ impl SwarmManager {
     }
 }
 
+fn recorded_worktree_tool(recorded: &str, repo: &Path, requested: &str) -> Result<WorktreeTool> {
+    match recorded.trim().to_ascii_lowercase().as_str() {
+        "treehouse" => Ok(WorktreeTool::Treehouse),
+        "git" => Ok(WorktreeTool::Git),
+        "" => Ok(worktree::detect_tool(repo, requested)),
+        other => Err(VayuError::InvalidArgs(format!(
+            "unknown worktree tool '{other}'"
+        ))),
+    }
+}
+
+fn cleanup_spawn_resources(
+    target: Option<(&str, &str)>,
+    repo: &Path,
+    worktree_path: &Path,
+    branch: &str,
+    worktree_tool: WorktreeTool,
+    force: bool,
+) -> Vec<String> {
+    let backend_cleanup = || {
+        if let Some((backend, target)) = target {
+            match backend {
+                "herdr" => herdr::stop_target(target),
+                "tmux" => tmux::stop(target),
+                other => Err(VayuError::InvalidArgs(format!(
+                    "unknown worker backend '{other}' during rollback"
+                ))),
+            }
+        } else {
+            Ok(())
+        }
+    };
+    let worktree_cleanup = || {
+        worktree::remove_worktree_with_tool(
+            repo,
+            worktree_path,
+            branch,
+            force,
+            worktree_tool,
+        )
+    };
+    collect_cleanup_errors(backend_cleanup, worktree_cleanup)
+}
+
+fn collect_cleanup_errors(
+    backend_cleanup: impl FnOnce() -> Result<()>,
+    worktree_cleanup: impl FnOnce() -> Result<()>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    if let Err(err) = backend_cleanup() {
+        errors.push(format!("backend cleanup failed: {err}"));
+    }
+    if let Err(err) = worktree_cleanup() {
+        errors.push(format!("worktree cleanup failed: {err}"));
+    }
+    errors
+}
+
+fn with_cleanup_context(cause: VayuError, cleanup_errors: Vec<String>) -> VayuError {
+    if cleanup_errors.is_empty() {
+        cause
+    } else {
+        VayuError::Runtime(format!(
+            "{cause}; rollback was incomplete: {}",
+            cleanup_errors.join("; ")
+        ))
+    }
+}
+
 fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -533,6 +654,90 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollback_attempts_worktree_cleanup_after_backend_cleanup_fails() {
+        let backend_called = std::cell::Cell::new(false);
+        let worktree_called = std::cell::Cell::new(false);
+        let errors = collect_cleanup_errors(
+            || {
+                backend_called.set(true);
+                Err(VayuError::Runtime("backend unavailable".into()))
+            },
+            || {
+                worktree_called.set(true);
+                Err(VayuError::Runtime("worktree busy".into()))
+            },
+        );
+
+        assert!(backend_called.get());
+        assert!(worktree_called.get());
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].contains("backend unavailable"));
+        assert!(errors[1].contains("worktree busy"));
+        let error = with_cleanup_context(
+            VayuError::Runtime("registry write failed".into()),
+            errors,
+        );
+        assert!(error.to_string().contains("registry write failed"));
+        assert!(error.to_string().contains("rollback was incomplete"));
+    }
+
+    #[test]
+    fn persisted_worktree_tool_wins_over_current_configuration() {
+        let repo = std::env::temp_dir();
+        assert_eq!(
+            recorded_worktree_tool("treehouse", &repo, "git").unwrap(),
+            WorktreeTool::Treehouse
+        );
+        assert_eq!(
+            recorded_worktree_tool("git", &repo, "treehouse").unwrap(),
+            WorktreeTool::Git
+        );
+        assert_eq!(
+            recorded_worktree_tool("", &repo, "git").unwrap(),
+            WorktreeTool::Git
+        );
+        assert!(recorded_worktree_tool("unknown", &repo, "auto").is_err());
+    }
+
+    #[test]
+    fn stop_removal_error_does_not_mark_worker_stopped() {
+        let root = std::env::temp_dir().join(format!(
+            "vayu-swarm-stop-cleanup-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let repo = root.join("not-a-git-repository");
+        std::fs::create_dir_all(&repo).unwrap();
+        let registry_path = root.join("swarm.json");
+        let mut registry = SwarmRegistry::load(&registry_path).unwrap();
+        registry
+            .upsert(WorkerRecord::new(
+                "cleanup-worker",
+                "codex",
+                repo.to_string_lossy(),
+                root.join("missing-worktree").to_string_lossy(),
+                "vayu/cleanup-worker",
+                "tmux",
+                "missing-target",
+                "exercise cleanup error handling",
+                now_unix(),
+            ))
+            .unwrap();
+        registry.save().unwrap();
+        let mut manager = SwarmManager::with_registry(SwarmConfig::default(), registry);
+
+        let err = manager.stop("cleanup-worker", true, true).unwrap_err();
+
+        assert!(err.to_string().contains("git") || err.to_string().contains("worktree"));
+        assert_eq!(
+            manager.registry().get("cleanup-worker").unwrap().status,
+            "running"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn link_and_wait_terminal_without_daemon() {
