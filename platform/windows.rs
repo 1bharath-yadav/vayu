@@ -112,7 +112,7 @@ mod imp {
         EnumWindows, GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
         GetWindowTextW, IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CXVIRTUALSCREEN,
         SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetForegroundWindow,
-        WHEEL_DELTA, WM_CLOSE,
+        WM_CLOSE,
     };
 
     const MOVE_ABS: MOUSE_EVENT_FLAGS = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;

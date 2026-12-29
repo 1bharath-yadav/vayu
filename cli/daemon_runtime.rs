@@ -7,7 +7,9 @@ use tokio::sync::Mutex;
 use vayu_core::config::{Config, state_dir};
 #[cfg(unix)]
 use vayu_core::config::runtime_socket_path;
-use vayu_core::protocol::{RpcRequest, RpcResponse};
+#[cfg(unix)]
+use vayu_core::protocol::RpcRequest;
+use vayu_core::protocol::RpcResponse;
 use vayu_core::{Result, VayuError};
 
 use crate::daemon::DaemonState;

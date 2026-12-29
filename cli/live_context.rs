@@ -402,6 +402,7 @@ fn has_file_operand(args: &[String]) -> bool {
 }
 
 /// Strict allowlist for zero-shell AutoAllow execution. Everything else prompts via HUD confirm.
+#[cfg(test)]
 pub fn is_safe_readonly_argv(argv: &[String]) -> bool {
     is_safe_readonly_argv_at(argv, None)
 }
