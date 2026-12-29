@@ -97,7 +97,7 @@ pub(crate) fn verify_token(cfg: &Config, provided: Option<&str>) -> bool {
 /// When `auth_token` is set, callers must present a matching bearer token (constant-time).
 #[allow(dead_code)]
 pub(crate) fn verify_tcp_token(cfg: &Config, provided: Option<&str>) -> bool {
-    verify_token(cfg, provided)
+    !cfg.daemon.auth_token.trim().is_empty() && verify_token(cfg, provided)
 }
 
 /// OpenCode server model: once authenticated (or in open mode with startup warning),

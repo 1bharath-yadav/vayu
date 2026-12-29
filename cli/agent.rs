@@ -39,7 +39,7 @@ pub fn platform_agent_preamble(platform: &str) -> String {
         "android" => format!(
             "Runtime context: you are running on Android/Termux via `vayu`. You have shell access to control this phone directly.\n\
              - Open apps: `adb -s 127.0.0.1:5555 shell monkey -p <pkg> -c android.intent.category.LAUNCHER 1` (e.g. com.whatsapp, com.android.chrome, com.google.android.youtube, com.android.settings, org.telegram.messenger, com.instagram.android, com.spotify.music) or `am start` via `rish`/`su`.\n\
-             - Inspect screen: `vayu observe` (Fast AX :7880 + Tesseract OCR). Tap/type/keys: `vayu act click <x> <y>`, `vayu act type \"...\"`, `vayu act press home|back|recents|enter`.\n\
+             - Inspect screen: `vayu observe` (UID-checked Fast AX local IPC + Tesseract OCR). Tap/type/keys: `vayu act click <x> <y>`, `vayu act type \"...\"`, `vayu act press home|back|recents|enter`.\n\
              - Always attempt the command before claiming you cannot control the device; reply concisely.{skill_note}"
         ),
         "windows" => format!(

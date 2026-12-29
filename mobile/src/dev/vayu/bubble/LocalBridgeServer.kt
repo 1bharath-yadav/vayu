@@ -1,24 +1,25 @@
 package dev.vayu.bubble
 
 import android.content.Context
+import android.net.LocalServerSocket
+import android.net.LocalSocket
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shared singleton IPv4 loopback server on `127.0.0.1:7880` so `/audio` PCM16 duplex works
+ * Shared singleton Android local socket so `/audio` PCM16 duplex works
  * whenever MainActivity, BubbleService, or VayuAccessibilityService is alive (even if
- * Accessibility is not yet enabled). `/dump` delegates to VayuAccessibilityService when active.
+ * Accessibility is not yet enabled). Peer UID checks allow only the Termux app; other
+ * applications cannot read accessibility data or dispatch gestures through this bridge.
  */
 object LocalBridgeServer {
-    const val BRIDGE_PORT = 7880
+    const val SOCKET_NAME = "dev.vayu.bubble.fastax"
+    private const val TERMUX_PACKAGE = "com.termux"
 
     private val running = AtomicBoolean(false)
     @Volatile
-    private var serverSocket: ServerSocket? = null
+    private var serverSocket: LocalServerSocket? = null
     @Volatile
     private var appContext: Context? = null
     @Volatile
@@ -31,7 +32,7 @@ object LocalBridgeServer {
         if (running.getAndSet(true)) return
         val thread = Thread({
             try {
-                val ss = ServerSocket(BRIDGE_PORT, 8, InetAddress.getByName("127.0.0.1"))
+                val ss = LocalServerSocket(SOCKET_NAME)
                 serverSocket = ss
                 while (running.get() && !ss.isClosed) {
                     val sock = try {
@@ -39,13 +40,17 @@ object LocalBridgeServer {
                     } catch (_: Exception) {
                         break
                     }
+                    if (!isAllowedPeer(sock)) {
+                        runCatching { sock.close() }
+                        continue
+                    }
                     Thread({ handleClient(sock) }, "vayu-bridge-conn").apply {
                         isDaemon = true
                         start()
                     }
                 }
             } catch (_: Exception) {
-                // Another Vayu process/component may already own 127.0.0.1:7880.
+                // Another Vayu process/component may already own the abstract local socket.
             } finally {
                 running.set(false)
                 serverSocket = null
@@ -55,6 +60,14 @@ object LocalBridgeServer {
             start()
         }
         val _ignored = thread
+    }
+
+    private fun isAllowedPeer(sock: LocalSocket): Boolean {
+        val ctx = appContext ?: return false
+        return runCatching {
+            val peerUid = sock.peerCredentials.uid
+            ctx.packageManager.getPackagesForUid(peerUid)?.contains(TERMUX_PACKAGE) == true
+        }.getOrDefault(false)
     }
 
     fun stopIfOwned() {
@@ -85,7 +98,7 @@ object LocalBridgeServer {
         return buf.toString(Charsets.ISO_8859_1.name())
     }
 
-    private fun handleClient(sock: Socket) {
+    private fun handleClient(sock: LocalSocket) {
         val head = try {
             sock.soTimeout = 1000
             readHttpHead(sock.getInputStream())

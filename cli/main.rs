@@ -197,7 +197,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
             let deadline = t0 + std::time::Duration::from_millis(timeout_ms);
             let auth_tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
             let (obs_w, obs_h, obs_lw, obs_lh, obs_origin, obs_scale, obs_bytes, obs_dhash, png_bytes, elements, ocr_note, provider) = loop {
-                // Stage 1: OS accessibility fast path (Android Fast AX :7880 / uiautomator / Windows UIA; never Linux AT-SPI).
+                // Stage 1: OS accessibility fast path (Android UID-checked Fast AX IPC / uiautomator / Windows UIA; never Linux AT-SPI).
                 let (ax_elements, ax_label, ax_root_dims) = if !raw && !no_ax {
                     match backend.dump_accessibility_raw() {
                         Ok(Some((fmt, payload))) => {

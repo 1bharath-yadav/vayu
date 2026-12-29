@@ -639,12 +639,48 @@ impl Config {
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            if path == Self::default_path() {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+            }
         }
         let body = toml::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, body)?;
-        std::fs::rename(&tmp, path)
+        let mut suffix = [0u8; 16];
+        crate::config_env::fill_os_random(&mut suffix)?;
+        let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
+        let tmp = path.with_extension(format!("toml.{suffix}.tmp"));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        use std::io::Write;
+        let mut file = opts.open(&tmp)?;
+        if let Err(e) = crate::config_env::set_private_file_permissions(&tmp) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = file.write_all(body.as_bytes()).and_then(|_| file.sync_all()) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = crate::config_env::set_private_file_permissions(&tmp) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        drop(file);
+        if let Err(e) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        crate::config_env::set_private_file_permissions(path)
     }
 
     fn apply_env(&mut self) {
@@ -694,6 +730,37 @@ impl Config {
         if let Ok(v) = std::env::var("VAYU_LIVE_PROACTIVE_VIDEO") {
             self.live.proactive_video = matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on");
         }
+    }
+}
+
+#[cfg(test)]
+mod save_permissions_tests {
+    use super::Config;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    fn test_path() -> PathBuf {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("vayu-config-save-{}-{n}", std::process::id())).join("config.toml")
+    }
+
+    #[test]
+    fn config_save_creates_and_replaces_private_file() {
+        let path = test_path();
+        let mut cfg = Config::default();
+        cfg.daemon.auth_token = "first-private-token".into();
+        cfg.save_to(&path).unwrap();
+        cfg.daemon.auth_token = "second-private-token".into();
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).daemon.auth_token, "second-private-token");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
 

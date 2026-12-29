@@ -178,7 +178,13 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             {
                 let _ = crate::agent_permissions::record_allow_always(&tool, &target);
             }
-            let matched = if !already_resolved && let Some(tx) = state.pending_confirms.remove(&req_id) {
+            let pending_id = if !confirm_id.is_empty() {
+                confirm_id.clone()
+            } else {
+                state.pending_confirm_reqs.remove(&req_id).unwrap_or_default()
+            };
+            let matched = if !already_resolved && let Some(tx) = state.pending_confirms.remove(&pending_id) {
+                state.pending_confirm_reqs.retain(|_, v| v != &pending_id);
                 let _ = tx.send(crate::daemon_broker::ConfirmReply {
                     approved: final_approved,
                     decision: final_dec.clone(),
@@ -469,4 +475,44 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
         _ => return None,
     };
     Some(resp)
+}
+
+#[cfg(test)]
+mod confirmation_correlation_tests {
+    use super::*;
+    use crate::daemon::DaemonState;
+    use serde_json::json;
+    use vayu_core::{Config, RpcRequest};
+
+    #[test]
+    fn confirm_id_routes_reply_to_matching_waiter_even_when_req_ids_collide() {
+        let mut state = DaemonState::new(Config::default());
+        let first = state.broker.open_confirm_with_meta("same-ms-id", 60, None, None);
+        state.broker.record_event(vayu_core::HudEvent::Level { value: 0.0 });
+        let second = state.broker.open_confirm_with_meta("same-ms-id", 60, None, None);
+        assert_ne!(first.confirm_id, second.confirm_id);
+
+        let (first_tx, mut first_rx) = tokio::sync::oneshot::channel();
+        let (second_tx, mut second_rx) = tokio::sync::oneshot::channel();
+        state.pending_confirms.insert(first.confirm_id.clone(), first_tx);
+        state.pending_confirms.insert(second.confirm_id.clone(), second_tx);
+        state.pending_confirm_reqs.insert("same-ms-id".into(), second.confirm_id.clone());
+
+        let req = RpcRequest {
+            id: "reply-2".into(),
+            method: "confirm_reply".into(),
+            params: json!({
+                "req_id": "same-ms-id",
+                "confirm_id": second.confirm_id,
+                "approved": true,
+                "decision": "allow_once"
+            }),
+            token: None,
+        };
+        let resp = handle(&mut state, &req).unwrap();
+        assert!(resp.ok);
+        assert_eq!(resp.result.unwrap()["matched"], true);
+        assert!(second_rx.try_recv().unwrap().approved);
+        assert!(matches!(first_rx.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
+    }
 }

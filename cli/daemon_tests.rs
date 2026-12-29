@@ -11,8 +11,8 @@
     }
 
     #[test]
-    fn tcp_uses_opencode_single_auth_model() {
-        // When auth_token is unset, TCP runs open (OpenCode model, warning emitted on bind).
+    fn tcp_requires_auth_and_restricts_remote_methods() {
+        // An empty config must fail closed on TCP.
         let mut open_st = DaemonState::new(Config::default());
         let open_req = RpcRequest {
             id: "open1".into(),
@@ -20,7 +20,9 @@
             params: json!({}),
             token: None,
         };
-        assert!(dispatch_rpc(&mut open_st, &open_req, true).ok);
+        let open_resp = dispatch_rpc(&mut open_st, &open_req, true);
+        assert!(!open_resp.ok);
+        assert_eq!(open_resp.error.unwrap().code, "unauthorized");
 
         // When auth_token is set, missing/wrong token is rejected on TCP...
         let mut st = paired_state(Config::default());
@@ -34,7 +36,7 @@
         assert!(!unauth_resp.ok);
         assert_eq!(unauth_resp.error.unwrap().code, "unauthorized");
 
-        // ...and valid token grants full API access with no forbidden_tcp allowlist.
+        // ...and a valid token permits the bubble method surface.
         let ok_req = RpcRequest {
             id: "1".into(),
             method: "state".into(),
@@ -50,8 +52,36 @@
             token: Some(TEST_TCP_TOKEN.into()),
         };
         let resp = dispatch_rpc(&mut st, &win_req, true);
-        // Either succeeds or fails with platform error, never forbidden_tcp.
-        assert_ne!(resp.error.as_ref().map(|e| e.code.as_str()), Some("forbidden_tcp"));
+        assert!(!resp.ok);
+        assert_eq!(resp.error.unwrap().code, "forbidden_tcp");
+
+        let pair_req = RpcRequest {
+            id: "pair".into(),
+            method: "pair_exchange".into(),
+            params: json!({"code":"123456"}),
+            token: Some(TEST_TCP_TOKEN.into()),
+        };
+        let pair_resp = dispatch_rpc(&mut st, &pair_req, true);
+        assert_ne!(pair_resp.error.as_ref().map(|e| e.code.as_str()), Some("forbidden_tcp"));
+
+        let unauth_pair_req = RpcRequest {
+            id: "pair-unauth".into(),
+            method: "pair_exchange".into(),
+            params: json!({"code":"123456"}),
+            token: None,
+        };
+        let unauth_pair_resp = dispatch_rpc(&mut st, &unauth_pair_req, true);
+        assert_eq!(unauth_pair_resp.error.unwrap().code, "invalid_code");
+
+        let (code, _) = crate::daemon_auth::issue_pair_code().unwrap();
+        let bootstrap_req = RpcRequest {
+            id: "pair-bootstrap".into(),
+            method: "pair_exchange".into(),
+            params: json!({"code":code}),
+            token: None,
+        };
+        let bootstrap_resp = dispatch_rpc(&mut st, &bootstrap_req, true);
+        assert!(bootstrap_resp.ok, "single-use pair code is accepted as bootstrap auth");
 
         // `server_status` exposes auth_mode accurately.
         let status_req = RpcRequest {
@@ -89,13 +119,20 @@
     }
 
     #[test]
-    fn tcp_prompt_gate_follows_opencode_auth_model() {
+    fn tcp_prompt_is_only_reachable_with_bearer_token() {
         let cfg = Config::default();
         assert!(is_tcp_prompt_allowed(&cfg));
 
         let mut tokenized = Config::default();
         tokenized.daemon.auth_token = "tok".into();
         assert!(is_tcp_prompt_allowed(&tokenized));
+    }
+
+    #[test]
+    fn approval_request_ids_are_unique_within_same_millisecond() {
+        let first = crate::daemon_server::next_approval_req_id();
+        let second = crate::daemon_server::next_approval_req_id();
+        assert_ne!(first, second);
     }
 
     #[test]
@@ -391,14 +428,16 @@
     #[test]
     fn confirm_reply_resolves_pending_channel() {
         let mut st = DaemonState::new(Config::default());
+        let ticket = st.broker.open_confirm_with_meta("req-42", 60, None, None);
         let (tx, mut rx) = oneshot::channel();
-        st.pending_confirms.insert("req-42".into(), tx);
+        st.pending_confirms.insert(ticket.confirm_id.clone(), tx);
+        st.pending_confirm_reqs.insert("req-42".into(), ticket.confirm_id.clone());
         let resp = dispatch_rpc(
             &mut st,
             &RpcRequest {
                 id: "cr1".into(),
                 method: "confirm_reply".into(),
-                params: json!({ "req_id": "req-42", "approved": true }),
+                params: json!({ "req_id": "req-42", "confirm_id": ticket.confirm_id, "approved": true }),
                 token: None,
             },
             false,
