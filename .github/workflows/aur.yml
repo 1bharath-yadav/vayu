@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   publish-aur:
     name: Push vayu-bin to AUR
@@ -64,32 +68,12 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
 
-      - name: Configure SSH for AUR
-        if: steps.check.outputs.skip != 'true'
-        env:
-          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/aur
-          chmod 600 ~/.ssh/aur
-          ssh-keyscan -t ed25519,rsa,ecdsa aur.archlinux.org >> ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          cat <<'EOF' > ~/.ssh/config
-          Host aur.archlinux.org
-            HostName aur.archlinux.org
-            User aur
-            IdentityFile ~/.ssh/aur
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-          EOF
-          chmod 600 ~/.ssh/config
-
       - name: Update and push vayu-bin to AUR
         if: steps.check.outputs.skip != 'true'
         env:
           PKGNAME: vayu-bin
           RAW_VERSION: ${{ inputs.version }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
           AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
         run: |
@@ -103,6 +87,17 @@ jobs:
             echo "::error::Invalid version string: ${CLEAN_VER}"
             exit 1
           fi
+
+          # Dedicated temp SSH dir with pinned AUR ed25519 host key so container $HOME
+          # vs passwd home (/root) never breaks OpenSSH host-key verification.
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > "$ssh_dir/aur"
+          unset AUR_SSH_PRIVATE_KEY
+          chmod 600 "$ssh_dir/aur"
+          printf '%s\n' "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > "$ssh_dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i ${ssh_dir}/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${ssh_dir}/known_hosts"
 
           git clone "ssh://aur@aur.archlinux.org/${PKGNAME}.git" aur-repo
           cp "packaging/${PKGNAME}/PKGBUILD" "packaging/${PKGNAME}/${PKGNAME}.install" aur-repo/

@@ -5,6 +5,27 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump (patch, minor, major, or none when specifying version)"
+        required: false
+        type: choice
+        default: patch
+        options: [patch, minor, major, none]
+      version:
+        description: "Explicit semver override (e.g. 0.6.0); takes precedence over bump"
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Build all targets without tagging, releasing, or pushing to AUR"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ inputs.dry_run && format('dry-{0}', github.run_id) || 'live' }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -12,10 +33,144 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  plan:
+    name: Plan release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      spec: ${{ steps.plan.outputs.spec }}
+      do_tag: ${{ steps.plan.outputs.do_tag }}
+      do_publish: ${{ steps.plan.outputs.do_publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            Cargo.toml
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cur="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          IFS=. read -r maj min pat <<< "$cur"
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == v* ]]; then
+            ver="${REF_NAME#v}"
+            spec="$ver"
+            do_tag="false"
+            do_publish="true"
+          else
+            if [[ -n "$INPUT_VERSION" ]]; then
+              ver="${INPUT_VERSION#v}"
+              spec="$ver"
+            elif [[ "$INPUT_BUMP" == "patch" ]]; then
+              ver="${maj}.${min}.$((pat + 1))"
+              spec="patch"
+            elif [[ "$INPUT_BUMP" == "minor" ]]; then
+              ver="${maj}.$((min + 1)).0"
+              spec="minor"
+            elif [[ "$INPUT_BUMP" == "major" ]]; then
+              ver="$((maj + 1)).0.0"
+              spec="major"
+            else
+              echo "::error::Provide either bump (patch/minor/major) or an explicit version."
+              exit 1
+            fi
+            if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+              echo "::error::Invalid version: ${ver}"
+              exit 1
+            fi
+            if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+              do_tag="false"
+              do_publish="false"
+            else
+              do_tag="true"
+              do_publish="true"
+            fi
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "spec=${spec}" >> "$GITHUB_OUTPUT"
+          echo "do_tag=${do_tag}" >> "$GITHUB_OUTPUT"
+          echo "do_publish=${do_publish}" >> "$GITHUB_OUTPUT"
+          echo "Planned release: v${ver} (tag=${do_tag}, publish=${do_publish})"
+
+  verify:
+    name: Verify before tag
+    needs: [plan]
+    if: needs.plan.outputs.do_tag == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: verify-backend
+      - name: Syntax, tests, and SKILL.md check
+        run: |
+          bash -n ops/*.sh mobile/build.sh
+          cargo test --workspace
+          cargo run -q -p vayu-cli -- skill --check SKILL.md
+
+  tag:
+    name: Bump version & push tag
+    needs: [plan, verify]
+    if: needs.plan.outputs.do_tag == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.bump.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: bump
+        env:
+          SPEC: ${{ needs.plan.outputs.spec }}
+          VER: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          bumped="$(bash ops/vayu-release.sh --bump-only "$SPEC")"
+          if [[ "$bumped" != "$VER" ]]; then
+            echo "::error::Version mismatch: planned ${VER}, bumped ${bumped}"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump version to ${VER}"
+            git push origin HEAD:main
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VER}" >/dev/null 2>&1; then
+            echo "::error::Tag v${VER} already exists on origin."
+            exit 1
+          fi
+          git tag -a "v${VER}" -m "v${VER}"
+          git push origin "refs/tags/v${VER}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build-linux:
     name: Linux (${{ matrix.arch }})
+    needs: [plan, tag]
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +185,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -45,23 +202,14 @@ jobs:
             pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcb1-dev \
             libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev \
             libasound2-dev dpkg-dev
-      - name: Resolve version
-        id: ver
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" == v* ]]; then
-            VER="${TAG#v}"
-          else
-            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build vayu CLI (release)
         run: cargo build --release -p vayu-cli --features live-ws
       - name: Build vayu-ui overlay (release)
         run: cargo build --release --manifest-path ui/Cargo.toml
       - name: Package tar.gz and .deb
+        env:
+          VER: ${{ needs.plan.outputs.version }}
         run: |
-          VER="${{ steps.ver.outputs.version }}"
           ARCHIVE="vayu-${VER}-${{ matrix.target }}"
           mkdir -p "dist/${ARCHIVE}/icons"
           cp target/release/vayu ui/target/release/vayu-ui README.md LICENSE packaging/vayu-ui.desktop packaging/vayu.service "dist/${ARCHIVE}/"
@@ -106,9 +254,15 @@ jobs:
 
   build-termux:
     name: Termux bionic (aarch64-linux-android)
+    needs: [plan, tag]
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -119,18 +273,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: termux-aarch64-android
-      - name: Resolve version
-        id: ver
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" == v* ]]; then
-            VER="${TAG#v}"
-          else
-            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build vayu CLI for Android bionic (API 26)
         env:
+          VER: ${{ needs.plan.outputs.version }}
           NDK_BIN: ${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin
         run: |
           export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
@@ -138,7 +283,6 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
           cargo build --release -p vayu-cli --features live-ws --target aarch64-linux-android
           "${NDK_BIN}/llvm-strip" target/aarch64-linux-android/release/vayu
-          VER="${{ steps.ver.outputs.version }}"
           ARCHIVE="vayu-${VER}-aarch64-linux-android"
           mkdir -p "dist/${ARCHIVE}"
           cp target/aarch64-linux-android/release/vayu README.md LICENSE "dist/${ARCHIVE}/"
@@ -153,7 +297,11 @@ jobs:
 
   build-windows:
     name: Windows (${{ matrix.arch }})
+    needs: [plan, tag]
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -163,33 +311,25 @@ jobs:
             runner: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: win-backend-${{ matrix.arch }}
-      - name: Resolve version
-        id: ver
-        shell: pwsh
-        run: |
-          $tag = $env:GITHUB_REF_NAME
-          if ($tag.StartsWith("v")) {
-            $ver = $tag.Substring(1)
-          } else {
-            $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          }
-          "version=$ver" >> $env:GITHUB_OUTPUT
       - name: Build vayu.exe (release)
         run: cargo build --release -p vayu-cli --features live-ws --target ${{ matrix.target }}
       - name: Package Windows zip (CLI)
         shell: pwsh
+        env:
+          VER: ${{ needs.plan.outputs.version }}
         run: |
-          $ver = "${{ steps.ver.outputs.version }}"
-          $dir = "dist/vayu-$ver-${{ matrix.target }}"
+          $dir = "dist/vayu-$env:VER-${{ matrix.target }}"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Copy-Item target/${{ matrix.target }}/release/vayu.exe, README.md, LICENSE -Destination $dir
-          Compress-Archive -Path "$dir/*" -DestinationPath "dist/vayu-$ver-${{ matrix.target }}.zip" -Force
+          Compress-Archive -Path "$dir/*" -DestinationPath "dist/vayu-$env:VER-${{ matrix.target }}.zip" -Force
           Remove-Item -Recurse -Force $dir
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -199,9 +339,15 @@ jobs:
 
   build-android:
     name: Android APK (Rune, zero-Gradle)
+    needs: [plan, tag]
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -228,18 +374,9 @@ jobs:
           echo "KOTLIN_HOME=/opt/kotlinc" >> "$GITHUB_ENV"
           rm -f /tmp/kotlin.zip
           kotlinc -version
-      - name: Resolve version
-        id: ver
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" == v* ]]; then
-            VER="${TAG#v}"
-          else
-            VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-          fi
-          echo "version=$VER" >> "$GITHUB_OUTPUT"
       - name: Build Android APK
         env:
+          VER: ${{ needs.plan.outputs.version }}
           VAYU_ANDROID_KEYSTORE_B64: ${{ secrets.VAYU_ANDROID_KEYSTORE_B64 }}
           VAYU_KEYSTORE_PASS: ${{ secrets.VAYU_KEYSTORE_PASS }}
           VAYU_KEY_ALIAS: ${{ secrets.VAYU_KEY_ALIAS }}
@@ -266,7 +403,7 @@ jobs:
           PY
           "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/34.0.0/aapt2" dump xmltree --file AndroidManifest.xml mobile/build/vayu-bubble.apk | grep -q 'extractNativeLibs.*=.*true'
           mkdir -p dist
-          cp mobile/build/vayu-bubble.apk "dist/vayu-${{ steps.ver.outputs.version }}-android.apk"
+          cp mobile/build/vayu-bubble.apk "dist/vayu-${VER}-android.apk"
       - name: Cleanup keystore
         if: always()
         run: rm -f /tmp/vayu-release.keystore
@@ -278,9 +415,18 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build-linux, build-termux, build-windows, build-android]
+    needs: [plan, tag, build-linux, build-termux, build-windows, build-android]
+    if: >-
+      always() &&
+      needs.plan.outputs.do_publish == 'true' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-termux.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-android.result == 'success' &&
+      (needs.tag.result == 'success' || needs.tag.result == 'skipped')
     runs-on: ubuntu-24.04
-    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -295,6 +441,8 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.plan.outputs.version }}
+          target_commitish: ${{ needs.tag.outputs.sha || github.sha }}
           generate_release_notes: true
           body: |
             Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — compressed `~10 MiB` Rune APK with automatic GPU-to-CPU fallback), all built with `--features live-ws`, plus `SHA256SUMS.txt` and `B2SUMS.txt`.
@@ -302,12 +450,60 @@ jobs:
 
   publish-aur:
     name: Publish to AUR (vayu-bin)
-    needs: [publish]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, publish]
+    if: needs.plan.outputs.do_publish == 'true'
     uses: ./.github/workflows/aur.yml
     with:
-      version: ${{ github.ref_name }}
+      version: v${{ needs.plan.outputs.version }}
     secrets:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
       AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
       AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+
+  sync-aur-manifest:
+    name: Sync PKGBUILD & .SRCINFO on main
+    needs: [plan, publish]
+    if: needs.plan.outputs.do_publish == 'true'
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git curl
+      - name: Update PKGBUILD b2sums and .SRCINFO
+        env:
+          VER: ${{ needs.plan.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          B2_TEXT="$(curl -fsSL "https://github.com/${REPO}/releases/download/v${VER}/B2SUMS.txt")"
+          X86="$(awk -v f="vayu-${VER}-x86_64-unknown-linux-gnu.tar.gz" '$2==f{print $1}' <<< "$B2_TEXT")"
+          ARM="$(awk -v f="vayu-${VER}-aarch64-unknown-linux-gnu.tar.gz" '$2==f{print $1}' <<< "$B2_TEXT")"
+          if [[ -z "$X86" || -z "$ARM" ]]; then
+            echo "::error::Missing Linux b2sums in B2SUMS.txt for v${VER}"
+            exit 1
+          fi
+          cd packaging/vayu-bin
+          sed -i -E "s/^pkgver=[^[:space:]]+/pkgver=${VER}/" PKGBUILD
+          sed -i -E "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          sed -i -E "s/^b2sums_x86_64=\([^)]*\)/b2sums_x86_64=('${X86}')/" PKGBUILD
+          sed -i -E "s/^b2sums_aarch64=\([^)]*\)/b2sums_aarch64=('${ARM}')/" PKGBUILD
+          useradd -m builder
+          chown -R builder:builder .
+          su builder -c "HOME=/home/builder makepkg --printsrcinfo > .SRCINFO"
+          git config --global --add safe.directory "$(git rev-parse --show-toplevel)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "packaging/vayu-bin already up to date for v${VER}"
+            exit 0
+          fi
+          git commit -m "chore(aur): sync vayu-bin to ${VER}-1 [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main

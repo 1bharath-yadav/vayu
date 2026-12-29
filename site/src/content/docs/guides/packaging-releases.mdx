@@ -3,7 +3,13 @@ title: Releases & packaging
 description: Release assets produced by GitHub Actions, AUR PKGBUILD, .deb packages, Termux bionic cross-builds, and docs deployment.
 ---
 
-Tagging `v*` triggers `.github/workflows/release.yml`, which compiles every binary with `--features live-ws`, publishes artifacts to GitHub Releases, and generates `SHA256SUMS.txt` and `B2SUMS.txt`.
+Cut a release in one step either from **GitHub → Actions → Release → Run workflow** (`bump`: `patch`, `minor`, `major`, or explicit `version`, with optional `dry_run`) or locally:
+
+```bash
+./ops/vayu-release.sh patch   # or minor, major, or 0.6.0
+```
+
+`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target with `--features live-ws`, publishes artifacts + `SHA256SUMS.txt` + `B2SUMS.txt`, pushes `vayu-bin` to AUR via `.github/workflows/aur.yml`, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
 
 ## Release assets (`v0.5.10`)
 
@@ -36,6 +42,8 @@ Every push and PR to `main` runs three jobs:
 - `/usr/share/icons/hicolor/{scalable,16..512}/apps/vayu.*`
 
 `vayu-bin.install` enables and restarts `vayu.service` on install/upgrade and disables it on removal when a user D-Bus socket is available.
+
+`.github/workflows/aur.yml` pushes `PKGBUILD`, `vayu-bin.install`, and a freshly generated `.SRCINFO` to `ssh://aur@aur.archlinux.org/vayu-bin.git` (`master`) inside `archlinux:base-devel` using a pinned `aur.archlinux.org` ed25519 host key. Required GitHub Actions secrets: `AUR_SSH_PRIVATE_KEY`, `AUR_USERNAME`, and `AUR_EMAIL`.
 
 ## GitHub Pages docs (`.github/workflows/docs.yml`)
 
