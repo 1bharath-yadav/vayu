@@ -148,6 +148,18 @@ header.header {
   font-size: 0.9rem;
 }
 
+/* Keep wide reference matrices inside the article column on phone screens. */
+@media (max-width: 40rem) {
+  .sl-markdown-content table {
+    display: block;
+    width: max-content;
+    min-width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
 .sl-markdown-content th {
   text-align: left;
   font-size: 0.78rem;
