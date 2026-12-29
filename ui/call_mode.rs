@@ -26,6 +26,9 @@ pub const LIVE_MODEL_PRESETS: &[(&str, &str, &str)] = &[
     ("gemini-4-live", "4-live", "Gemini 4 Live · GoAway auto-resume"),
     ("gemini-3.8-live", "3.8-live", "Gemini 3.8 Live · low latency"),
     ("gemini-3.1-flash-live-preview", "3.1-flash", "Gemini 3.1 Flash Live Preview"),
+    ("qwen3-vl:4b-instruct", "qwen3-vl:4b", "Ollama · Qwen3-VL 4B Instruct (local)"),
+    ("lfm3-omni:latest", "lfm3-omni", "Ollama · LFM3 Omni (local VLM + STT/TTS hooks)"),
+    ("gemma4:e2b", "gemma4:e2b", "Ollama · Gemma 4 E2B (local VLM + STT/TTS hooks)"),
 ];
 
 pub fn short_live_model(model: &str) -> String {

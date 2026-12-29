@@ -95,6 +95,14 @@ fn apply_select_value(st: &mut DesktopState, id: &str, val: &str) {
                 st.live_config = serde_json::json!({});
             }
             if let Some(m) = st.live_config.as_object_mut() {
+                let prov = if val.starts_with("gemini-") || val.starts_with("models/gemini-") {
+                    "gemini"
+                } else if val.contains(':') {
+                    "ollama"
+                } else {
+                    m.get("provider").and_then(serde_json::Value::as_str).unwrap_or("gemini")
+                };
+                m.insert("provider".into(), serde_json::Value::String(prov.into()));
                 m.insert("model".into(), serde_json::Value::String(val.into()));
             }
             st.live_edits.insert("model".into(), rune::TextEdit::new(val));

@@ -165,27 +165,103 @@ fn cached_or_probe_platform_ctx() -> (String, Vec<vayu_core::WindowInfo>, (u32, 
 }
 
 #[cfg(feature = "live-ws")]
+enum LiveSession {
+    Gemini(vayu_live::gemini::GeminiLiveSession),
+    Ollama(vayu_live::ollama::OllamaLiveSession),
+}
+
+#[cfg(feature = "live-ws")]
+#[derive(Clone)]
+enum LiveTx {
+    Gemini(vayu_live::gemini::GeminiTx),
+    Ollama(vayu_live::ollama::OllamaTx),
+}
+
+#[cfg(feature = "live-ws")]
+impl LiveSession {
+    fn tx_session(&self) -> LiveTx {
+        match self {
+            Self::Gemini(s) => LiveTx::Gemini(s.tx_session()),
+            Self::Ollama(s) => LiveTx::Ollama(s.tx_session()),
+        }
+    }
+
+    async fn send_frame(&self, jpeg: &[u8]) -> Result<()> {
+        use vayu_live::RealtimeSession;
+        match self {
+            Self::Gemini(s) => s.send_frame(jpeg).await,
+            Self::Ollama(s) => s.send_frame(jpeg).await,
+        }
+    }
+
+    async fn recv_event(&mut self) -> Option<vayu_live::LiveEvent> {
+        use vayu_live::RealtimeSession;
+        match self {
+            Self::Gemini(s) => s.recv_event().await,
+            Self::Ollama(s) => s.recv_event().await,
+        }
+    }
+}
+
+#[cfg(feature = "live-ws")]
+impl LiveTx {
+    async fn send_audio(&self, pcm_16k_s16: &[u8]) -> Result<()> {
+        match self {
+            Self::Gemini(tx) => tx.send_audio(pcm_16k_s16).await,
+            Self::Ollama(tx) => tx.send_audio(pcm_16k_s16).await,
+        }
+    }
+
+    async fn send_frame(&self, jpeg: &[u8]) -> Result<()> {
+        match self {
+            Self::Gemini(tx) => tx.send_frame(jpeg).await,
+            Self::Ollama(tx) => tx.send_frame(jpeg).await,
+        }
+    }
+
+    async fn send_tool_response(&self, id: &str, name: &str, payload: Value) -> Result<()> {
+        match self {
+            Self::Gemini(tx) => tx.send_tool_response(id, name, payload).await,
+            Self::Ollama(tx) => tx.send_tool_response(id, name, payload).await,
+        }
+    }
+
+    async fn send_context(&self, text: &str) -> Result<()> {
+        match self {
+            Self::Gemini(tx) => tx.send_context(text).await,
+            Self::Ollama(tx) => tx.send_context(text).await,
+        }
+    }
+}
+
+#[cfg(feature = "live-ws")]
 pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value> {
     use vayu_live::gemini::GeminiLiveSession;
-    use vayu_live::{LiveEvent, LiveSessionConfig, LiveToolSpec, RealtimeSession};
+    use vayu_live::ollama::OllamaLiveSession;
+    use vayu_live::{LiveEvent, LiveSessionConfig, LiveToolSpec};
 
     let t_start = Instant::now();
-    let (cfg, stop_rx) = {
+    let (cfg, api_key, provider, stop_rx) = {
         let mut st = state.lock().await;
         if st.live_running {
             return Ok(live_status_json(&st));
         }
-        let Some(api_key) = vayu_core::config::resolve_live_api_key() else {
-            return Err(VayuError::InvalidArgs(
-                "missing GEMINI_API_KEY or VAYU_LIVE_API_KEY".into(),
-            ));
+        let provider = st.cfg.live.provider.trim().to_ascii_lowercase();
+        let api_key = if provider == "ollama" {
+            String::new()
+        } else {
+            let Some(k) = vayu_core::config::resolve_live_api_key() else {
+                return Err(VayuError::InvalidArgs(
+                    "missing GEMINI_API_KEY or VAYU_LIVE_API_KEY".into(),
+                ));
+            };
+            k
         };
         let (tx, rx) = oneshot::channel();
         st.live_stop_tx = Some(tx);
         st.live_running = true;
-        ((st.cfg.clone(), api_key), rx)
+        (st.cfg.clone(), api_key, provider, rx)
     };
-    let (cfg, api_key) = cfg;
     let full_duplex = cfg.live.duplex_mode.eq_ignore_ascii_case("full_duplex");
 
     // Start audio bridge / device init in parallel with display probe + WS connect.
@@ -220,21 +296,39 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         });
     }
 
-    let tools = crate::live_tool_defs::live_tools_for_platform(&platform_name)
-        .into_iter()
-        .map(|(name, description, parameters)| LiveToolSpec { name, description, parameters })
-        .collect();
-    let sys_prompt = crate::live_context::build_live_system_prompt(&cfg, &platform_name, &init_windows, disp_size);
+    let tools = if provider == "ollama" {
+        crate::live_tool_defs::live_tools_compact_for_platform(&platform_name)
+    } else {
+        crate::live_tool_defs::live_tools_for_platform(&platform_name)
+    }
+    .into_iter()
+    .map(|(name, description, parameters)| LiveToolSpec { name, description, parameters })
+    .collect();
+    let sys_prompt = if provider == "ollama" {
+        crate::live_ollama_audio::build_compact_ollama_prompt(&platform_name, &init_windows, disp_size)
+    } else {
+        crate::live_context::build_live_system_prompt(&cfg, &platform_name, &init_windows, disp_size)
+    };
     let t_conn = Instant::now();
-    let session = match GeminiLiveSession::connect(LiveSessionConfig {
+    let live_cfg = LiveSessionConfig {
         api_key,
+        base_url: String::new(),
         model: cfg.live.model.clone(),
         thinking_level: cfg.live.thinking_level.clone(),
         system_instruction: sys_prompt,
         tools,
-    })
-    .await
-    {
+    };
+    let connect_res = match provider.as_str() {
+        "ollama" => {
+            let hooks = crate::live_ollama_audio::build_ollama_speech_hooks(&cfg, &platform_name);
+            OllamaLiveSession::connect(live_cfg, hooks).await.map(LiveSession::Ollama)
+        }
+        "gemini" | "" => GeminiLiveSession::connect(live_cfg).await.map(LiveSession::Gemini),
+        other => Err(VayuError::InvalidArgs(format!(
+            "live provider '{other}' is not implemented yet (use gemini or ollama)"
+        ))),
+    };
+    let session = match connect_res {
         Ok(s) => s,
         Err(e) => {
             if let Ok((mut audio, _, _)) = audio_task.await {
@@ -294,8 +388,13 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         }
     });
     let st_loop = state.clone();
+    let max_frame_edge = if provider == "ollama" {
+        cfg.live.max_frame_edge.min(512)
+    } else {
+        cfg.live.max_frame_edge
+    };
     let encoder = Arc::new(Mutex::new(LiveFrameEncoder::new(
-        cfg.live.max_frame_edge,
+        max_frame_edge,
         cfg.live.jpeg_quality,
         vayu_perception::DEFAULT_TILE_SIZE,
         vayu_perception::DEFAULT_MIN_DIRTY_TILES,
@@ -319,6 +418,8 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         }
     });
 
+    let reflex_platform = platform_name.clone();
+    let is_ollama = provider == "ollama";
     tokio::spawn(async move {
         let mut session = session;
         let mut stop_rx = stop_rx;
@@ -461,25 +562,44 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                 turn_frame_sent = false;
                             }
                             if is_user && finished && !user_buf.trim().is_empty()
-                                && let Some(act) = crate::reflex::match_reflex(&user_buf)
+                                && let Some(act) = crate::reflex::match_reflex_for_platform(&user_buf, &reflex_platform)
                             {
-                                let mut st = st_loop.lock().await;
                                 match act {
                                     crate::reflex::ReflexAction::Stop => {
+                                        let st = st_loop.lock().await;
                                         audio.flush_playback();
                                         st.abort_signal.store(true, std::sync::atomic::Ordering::Relaxed);
                                     }
                                     crate::reflex::ReflexAction::ClearOverlay => {
+                                        let mut st = st_loop.lock().await;
                                         let _ = dispatch_rpc(&mut st, &RpcRequest { id: "rfx".into(), method: "clear_overlay".into(), params: json!({}), token: None }, false);
                                     }
                                     crate::reflex::ReflexAction::HideHud => {
+                                        let mut st = st_loop.lock().await;
                                         st.hud_hidden = true;
                                         let _ = st.tx.send(HudEvent::HudHidden { hide: true });
                                     }
                                     crate::reflex::ReflexAction::ShowHud => {
+                                        let mut st = st_loop.lock().await;
                                         st.hud_hidden = false;
                                         let _ = st.tx.send(HudEvent::HudHidden { hide: false });
                                     }
+                                    crate::reflex::ReflexAction::OpenApp { target } if is_ollama => {
+                                        let (st_t, enc_t, har, act_lock) = (st_loop.clone(), encoder.clone(), harness.clone(), action_lock.clone());
+                                        tokio::spawn(async move {
+                                            let _guard = act_lock.lock().await;
+                                            let _ = dispatch_live_tool_harnessed(st_t, enc_t, har, "rfx:open_app", "open_app", json!({ "target": target }), |_| {}).await;
+                                        });
+                                    }
+                                    crate::reflex::ReflexAction::SwitchWorkspace { target } if is_ollama => {
+                                        let (st_t, enc_t, har, act_lock) = (st_loop.clone(), encoder.clone(), harness.clone(), action_lock.clone());
+                                        tokio::spawn(async move {
+                                            let _guard = act_lock.lock().await;
+                                            let _ = dispatch_live_tool_harnessed(st_t, enc_t, har, "rfx:switch_workspace", "switch_workspace", json!({ "target": target }), |_| {}).await;
+                                        });
+                                    }
+                                    crate::reflex::ReflexAction::OpenApp { .. }
+                                    | crate::reflex::ReflexAction::SwitchWorkspace { .. } => {}
                                     crate::reflex::ReflexAction::Scroll { .. } | crate::reflex::ReflexAction::ClickId { .. } => {}
                                 }
                             }
@@ -584,6 +704,12 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                 }
                                 let _ = tx_t.send_tool_response(&id, &name, payload).await;
                             });
+                        }
+                        LiveEvent::Error(err) => {
+                            tracing::warn!(error = %err, "live session error");
+                            let mut st = st_loop.lock().await;
+                            st.last_text = format!("Live error: {err}");
+                            st.emit_state();
                         }
                         LiveEvent::GoAway { .. } => {
                             encoder.lock().await.reset();

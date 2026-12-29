@@ -266,8 +266,10 @@ pub fn apply_live_config_patch(cfg: &mut Config, params: &Value) -> Result<()> {
     }
     if let Some(v) = src.get("provider").and_then(Value::as_str) {
         let p = v.trim().to_ascii_lowercase();
-        if !matches!(p.as_str(), "gemini" | "openai") {
-            return Err(VayuError::InvalidArgs(format!("unsupported live provider '{p}' (use gemini or openai)")));
+        if !matches!(p.as_str(), "gemini" | "ollama" | "openai") {
+            return Err(VayuError::InvalidArgs(format!(
+                "unsupported live provider '{p}' (use gemini, ollama, or openai)"
+            )));
         }
         cfg.live.provider = p;
     }

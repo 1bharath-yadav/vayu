@@ -272,6 +272,7 @@ mod tests {
         let key = vayu_core::config::resolve_live_api_key().expect("GEMINI_API_KEY must be set");
         let mut s = GeminiLiveSession::connect(LiveSessionConfig {
             api_key: key,
+            base_url: String::new(),
             model: "gemini-4-live".into(),
             thinking_level: "minimal".into(),
             system_instruction: "Reply in one short sentence.".into(),

@@ -2,6 +2,7 @@
 //! Isolated behind the `live-ws` feature flag on `vayu-cli` so offline/minimal builds carry zero TLS/WS deps.
 
 pub mod gemini;
+pub mod ollama;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -22,6 +23,7 @@ pub struct LiveToolSpec {
 #[derive(Debug, Clone)]
 pub struct LiveSessionConfig {
     pub api_key: String,
+    pub base_url: String,
     pub model: String,
     pub thinking_level: String,
     pub system_instruction: String,
@@ -56,7 +58,7 @@ pub fn normalize_model_name(model: &str) -> String {
     }
 }
 
-/// Provider-agnostic bidirectional live voice/vision session (`gemini-4-live` default; OpenAI Realtime reserved).
+/// Provider-agnostic bidirectional live voice/vision session (`gemini-4-live` / Ollama local models; OpenAI Realtime reserved).
 pub trait RealtimeSession: Send {
     fn send_audio<'a>(&'a self, pcm_16k_s16: &'a [u8]) -> LiveFut<'a, Result<()>>;
     fn send_frame<'a>(&'a self, jpeg: &'a [u8]) -> LiveFut<'a, Result<()>>;

@@ -48,6 +48,8 @@ mod live_context;
 mod live_context_store;
 #[cfg(any(feature = "live-ws", test))]
 mod live_harness;
+#[cfg(any(feature = "live-ws", test))]
+mod live_ollama_audio;
 mod live_runner;
 mod reflex;
 mod sessions;

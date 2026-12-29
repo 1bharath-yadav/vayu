@@ -47,7 +47,7 @@ pub(super) const PERM_META: &[(&str, &str, &str)] = &[
 pub(super) const BUILTIN_SLASH: &[(&str, &str)] = &[
     ("/new", "Start a new chat session"),
     ("/stop", "Abort the active agent run"),
-    ("/live", "Toggle Gemini Live voice session"),
+    ("/live", "Toggle Live voice session"),
     ("/hud", "Show or hide the floating HUD overlay"),
     ("/project", "Pick an active workspace project"),
     ("/clear", "Clear draft, quotes, and attachments"),

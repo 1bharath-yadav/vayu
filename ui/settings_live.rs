@@ -20,6 +20,11 @@ const GEMINI_MODELS: &[&str] = &[
     "gemini-3.8-live",
     "gemini-3.1-flash-live-preview",
 ];
+const OLLAMA_MODELS: &[&str] = &[
+    "qwen3-vl:4b-instruct",
+    "lfm3-omni:latest",
+    "gemma4:e2b",
+];
 const THINKING_LEVELS: &[&str] = &["minimal", "low", "medium", "high"];
 const API_KEYS: &[(&str, &str, &str)] = &[
     ("GEMINI_API_KEY", "Gemini Live (primary)", "Used by models/gemini-4-live & fallbacks"),
@@ -179,12 +184,18 @@ pub fn render_live(s: &DesktopState) -> El {
     let coord_grid = live_bool(s, "coordinate_grid", true);
 
     let prov_seg = segmented_groove(
-        [("gemini", "Gemini Live"), ("openai", "OpenAI (soon)")]
+        [("gemini", "Gemini Live"), ("ollama", "Ollama"), ("openai", "OpenAI (soon)")]
             .into_iter()
             .map(|(id, label)| {
                 let v = id.to_string();
                 segmented_item(format!("lv-prov-{id}"), label, provider == id).on_press(move |st: &mut DesktopState| {
                     set_live(st, "provider", Value::String(v.clone()));
+                    let cur_model = live_str(st, "model", "");
+                    if v == "ollama" && !OLLAMA_MODELS.contains(&cur_model.as_str()) {
+                        set_live(st, "model", Value::String(OLLAMA_MODELS[0].into()));
+                    } else if v == "gemini" && !GEMINI_MODELS.contains(&cur_model.as_str()) {
+                        set_live(st, "model", Value::String(GEMINI_MODELS[0].into()));
+                    }
                 })
             })
             .collect(),
@@ -214,11 +225,12 @@ pub fn render_live(s: &DesktopState) -> El {
             .collect(),
     );
 
+    let active_models = if provider == "ollama" { OLLAMA_MODELS } else { GEMINI_MODELS };
     let preset_seg = segmented_groove(
-        GEMINI_MODELS
+        active_models
             .iter()
             .map(|&m| {
-                let short = m.trim_start_matches("gemini-").trim_end_matches("-preview");
+                let short = m.trim_start_matches("gemini-").trim_end_matches("-preview").trim_end_matches(":latest");
                 let v = m.to_string();
                 segmented_item(format!("lv-mod-{m}"), short, model == m).on_press(move |st: &mut DesktopState| {
                     set_live(st, "model", Value::String(v.clone()));
@@ -255,8 +267,19 @@ pub fn render_live(s: &DesktopState) -> El {
                     let next = !live_bool(st, "enabled", false);
                     set_live(st, "enabled", Value::Bool(next));
                 }),
-                settings_row(None, None, "Provider", "OpenAI Realtime adapter is reserved for future release", muted(), prov_seg),
-                settings_row(None, None, "Model preset", "models/gemini-4-live is verified with GoAway auto-resume", muted(), preset_seg),
+                settings_row(None, None, "Provider", "Gemini Live WebSocket, local Ollama vision+voice, or OpenAI (soon)", muted(), prov_seg),
+                settings_row(
+                    None,
+                    None,
+                    "Model preset",
+                    if provider == "ollama" {
+                        "Local Ollama /api/chat with vision + tools and configured STT/TTS"
+                    } else {
+                        "models/gemini-4-live is verified with GoAway auto-resume"
+                    },
+                    muted(),
+                    preset_seg,
+                ),
                 settings_row(None, None, "Thinking level", "Lower latency uses minimal reasoning tokens", muted(), think_seg),
                 settings_row(None, None, "Audio duplex mode", "Half duplex avoids speaker echo without headphones", muted(), duplex_seg),
             ])),

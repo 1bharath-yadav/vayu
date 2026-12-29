@@ -336,10 +336,19 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             match rpc_call(ep, tok, "live_start", json!({})) {
                 Ok(r) => {
                     let audio_ok = r.get("audio_connected").and_then(Value::as_bool).unwrap_or(true);
-                    let msg = if audio_ok {
-                        "Gemini Live active"
+                    let prov = r.get("provider").and_then(Value::as_str).unwrap_or("gemini");
+                    let model = r.get("model").and_then(Value::as_str).unwrap_or("");
+                    let label = match prov {
+                        "ollama" => "Ollama Live",
+                        "gemini" => "Gemini Live",
+                        _ => "Live",
+                    };
+                    let msg = if !audio_ok {
+                        format!("{label} connected — audio bridge (:7880) unavailable")
+                    } else if !model.is_empty() {
+                        format!("{label} active ({model})")
                     } else {
-                        "Live connected — audio bridge (:7880) unavailable"
+                        format!("{label} active")
                     };
                     let _ = ev_tx.send(UiEvent::Toast(msg.into()));
                 }

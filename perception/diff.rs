@@ -95,6 +95,64 @@ pub fn dirty_tiles(prev: &[(TileRect, u64)], curr: &[(TileRect, u64)]) -> Vec<Ti
         .collect()
 }
 
+/// Compute the minimal enclosing `TileRect` covering dirty tiles, optionally intersected with `clip`.
+/// Pure Rust and cross-platform; returns `None` for empty diffs, zero-area clips/tiles, or no overlap.
+pub fn dirty_bbox(
+    prev: &[(TileRect, u64)],
+    curr: &[(TileRect, u64)],
+    clip: Option<TileRect>,
+) -> Option<TileRect> {
+    if let Some(c) = clip
+        && (c.w == 0 || c.h == 0)
+    {
+        return None;
+    }
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    let mut found = false;
+
+    for tile in dirty_tiles(prev, curr) {
+        if tile.w == 0 || tile.h == 0 {
+            continue;
+        }
+        let (tx0, ty0) = (tile.x, tile.y);
+        let (tx1, ty1) = (tile.x.saturating_add(tile.w), tile.y.saturating_add(tile.h));
+        let (x0, y0, x1, y1) = if let Some(c) = clip {
+            let cx1 = c.x.saturating_add(c.w);
+            let cy1 = c.y.saturating_add(c.h);
+            let ix0 = tx0.max(c.x);
+            let iy0 = ty0.max(c.y);
+            let ix1 = tx1.min(cx1);
+            let iy1 = ty1.min(cy1);
+            if ix1 <= ix0 || iy1 <= iy0 {
+                continue;
+            }
+            (ix0, iy0, ix1, iy1)
+        } else {
+            (tx0, ty0, tx1, ty1)
+        };
+        min_x = min_x.min(x0);
+        min_y = min_y.min(y0);
+        max_x = max_x.max(x1);
+        max_y = max_y.max(y1);
+        found = true;
+    }
+
+    found.then_some(TileRect {
+        x: min_x,
+        y: min_y,
+        w: max_x.saturating_sub(min_x),
+        h: max_y.saturating_sub(min_y),
+    })
+}
+
+/// Return true when at most `max_dirty_tiles` changed between `prev` and `curr`.
+pub fn is_settled(prev: &[(TileRect, u64)], curr: &[(TileRect, u64)], max_dirty_tiles: usize) -> bool {
+    dirty_tiles(prev, curr).len() <= max_dirty_tiles
+}
+
 /// Compute a 64-bit 9x8 grayscale horizontal difference hash (dHash, stride-aware `Rgb8` / `Rgba8`).
 pub fn compute_dhash(frame: &CapturedFrame) -> u64 {
     let fw = frame.width();
@@ -343,5 +401,38 @@ mod tests {
         assert!(decode_png(b"not a png").is_err());
         let bad = CapturedFrame::rgba_identity(2, 2, vec![0; 4]);
         assert!(encode_png(&bad).is_err());
+    }
+
+    #[test]
+    fn dirty_bbox_and_is_settled_handle_clip_zero_area_and_boundaries() {
+        let t0 = TileRect { x: 0, y: 0, w: 16, h: 16 };
+        let t1 = TileRect { x: 32, y: 16, w: 16, h: 16 };
+        let prev = vec![(t0, 1u64), (t1, 2u64)];
+        let curr = vec![(t0, 9u64), (t1, 8u64)];
+
+        assert_eq!(dirty_bbox(&prev, &prev, None), None);
+        assert_eq!(dirty_bbox(&prev, &curr, None), Some(TileRect { x: 0, y: 0, w: 48, h: 32 }));
+        assert_eq!(
+            dirty_bbox(&prev, &curr, Some(TileRect { x: 8, y: 8, w: 12, h: 12 })),
+            Some(TileRect { x: 8, y: 8, w: 8, h: 8 })
+        );
+        assert_eq!(
+            dirty_bbox(&prev, &curr, Some(TileRect { x: 100, y: 100, w: 20, h: 20 })),
+            None
+        );
+        assert_eq!(
+            dirty_bbox(&prev, &curr, Some(TileRect { x: 0, y: 0, w: 0, h: 10 })),
+            None
+        );
+        assert_eq!(
+            dirty_bbox(
+                &[(TileRect { x: 0, y: 0, w: 8, h: 8 }, 1)],
+                &[(TileRect { x: 20, y: 20, w: 8, h: 8 }, 2)],
+                Some(TileRect { x: 0, y: 0, w: 10, h: 10 }),
+            ),
+            None
+        );
+        assert!(is_settled(&prev, &curr, 2));
+        assert!(!is_settled(&prev, &curr, 1));
     }
 }

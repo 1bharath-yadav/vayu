@@ -12,6 +12,82 @@ pub enum ReflexAction {
     ShowHud,
     Scroll { dy: i32 },
     ClickId { id: u32 },
+    OpenApp { target: String },
+    SwitchWorkspace { target: String },
+}
+
+fn is_explicit_linux_platform(raw: &str) -> bool {
+    let low = raw.trim().to_ascii_lowercase();
+    low.starts_with("linux")
+        || low.contains("hyprland")
+        || low.contains("wayland")
+        || low.contains("x11")
+}
+
+fn is_safe_workspace_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 24
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// Platform-aware zero-LLM reflex matcher. Extends `match_reflex` with unambiguous
+/// `open`/`launch <app>` (all platforms) and `switch workspace <n>` (explicit Linux only,
+/// strict token validation to block compositor dispatch injection).
+pub fn match_reflex_for_platform(raw: &str, platform: &str) -> Option<ReflexAction> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(act) = match_reflex(trimmed) {
+        return Some(act);
+    }
+    // Reject questions before stripping trailing punctuation (e.g. "open firefox?").
+    if trimmed.ends_with('?') {
+        return None;
+    }
+    let cleaned = trimmed
+        .trim_end_matches(|c: char| matches!(c, '.' | '!' | ','))
+        .trim()
+        .to_ascii_lowercase();
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 4 {
+        return None;
+    }
+    if words.iter().any(|w| matches!(*w, "and" | "then")) {
+        return None;
+    }
+    let joined = words.join(" ");
+    if let Some(ws) = joined
+        .strip_prefix("switch workspace ")
+        .or_else(|| joined.strip_prefix("go to workspace "))
+    {
+        if !is_explicit_linux_platform(platform) {
+            return None;
+        }
+        let target = ws.trim();
+        return is_safe_workspace_token(target).then(|| ReflexAction::SwitchWorkspace {
+            target: target.to_string(),
+        });
+    }
+    if words.contains(&"to") {
+        return None;
+    }
+    if let Some(app) = joined
+        .strip_prefix("open ")
+        .or_else(|| joined.strip_prefix("launch "))
+    {
+        let target = app.trim();
+        let first = target.split_whitespace().next().unwrap_or("");
+        if !target.is_empty()
+            && !matches!(first, "this" | "that" | "the" | "a" | "an" | "it" | "my")
+        {
+            return Some(ReflexAction::OpenApp {
+                target: target.to_string(),
+            });
+        }
+    }
+    None
 }
 
 /// Resolve annotation TTL in milliseconds (`0` persists until `vayu draw --clear`).
@@ -90,5 +166,35 @@ mod tests {
         assert_eq!(resolve_overlay_ttl_ms(&cfg, None), 5000);
         assert_eq!(resolve_overlay_ttl_ms(&cfg, Some(0)), 0);
         assert_eq!(resolve_overlay_ttl_ms(&cfg, Some(2500)), 2500);
+    }
+
+    #[test]
+    fn platform_gated_reflex_blocks_linux_workspace_on_other_os_and_injections() {
+        assert_eq!(
+            match_reflex_for_platform("switch workspace 3", "linux-hyprland"),
+            Some(ReflexAction::SwitchWorkspace { target: "3".into() })
+        );
+        assert_eq!(
+            match_reflex_for_platform("go to workspace 2", "linux"),
+            Some(ReflexAction::SwitchWorkspace { target: "2".into() })
+        );
+        assert_eq!(match_reflex_for_platform("switch workspace 3", "windows"), None);
+        assert_eq!(match_reflex_for_platform("switch workspace 3", "android"), None);
+        assert_eq!(match_reflex_for_platform("switch workspace 3", "macos"), None);
+        assert_eq!(match_reflex_for_platform("switch workspace 3", ""), None);
+        assert_eq!(match_reflex_for_platform("switch workspace 2, exec foo", "linux-hyprland"), None);
+
+        for plat in ["linux-hyprland", "windows", "android"] {
+            assert_eq!(
+                match_reflex_for_platform("open firefox", plat),
+                Some(ReflexAction::OpenApp { target: "firefox".into() })
+            );
+        }
+        assert_eq!(match_reflex_for_platform("open firefox?", "linux-hyprland"), None);
+        assert_eq!(match_reflex_for_platform("open ", "linux-hyprland"), None);
+        assert_eq!(match_reflex_for_platform("open this file", "linux-hyprland"), None);
+        assert_eq!(match_reflex_for_platform("open the menu", "linux-hyprland"), None);
+        assert_eq!(match_reflex_for_platform("open a new tab", "linux-hyprland"), None);
+        assert_eq!(match_reflex_for_platform("open firefox and search rust", "linux-hyprland"), None);
     }
 }

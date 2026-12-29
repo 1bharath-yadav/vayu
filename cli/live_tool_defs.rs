@@ -236,12 +236,141 @@ pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
     tools
 }
 
+fn classify_platform(raw: &str) -> &'static str {
+    let low = raw.trim().to_ascii_lowercase();
+    if low.starts_with("android") || low.contains("android") {
+        "android"
+    } else if low.starts_with("windows") || low.starts_with("win") {
+        "windows"
+    } else if low.starts_with("linux")
+        || low.contains("hyprland")
+        || low.contains("wayland")
+        || low.contains("x11")
+    {
+        "linux"
+    } else {
+        "unknown"
+    }
+}
+
+/// Compact platform-filtered tool declarations for local Ollama VLMs (reduces prompt prefill tokens
+/// while keeping the same parameter names and strict OS gating as `live_tools_for_platform`).
+pub fn live_tools_compact_for_platform(platform: &str) -> Vec<(String, String, Value)> {
+    let plat = classify_platform(platform);
+    let mut tools = vec![
+        (
+            "point_at".into(),
+            "Point at [0..1000] screen coords.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "x": { "type": "NUMBER" },
+                    "y": { "type": "NUMBER" },
+                    "label": { "type": "STRING" }
+                },
+                "required": ["x", "y"]
+            }),
+        ),
+        (
+            "click_text".into(),
+            "Click visible text label via AX/OCR.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "label": { "type": "STRING" },
+                    "button": { "type": "STRING" }
+                },
+                "required": ["label"]
+            }),
+        ),
+        (
+            "click".into(),
+            "Click [0..1000] screen coords.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "x": { "type": "NUMBER" },
+                    "y": { "type": "NUMBER" },
+                    "button": { "type": "STRING" }
+                },
+                "required": ["x", "y"]
+            }),
+        ),
+        (
+            "inspect_screen".into(),
+            "Capture a fresh screenshot.".into(),
+            json!({ "type": "OBJECT", "properties": {} }),
+        ),
+        (
+            "clear_overlay".into(),
+            "Clear screen annotations.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "id": { "type": "STRING" } }
+            }),
+        ),
+        (
+            "type_text".into(),
+            "Type text into focused input.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "text": { "type": "STRING" } },
+                "required": ["text"]
+            }),
+        ),
+        (
+            "open_app".into(),
+            "Open an app or URL.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ),
+        (
+            "delegate_task".into(),
+            "Run a multi-step coding task asynchronously.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "prompt": { "type": "STRING" } },
+                "required": ["prompt"]
+            }),
+        ),
+    ];
+    if plat == "linux" || plat == "windows" {
+        tools.push((
+            "focus_window".into(),
+            "List or focus a desktop window.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } }
+            }),
+        ));
+    }
+    if plat == "linux" {
+        tools.push((
+            "switch_workspace".into(),
+            "Switch to a workspace.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "target": { "type": "STRING" } },
+                "required": ["target"]
+            }),
+        ));
+    }
+    tools
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn names(plat: &str) -> Vec<String> {
         live_tools_for_platform(plat).into_iter().map(|(n, _, _)| n).collect()
+    }
+
+    fn compact_names(plat: &str) -> Vec<String> {
+        live_tools_compact_for_platform(plat).into_iter().map(|(n, _, _)| n).collect()
     }
 
     #[test]
@@ -258,5 +387,28 @@ mod tests {
         let lin = names("linux-hyprland");
         assert!(lin.iter().any(|n| n == "focus_window"));
         assert!(lin.iter().any(|n| n == "switch_workspace"));
+    }
+
+    #[test]
+    fn compact_tools_strictly_gate_by_platform() {
+        let lin = compact_names("linux-hyprland");
+        assert_eq!(lin.len(), 10);
+        assert!(lin.iter().any(|n| n == "focus_window"));
+        assert!(lin.iter().any(|n| n == "switch_workspace"));
+
+        let win = compact_names("windows");
+        assert_eq!(win.len(), 9);
+        assert!(win.iter().any(|n| n == "focus_window"));
+        assert!(!win.iter().any(|n| n == "switch_workspace"));
+
+        let android = compact_names("android");
+        assert_eq!(android.len(), 8);
+        assert!(!android.iter().any(|n| n == "focus_window"));
+        assert!(!android.iter().any(|n| n == "switch_workspace"));
+
+        let unknown = compact_names("macos");
+        assert_eq!(unknown.len(), 8);
+        assert!(!unknown.iter().any(|n| n == "focus_window"));
+        assert!(!unknown.iter().any(|n| n == "switch_workspace"));
     }
 }

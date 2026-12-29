@@ -474,6 +474,13 @@
         assert_eq!(cfg.live.default_ttl_ms, 0);
         assert_eq!(cfg.live.post_action_delay_ms, 300);
         assert!(cfg.live.proactive_video);
+        apply_live_config_patch(
+            &mut cfg,
+            &json!({ "provider": "ollama", "model": "qwen3-vl:4b-instruct" }),
+        )
+        .unwrap();
+        assert_eq!(cfg.live.provider, "ollama");
+        assert_eq!(cfg.live.model, "qwen3-vl:4b-instruct");
         assert!(apply_live_config_patch(&mut cfg, &json!({ "provider": "bogus" })).is_err());
 
         let mut st = DaemonState::new(cfg);
