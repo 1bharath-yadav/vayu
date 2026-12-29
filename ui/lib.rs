@@ -11,6 +11,7 @@ mod artifact_panel;
 mod artifact_runner;
 mod artifacts_view;
 mod call_mode;
+mod chat_disclosures;
 mod chat_render;
 mod chat_view;
 mod code_highlight;
