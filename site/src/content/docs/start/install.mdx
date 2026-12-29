@@ -47,7 +47,7 @@ The wrapper script detects Termux, Linux, or Windows Git Bash and calls the matc
 | --- | --- |
 | `--check` | Compare installed version against the latest GitHub release. |
 | `--update` | Force reinstall even if the version matches. |
-| `--version <semver>` | Install a pinned release (for example `0.5.9`). |
+| `--version <semver>` | Install a pinned release (for example `0.5.10`). |
 | `--method <auto\|tarball\|deb\|mise>` | Choose install method. |
 | `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
 | `--no-deps` | Skip installing search tools (`fzf`, `rg`, `fd`, `jq`). |
@@ -87,16 +87,16 @@ systemctl --user enable --now vayu.service
 
 ## Debian / Ubuntu (`.deb`)
 
-Download `vayu_0.5.9_amd64.deb` or `vayu_0.5.9_arm64.deb` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) and install with `apt`:
+Download `vayu_0.5.10_amd64.deb` or `vayu_0.5.10_arm64.deb` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) and install with `apt`:
 
 ```bash
-sudo apt install ./vayu_0.5.9_amd64.deb
+sudo apt install ./vayu_0.5.10_amd64.deb
 systemctl --user enable --now vayu.service
 ```
 
 ## Android APK (`dev.vayu.bubble`)
 
-Download `vayu-0.5.9-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally without Gradle:
+Download `vayu-0.5.10-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally without Gradle:
 
 ```bash
 bash mobile/build.sh --mode rune --abi arm64-v8a --install

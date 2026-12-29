@@ -67,7 +67,7 @@ Arch Linux (`packaging/vayu-bin/PKGBUILD` installs `/usr/bin/vayu`, `/usr/bin/va
 cd packaging/vayu-bin && makepkg -si
 ```
 
-Debian/Ubuntu `.deb` files, Termux bionic tarballs, Windows `.zip`, the Android APK (`vayu-0.5.9-android.apk`), and `SHA256SUMS.txt` / `B2SUMS.txt` are on [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest).
+Debian/Ubuntu `.deb` files, Termux bionic tarballs, Windows `.zip`, the Android APK (`vayu-0.5.10-android.apk`), and `SHA256SUMS.txt` / `B2SUMS.txt` are on [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest).
 
 ## CLI
 

@@ -5,17 +5,17 @@ description: Release assets produced by GitHub Actions, AUR PKGBUILD, .deb packa
 
 Tagging `v*` triggers `.github/workflows/release.yml`, which compiles every binary with `--features live-ws`, publishes artifacts to GitHub Releases, and generates `SHA256SUMS.txt` and `B2SUMS.txt`.
 
-## Release assets (`v0.5.9`)
+## Release assets (`v0.5.10`)
 
 | Asset | Platform | Contents |
 | --- | --- | --- |
-| `vayu-0.5.9-x86_64-unknown-linux-gnu.tar.gz` | Linux `x86_64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
-| `vayu_0.5.9_amd64.deb` | Debian/Ubuntu `amd64` | Installs binaries, user unit, desktop entry, hicolor icons |
-| `vayu-0.5.9-aarch64-unknown-linux-gnu.tar.gz` | Linux `aarch64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
-| `vayu_0.5.9_arm64.deb` | Debian/Ubuntu `arm64` | Installs binaries, user unit, desktop entry, hicolor icons |
-| `vayu-0.5.9-aarch64-linux-android.tar.gz` | Termux bionic `arm64` | Standalone `vayu` CLI/daemon (API 26, no `glibc-runner`) |
-| `vayu-0.5.9-x86_64-pc-windows-msvc.zip` | Windows `x86_64` | `vayu.exe` CLI/daemon |
-| `vayu-0.5.9-android.apk` | Android `arm64-v8a` | Zero-Gradle Rune APK (`dev.vayu.bubble`, `< 15 MiB` gate) |
+| `vayu-0.5.10-x86_64-unknown-linux-gnu.tar.gz` | Linux `x86_64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
+| `vayu_0.5.10_amd64.deb` | Debian/Ubuntu `amd64` | Installs binaries, user unit, desktop entry, hicolor icons |
+| `vayu-0.5.10-aarch64-unknown-linux-gnu.tar.gz` | Linux `aarch64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
+| `vayu_0.5.10_arm64.deb` | Debian/Ubuntu `arm64` | Installs binaries, user unit, desktop entry, hicolor icons |
+| `vayu-0.5.10-aarch64-linux-android.tar.gz` | Termux bionic `arm64` | Standalone `vayu` CLI/daemon (API 26, no `glibc-runner`) |
+| `vayu-0.5.10-x86_64-pc-windows-msvc.zip` | Windows `x86_64` | `vayu.exe` CLI/daemon |
+| `vayu-0.5.10-android.apk` | Android `arm64-v8a` | Zero-Gradle Rune APK (`dev.vayu.bubble`, `< 15 MiB` gate) |
 | `SHA256SUMS.txt`, `B2SUMS.txt` | All | Checksums for all release assets |
 
 ## CI checks (`.github/workflows/ci.yml`)
