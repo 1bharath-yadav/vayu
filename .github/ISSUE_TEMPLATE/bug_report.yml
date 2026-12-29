@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a reproducible problem in Vayu
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Do not include credentials, private screen contents, audio, or unredacted logs.
+        Redact personal paths and identifiers before sharing diagnostic output.
+  - type: input
+    id: version
+    attributes:
+      label: Vayu version or commit
+      placeholder: e.g. v0.5.9 or a short commit hash
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Linux
+        - Windows
+        - Android / Termux
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest safe sequence that reproduces the issue.
+      placeholder: 1. Run ...\n2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant diagnostics (redacted)
+      description: Include command output only after removing secrets, screen text, personal paths, and identifiers.
+      render: text
+    validations:
+      required: false

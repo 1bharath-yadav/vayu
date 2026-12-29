@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest a focused improvement to Vayu
+title: "feature: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Do not attach credentials, private screen contents, audio, or other sensitive data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or user need
+      description: What task is difficult or currently unsupported?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful change and how it should behave.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Relevant platform(s)
+      multiple: true
+      options:
+        - Linux
+        - Windows
+        - Android / Termux
+        - Cross-platform
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false

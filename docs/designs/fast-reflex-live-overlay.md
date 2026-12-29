@@ -3,7 +3,7 @@
 * **Author:** Vayu maintainer
 * **Date:** 2026-12-27
 * **Status:** Implemented (Slices 1–3 verified offline + live `models/gemini-4-live` tool-call handshake; audio I/O loop and Windows/Android cross-compiles noted below)
-* **Predecessor Brief:** [concepts_brief.md](../../concepts_brief.md)
+* **Predecessor Brief:** [concepts_brief.md](../maintainers/concepts_brief.md)
 
 ## 1. Overview & Goals
 
