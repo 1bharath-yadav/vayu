@@ -9,7 +9,7 @@ description: Android / Termux-specific `vayu` capabilities
 Visual navigation is the **primary cross-platform workflow** whenever a shortcut isn't guaranteed:
 1. Press **Home** (`press_key("home")` / `keyevent 3`).
 2. Swipe/drag up (`drag(820, 500, 260, 500)`) to open the **app drawer / app center** and find apps visually (or scroll sideways across home pages).
-3. Use `click_text` (Fast AX `127.0.0.1:7880/dump`, `19–46 ms`) → `zoom_region + click` / `drag` / `scroll` inside any app, game, or WebView.
+3. Use `click_text` (Vayu Fast AX bridge when the Android app and accessibility service are available) → `zoom_region + click` / `drag` / `scroll` inside apps and WebViews.
 4. `click` and `drag` verify frame freshness automatically — if `stale_frame: true` is returned, inspect the newly attached frame and retry.
 
 ### Fast Shortcuts (80/20 Layer on Top of Visual Navigation)
@@ -52,10 +52,10 @@ When a direct API/Intent is clearly faster and reliable, run it via `run_command
    adb -s 127.0.0.1:5555 shell ime set com.google.android.inputmethod.latin/com.google.android.inputmethod.latin.LatinIME
    ```
 
-4. /sdcard is the home path for user if all things and wors should be done and moved here.
+4. Termux's home directory is `$HOME` (normally `/data/data/com.termux/files/home`). For shared Android storage, run `termux-setup-storage` once and use `~/storage/shared` or `~/storage/downloads`; do not treat `/sdcard` as Termux's home directory.
 ## 4. Frequent Media Tools (`yt-dlp` & `ffmpeg`)
 
-Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, `ffmpeg` via `pkg`). Save downloads to `~/storage/downloads` when shared storage is enabled (otherwise `~/Downloads`):
+Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, `ffmpeg` via `pkg`). Save downloads to `~/storage/downloads` after `termux-setup-storage` has enabled shared storage (otherwise use `~/Downloads`):
 - **Download video (best quality):** `yt-dlp -f "bv*+ba/b" -P ~/storage/downloads "<URL>"`
 - **Download audio only (M4A/MP3):** `yt-dlp -x --audio-format mp3 -P ~/storage/downloads "<URL>"`
 - **Compress video for WhatsApp/sharing:** `ffmpeg -i input.mp4 -vf "scale='min(720,iw)':-2" -c:v libx264 -crf 28 -c:a aac -b:a 96k share.mp4`
@@ -64,7 +64,7 @@ Both are installed automatically by `ops/install-termux.sh` (`yt-dlp` via `uv`, 
 
 Never dump all contacts, all apps, all SMS, or all files, and never search with **exact/literal names** (casing, spelling, middle names, and package IDs vary). Always filter with fuzzy or case-insensitive regex tools (`fzf`, `rg`, `fd`, `jq` — installed by `ops/install-termux.sh`) and cap results:
 - **Fuzzy match (partial/typo tolerant):** `... | fzf --filter="<query>" | head -n 20` *(always pass `--filter`; never run interactive `fzf`)*
-- **Regex in text/lists:** `rg -i "<regex>"` | **Files:** `fd -i "<pattern>" /sdcard | head -n 20`
+- **Regex in text/lists:** `rg -i "<regex>"` | **Files:** `fd -i "<pattern>" ~/storage/shared | head -n 20` (after `termux-setup-storage`)
 - **Regex in JSON:** `jq -r '.[] | select(.name | test("<regex>"; "i")) | ...' | head -n 20`
 
 ## 6. Daily Tasks (80% of Actions)
@@ -115,7 +115,7 @@ Never dump all contacts, all apps, all SMS, or all files, and never search with 
 
 ## 7. Privilege & Transport Chain
 
-`vayu` automatically tries, in order, and reports the active route in `capture_method`:
+`vayu` automatically tries, in order. `capture_method` reports the capture implementation; `capture_transport` reports the selected Android route:
 1. **`self-adb`** — Termux Self-ADB pinned on `127.0.0.1:5555` (`adb -s 127.0.0.1:5555 exec-out ...`, recommended).
 2. **`shizuku-rish`** — Shizuku `rish` with `RISH_APPLICATION_ID=com.termux`.
 3. **`root-su`** — `su -c` (skips Termux's fake `su` stub).
@@ -145,5 +145,5 @@ Pair Self-ADB from the **Vayu** Android app: **Settings → Setup → Perception
 - **Socket path:** `$TMPDIR/vayu.sock` (not `/data/local/tmp`). If running on port `7878` locally, clear any PC `adb reverse --remove tcp:7878` first.
 - **`uv` on Termux:** Installed automatically by `ops/install-termux.sh`; isolate Python packages in `~/.local/share/vayu/venv`.
 - **`mise` stale CDN:** Pass `MISE_USE_VERSIONS_HOST=0` and clear `~/.cache/mise/github*vayu*` when upgrading `vayu` via `mise`.
-- **Phantom Process Killer (Android 12+):** `adb shell settings put global max_phantom_processes 2147483647` (done automatically after Self-ADB pairing).
+- **Phantom process handling (Android 12+):** after Self-ADB pairing, Vayu attempts to disable `settings_enable_monitor_phantom_procs` and whitelist `com.termux` through the pinned ADB connection. The pairing script ignores failures, so verify device behavior; it does not set `max_phantom_processes`.
 - **Dynamic model catalog:** `ops/models.json` is auto-synced by the Android app; never assume hardcoded model lists.
