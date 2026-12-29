@@ -610,32 +610,64 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
         } else {
             0.0
         };
-        let mut status_row = row().key("thinking-row").w_full().min_w(0.0).flex_wrap().center_y().gap(8.0).py(4.0)
-            .child(crate::opencode_anim::soft_radar_spinner(s.now, 16.0, accent()))
+        let mut toggle_hdr = row()
+            .key("thinking-toggle")
+            .role("button")
+            .min_w(0.0)
+            .center_y()
+            .gap(7.0)
+            .py(3.0)
+            .pr(6.0)
+            .child(crate::opencode_anim::soft_radar_spinner(s.now, 15.0, accent()))
             .child(crate::opencode_anim::activity_shimmer(status_txt, s.now))
             .child(if streaming.is_some() { crate::opencode_anim::streaming_cursor(s.now) } else { el() })
             .child(lbl(ag, 11.5, muted()));
         if elapsed >= 0.1 {
-            status_row = status_row.child(lbl(format!("· {elapsed:.1}s"), 11.5, muted()));
+            toggle_hdr = toggle_hdr.child(lbl(format!("· {elapsed:.1}s"), 11.5, muted()));
         }
-        status_row = status_row.child(el().grow(1.0).min_w(0.0)).child(
-            el().key("thinking-stop").role("button").px(8.0).py(3.0).radius(6.0).fill(surface_alt())
-                .child(lbl("Stop", 11.0, red()))
-                .on_press(|st: &mut DesktopState| {
-                    st.send_rpc(RpcCmd::AbortRun);
-                    st.prompt_busy = false;
-                }),
-        );
+        toggle_hdr = toggle_hdr
+            .child(icon(if s.thinking_expanded { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
+            .on_press(|st: &mut DesktopState| {
+                st.thinking_expanded = !st.thinking_expanded;
+            });
+        let status_row = row().key("thinking-row").w_full().min_w(0.0).center_y().gap(8.0).py(2.0)
+            .child(toggle_hdr)
+            .child(el().grow(1.0).min_w(0.0))
+            .child(
+                el().key("thinking-stop").role("button").px(8.0).py(3.0).radius(6.0).fill(surface_alt())
+                    .child(lbl("Stop", 11.0, red()))
+                    .on_press(|st: &mut DesktopState| {
+                        st.send_rpc(RpcCmd::AbortRun);
+                        st.prompt_busy = false;
+                    }),
+            );
         let mut activity = col().w_full().min_w(0.0).gap(5.0)
             .child(status_row);
-        if !s.live_thought.trim().is_empty() {
-            activity = activity.child(render_thought_disclosure(
-                "live".into(),
-                &s.live_thought,
-                s.thinking_expanded,
-                streaming.is_none() && !has_running_tool,
-                s.now,
-            ));
+        if s.thinking_expanded {
+            let thought_body = if s.live_thought.trim().is_empty() {
+                "Waiting for streamed thinking…".to_string()
+            } else {
+                s.live_thought.trim().to_string()
+            };
+            activity = activity.child(
+                col()
+                    .key("thinking-stream-box")
+                    .w_full()
+                    .min_w(0.0)
+                    .max_h(220.0)
+                    .scroll(ScrollSpec { stick_bottom: true })
+                    .px(10.0)
+                    .py(8.0)
+                    .radius(10.0)
+                    .fill(surface())
+                    .border(1.0, border())
+                    .child(
+                        rune::text(thought_body)
+                            .font(rune::TextStyle::new(11.4, 420.0).lh(16.5))
+                            .color(muted())
+                            .wrap_anywhere(),
+                    ),
+            );
         }
         if !s.live_tools.is_empty() {
             let is_open = s.expanded_tools.contains("live");

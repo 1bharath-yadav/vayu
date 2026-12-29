@@ -87,8 +87,8 @@ impl DesktopState {
                 }
                 UiEvent::PromptThought { text } => {
                     self.live_thought.push_str(&text);
-                    if self.live_thought.len() > 600 {
-                        let skip = self.live_thought.len() - 600;
+                    if self.live_thought.len() > 6000 {
+                        let skip = self.live_thought.len() - 6000;
                         let cut = self.live_thought.char_indices().find(|(i, _)| *i >= skip).map(|(i, _)| i).unwrap_or(0);
                         self.live_thought = self.live_thought[cut..].to_string();
                     }
