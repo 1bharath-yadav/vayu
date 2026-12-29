@@ -51,6 +51,7 @@ mod live_runner;
 mod reflex;
 mod sessions;
 mod skills;
+mod swarm_transcript;
 mod sys_rpc;
 mod voice_io;
 

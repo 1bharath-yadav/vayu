@@ -61,6 +61,10 @@ pub struct WorkerRecord {
     pub target: String,
     pub status: String,
     pub task: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub parent_id: String,
     pub started_at: u64,
     pub last_status: String,
     pub status_since: u64,
@@ -89,6 +93,7 @@ impl WorkerRecord {
             worktree: worktree.into(), worktree_tool: default_worktree_tool(),
             branch: branch.into(), backend: backend.into(),
             target: target.into(), status: initial.clone(), task: task.into(),
+            session_id: String::new(), parent_id: String::new(),
             started_at: now, last_status: initial, status_since: now,
             last_transition: now, stalled: false,
         }
@@ -244,20 +249,43 @@ impl SwarmRegistry {
         }
     }
 
-    /// Converts workers to compact `SwarmNode` items for the HUD/bubble.
-    pub fn to_hud_nodes(&self) -> Vec<SwarmNode> {
+    /// Returns active (non-stopped) workers belonging to `session_id`.
+    pub fn for_session(&self, session_id: &str) -> Vec<&WorkerRecord> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            return Vec::new();
+        }
         self.workers
             .iter()
-            .map(|w| SwarmNode {
-                id: w.id.clone(),
-                agent: w.agent.clone(),
-                status: if w.stalled {
-                    "stalled".to_string()
-                } else {
-                    w.status.clone()
-                },
-            })
+            .filter(|w| w.status != "stopped" && w.session_id == sid)
             .collect()
+    }
+
+    /// Converts workers to compact `SwarmNode` items for the HUD/bubble.
+    pub fn to_hud_nodes(&self) -> Vec<SwarmNode> {
+        Self::records_to_hud_nodes(self.workers.iter())
+    }
+
+    /// Converts active workers scoped to `session_id` into `SwarmNode` items.
+    pub fn to_hud_nodes_for_session(&self, session_id: &str) -> Vec<SwarmNode> {
+        Self::records_to_hud_nodes(self.for_session(session_id).into_iter())
+    }
+
+    fn records_to_hud_nodes<'a>(iter: impl Iterator<Item = &'a WorkerRecord>) -> Vec<SwarmNode> {
+        iter.map(|w| SwarmNode {
+            id: w.id.clone(),
+            agent: w.agent.clone(),
+            status: if w.stalled {
+                "stalled".to_string()
+            } else {
+                w.status.clone()
+            },
+            session_id: w.session_id.clone(),
+            parent_id: w.parent_id.clone(),
+            task: w.task.clone(),
+            stalled: w.stalled,
+        })
+        .collect()
     }
 }
 
@@ -474,5 +502,26 @@ mod tests {
         assert!(!reg.get("w1").unwrap().stalled);
         assert!(reg.remove("w1").is_some());
         assert!(reg.set_status("missing", "done", 1, 0).is_err());
+    }
+
+    #[test]
+    fn for_session_filters_by_session_and_excludes_stopped() {
+        let mut reg = SwarmRegistry::load(std::env::temp_dir().join(format!("vayu-sw-sess-{}.json", std::process::id()))).unwrap();
+        let mut w1 = WorkerRecord::new("w1", "codex", "/r", "/wt1", "b1", "tmux", "t1", "task1", 10);
+        w1.session_id = "s-a".into();
+        let mut w2 = WorkerRecord::new("w2", "claude", "/r", "/wt2", "b2", "tmux", "t2", "task2", 10);
+        w2.session_id = "s-b".into();
+        let mut w3 = WorkerRecord::new("w3", "omp", "/r", "/wt3", "b3", "tmux", "t3", "task3", 10);
+        w3.session_id = "s-a".into();
+        w3.status = "stopped".into();
+        let w4 = WorkerRecord::new("w4", "codex", "/r", "/wt4", "b4", "tmux", "t4", "legacy", 10);
+        reg.upsert(w1).unwrap();
+        reg.upsert(w2).unwrap();
+        reg.upsert(w3).unwrap();
+        reg.upsert(w4).unwrap();
+        let sa: Vec<&str> = reg.for_session("s-a").iter().map(|w| w.id.as_str()).collect();
+        assert_eq!(sa, vec!["w1"]);
+        assert!(reg.for_session("s-new").is_empty());
+        assert!(reg.for_session("").is_empty());
     }
 }

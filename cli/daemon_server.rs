@@ -158,7 +158,7 @@ pub(crate) async fn handle_stream<R, W>(
                     user_text: String::new(),
                     hub_seq: st.hub_seq,
                 };
-                let w = load_swarm_nodes(&st.cfg);
+                let w = load_swarm_nodes_for_session(&st.cfg, &st.session);
                 (st.tx.subscribe(), s, w, st.hud_hidden)
             };
             if write_json_line(&mut writer, &init_state).await.is_err() {
@@ -531,7 +531,7 @@ async fn handle_prompt_rpc(
         state.lock().await.broker.finish_grace(&grace_job_id);
     }
 
-    let (full_prompt, effective_agent, project_cwd, scratch_dir, dot_ws, abort_sig) = {
+    let (full_prompt, effective_agent, project_cwd, scratch_dir, dot_ws, session_id_env, abort_sig) = {
         let mut st = state.lock().await;
         if reset_req || session_req.is_some_and(|s| !s.trim().is_empty() && s.trim() != st.session) {
             st.reset_session_in_project(session_req, project_req);
@@ -631,6 +631,7 @@ async fn handle_prompt_rpc(
             proj_cwd,
             crate::attachments::session_scratch_dir(&st.session),
             dot_ws,
+            st.session.clone(),
             Arc::clone(&st.abort_signal),
         )
     };
@@ -722,6 +723,7 @@ async fn handle_prompt_rpc(
             Some(&scratch_dir),
             dot_id_env.as_deref(),
             dot_ws.as_deref(),
+            Some(&session_id_env),
             on_event,
             Some(on_approval),
         )

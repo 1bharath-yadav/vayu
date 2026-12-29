@@ -382,6 +382,7 @@ pub fn run_agent_prompt_with_dot_env_events(
         scratch_dir,
         dot_id,
         dot_workspace,
+        None,
         on_event,
         None,
     )
@@ -398,6 +399,7 @@ pub fn run_agent_prompt_with_bridge(
     scratch_dir: Option<&std::path::Path>,
     dot_id: Option<&str>,
     dot_workspace: Option<&std::path::Path>,
+    session_id: Option<&str>,
     on_event: Option<crate::agent_stream::EventSink>,
     on_approval: Option<crate::agent_permissions::ApprovalHandler>,
 ) -> Result<(String, String)> {
@@ -446,6 +448,9 @@ pub fn run_agent_prompt_with_bridge(
     if let Some(ws) = dot_workspace {
         let _ = std::fs::create_dir_all(ws);
         cmd.env("VAYU_DOT_WORKSPACE", ws);
+    }
+    if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.env("VAYU_SESSION_ID", sid);
     }
     let mut child = cmd
         .spawn()

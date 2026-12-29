@@ -312,6 +312,19 @@ impl SwarmManager {
         agent: Option<&str>,
         cmd: Option<&str>,
     ) -> Result<WorkerRecord> {
+        self.spawn_in_session(id, repo, task, agent, cmd, None)
+    }
+
+    /// Creates a worker bound to an explicit `session_id` (falling back to `VAYU_SESSION_ID`).
+    pub fn spawn_in_session(
+        &mut self,
+        id: &str,
+        repo: &Path,
+        task: &str,
+        agent: Option<&str>,
+        cmd: Option<&str>,
+        session_id: Option<&str>,
+    ) -> Result<WorkerRecord> {
         validate_worker_id(id)?;
         if self.registry.get(id).is_some() {
             return Err(VayuError::Denied(format!(
@@ -372,6 +385,14 @@ impl SwarmManager {
             branch, backend, target, task, now_unix(),
         );
         record.worktree_tool = worktree_tool.as_str().to_string();
+        if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            record.session_id = sid.to_string();
+        } else if let Ok(sid) = std::env::var("VAYU_SESSION_ID") {
+            record.session_id = sid.trim().to_string();
+        }
+        if let Ok(pid) = std::env::var("VAYU_PARENT_WORKER") {
+            record.parent_id = pid.trim().to_string();
+        }
         if let Err(cause) = self.registry.upsert(record.clone()) {
             let cleanup_errors = cleanup_spawn_resources(
                 Some((&record.backend, &record.target)),

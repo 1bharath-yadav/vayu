@@ -35,7 +35,7 @@ pub fn voice_phase_str(p: VoicePhase) -> &'static str {
     }
 }
 
-pub(crate) fn load_swarm_nodes_detail(cfg: &Config) -> Vec<Value> {
+pub(crate) fn load_swarm_nodes_detail(cfg: &Config, session_filter: Option<&str>) -> Vec<Value> {
     let Ok(mut reg) = SwarmRegistry::load_default() else {
         return Vec::new();
     };
@@ -44,22 +44,27 @@ pub(crate) fn load_swarm_nodes_detail(cfg: &Config) -> Vec<Value> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     reg.refresh_stalls(now, cfg.swarm.stall_sec);
-    reg.list()
-        .iter()
+    let rows: Vec<_> = match session_filter {
+        Some(sid) => reg.for_session(sid),
+        None => reg.list().iter().collect(),
+    };
+    rows.into_iter()
         .map(|w| {
             json!({
                 "id": w.id,
                 "agent": w.agent,
-                "status": w.status,
+                "status": if w.stalled { "stalled" } else { w.status.as_str() },
                 "task": w.task,
                 "stalled": w.stalled,
                 "branch": w.branch,
+                "session_id": w.session_id,
+                "parent_id": w.parent_id,
             })
         })
         .collect()
 }
 
-pub(crate) fn load_swarm_nodes(cfg: &Config) -> Vec<SwarmNode> {
+pub(crate) fn load_swarm_nodes_for_session(cfg: &Config, session_id: &str) -> Vec<SwarmNode> {
     let Ok(mut reg) = SwarmRegistry::load_default() else {
         return Vec::new();
     };
@@ -68,7 +73,14 @@ pub(crate) fn load_swarm_nodes(cfg: &Config) -> Vec<SwarmNode> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     reg.refresh_stalls(now, cfg.swarm.stall_sec);
-    reg.to_hud_nodes()
+    reg.to_hud_nodes_for_session(session_id)
+}
+
+pub(crate) fn count_active_swarm_workers() -> usize {
+    let Ok(reg) = SwarmRegistry::load_default() else {
+        return 0;
+    };
+    reg.list().iter().filter(|w| w.status != "stopped").count()
 }
 
 pub(crate) fn constant_time_eq(a: &str, b: &str) -> bool {

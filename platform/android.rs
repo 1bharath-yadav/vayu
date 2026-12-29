@@ -33,6 +33,7 @@ fn fast_ax_auth_header() -> String {
 pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "state",
     "swarm",
+    "swarm_worker_session",
     "listen",
     "stop",
     "hide",

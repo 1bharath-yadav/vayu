@@ -18,6 +18,37 @@ use crate::{
     sessions, skills,
 };
 
+/// Resolve active chat session for `vayu swarm spawn` so workers spawned from pooled
+/// warm agents (`acp`/`app-server`) or direct CLI inherit the current daemon session.
+fn resolve_active_session_for_spawn(cfg: &Config) -> Option<String> {
+    if let Ok(sid) = std::env::var("VAYU_SESSION_ID") {
+        let t = sid.trim();
+        if !t.is_empty() {
+            return Some(t.to_string());
+        }
+    }
+    let tok = (!cfg.daemon.auth_token.is_empty()).then_some(cfg.daemon.auth_token.as_str());
+    if let Ok(resp) = daemon::call_daemon("state", json!({}), tok)
+        && resp.ok
+        && let Some(sid) = resp
+            .result
+            .as_ref()
+            .and_then(|v| v.get("session"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(sid.to_string());
+    }
+    let raw = std::fs::read_to_string(daemon::session_file_path()).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    val.get("session")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String>)> {
     match command {
         Commands::Act { action } => {
@@ -221,7 +252,8 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     ))
                 }
                 SwarmCmd::Spawn { id, task, agent, repo } => {
-                    let rec = mgr.spawn(&id, &repo, &task, agent.as_deref(), None)?;
+                    let active_sid = resolve_active_session_for_spawn(&cfg);
+                    let rec = mgr.spawn_in_session(&id, &repo, &task, agent.as_deref(), None, active_sid.as_deref())?;
                     audit::record_audit("swarm_spawn", &id, "ok");
                     Ok((
                         json!({

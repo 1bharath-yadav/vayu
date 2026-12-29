@@ -1,7 +1,7 @@
 //! Core RPC handlers: status, swarm, listen, sessions, catalog, projects, skills, agent/swarm config.
 
 use serde_json::{Value, json};
-use vayu_core::{RpcRequest, RpcResponse};
+use vayu_core::{HudEvent, RpcRequest, RpcResponse};
 use crate::daemon::DaemonState;
 use crate::daemon_config::*;
 
@@ -38,7 +38,15 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             RpcResponse::ok(&req.id, json!({ "paired": true, "token": tok, "platform": state.platform.name() }))
         }
         "swarm" => {
-            let workers = load_swarm_nodes_detail(&state.cfg);
+            let all = req.params.get("all").and_then(Value::as_bool).unwrap_or(false);
+            let filter_sid = req
+                .params
+                .get("session_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let scope = if all { None } else { Some(filter_sid.unwrap_or(&state.session)) };
+            let workers = load_swarm_nodes_detail(&state.cfg, scope);
             let links: Vec<Value> = state
                 .swarm_links
                 .iter()
@@ -47,10 +55,55 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             RpcResponse::ok(
                 &req.id,
                 json!({
+                    "session_id": scope.unwrap_or(""),
                     "workers": workers,
                     "count": workers.len(),
+                    "global_worker_count": count_active_swarm_workers(),
                     "links": links,
                     "link_seq": state.swarm_link_seq,
+                }),
+            )
+        }
+        "swarm_worker_session" => {
+            let wid = req.params.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            if wid.is_empty() {
+                return Some(RpcResponse::err(&req.id, "invalid_args", "missing worker id", None));
+            }
+            let mut reg = vayu_swarm::SwarmRegistry::load_default().ok();
+            if let Some(r) = reg.as_mut() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                r.refresh_stalls(now, state.cfg.swarm.stall_sec);
+            }
+            let rec = reg.as_ref().and_then(|r| r.get(wid)).cloned();
+            let Some(w) = rec else {
+                return Some(RpcResponse::err(&req.id, "not_found", format!("worker '{wid}' not found"), None));
+            };
+            // Prefer dedicated worker session JSON when it exists; otherwise expose live pane output.
+            let worker_sid = format!("swarm-{wid}");
+            let saved = crate::sessions::load_session(&worker_sid)
+                .or_else(|| (!w.session_id.is_empty() && w.session_id != state.session).then(|| crate::sessions::load_session(&w.session_id)).flatten());
+            let peek = vayu_swarm::SwarmManager::new(state.cfg.swarm.clone())
+                .ok()
+                .and_then(|m| m.peek(wid, 80).ok())
+                .unwrap_or_default();
+            let history: Vec<(String, String)> = saved.as_ref().map(|s| s.history.clone()).unwrap_or_default();
+            let messages = crate::swarm_transcript::load_worker_messages(&w, &history, &state.swarm_links);
+            RpcResponse::ok(
+                &req.id,
+                json!({
+                    "id": w.id,
+                    "agent": w.agent,
+                    "status": if w.stalled { "stalled" } else { w.status.as_str() },
+                    "task": w.task,
+                    "branch": w.branch,
+                    "parent_id": w.parent_id,
+                    "session_id": saved.as_ref().map(|s| s.id.as_str()).unwrap_or(&worker_sid),
+                    "history": history,
+                    "messages": messages,
+                    "output": peek,
                 }),
             )
         }
@@ -92,8 +145,11 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                     state.session_title = rec.title;
                     state.project_id = rec.project_id;
                     state.history = rec.history;
+                    state.swarm_links.clear();
                     state.last_text = state.session_title.clone();
                     state.hub_seq += 1;
+                    let workers = load_swarm_nodes_for_session(&state.cfg, &state.session);
+                    let _ = state.tx.send(HudEvent::Swarm { workers });
                     state.save_session();
                     state.emit_state();
                     RpcResponse::ok(&req.id, json!({

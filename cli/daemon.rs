@@ -224,9 +224,11 @@ impl DaemonState {
             self.project_id = pid.trim().to_string();
         }
         self.history.clear();
+        self.swarm_links.clear();
         self.last_text = "New session".into();
         self.hub_seq += 1;
         self.save_session();
+        let _ = self.tx.send(HudEvent::Swarm { workers: Vec::new() });
         self.emit_state();
     }
 
@@ -252,7 +254,12 @@ impl DaemonState {
     }
 
     pub fn snapshot_json(&self) -> Value {
-        let workers = load_swarm_nodes(&self.cfg);
+        let workers = load_swarm_nodes_for_session(&self.cfg, &self.session);
+        let links: Vec<Value> = self
+            .swarm_links
+            .iter()
+            .map(|(from, to, seq)| json!({ "from": from, "to": to, "seq": seq }))
+            .collect();
         json!({
             "session": self.session,
             "session_title": self.session_title,
@@ -269,6 +276,9 @@ impl DaemonState {
             "hub_seq": self.hub_seq,
             "platform": self.platform.name(),
             "workers": workers,
+            "global_worker_count": count_active_swarm_workers(),
+            "links": links,
+            "link_seq": self.swarm_link_seq,
         })
     }
 

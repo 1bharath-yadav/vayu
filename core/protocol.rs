@@ -218,6 +218,14 @@ pub struct SwarmNode {
     pub id: String,
     pub agent: String,
     pub status: String,
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub parent_id: String,
+    #[serde(default)]
+    pub task: String,
+    #[serde(default)]
+    pub stalled: bool,
 }
 
 /// A2A v1.0-aligned task lifecycle states reused by daemon jobs, Dots, and Swarm runs.
