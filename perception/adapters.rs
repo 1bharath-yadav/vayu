@@ -31,7 +31,9 @@ pub fn find_vlm_gguf_pair_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
     let mut models = Vec::new();
     let mut mmprojs = Vec::new();
     for root in roots {
-        let Ok(rd) = std::fs::read_dir(root) else { continue };
+        let Ok(rd) = std::fs::read_dir(root) else {
+            continue;
+        };
         for entry in rd.flatten() {
             let p = entry.path();
             if !p.is_file() {
@@ -52,9 +54,49 @@ pub fn find_vlm_gguf_pair_in(roots: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
             }
         }
     }
-    let mmproj = mmprojs.into_iter().next()?;
-    let model = models.into_iter().next()?;
-    Some((model, mmproj))
+    models.sort();
+    mmprojs.sort();
+
+    // llama.cpp projector files generally repeat the model family in their name,
+    // while replacing the model quantization with a projector precision (often
+    // f16). Never pair arbitrary first entries: mismatched GGUFs fail at runtime
+    // or can silently load an unrelated multimodal architecture.
+    for model in &models {
+        let model_key = vlm_family_key(model, false)?;
+        for mmproj in &mmprojs {
+            if vlm_family_key(mmproj, true).as_deref() == Some(model_key.as_str()) {
+                return Some((model.clone(), mmproj.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn vlm_family_key(path: &Path, is_mmproj: bool) -> Option<String> {
+    let file = path.file_name()?.to_str()?.to_ascii_lowercase();
+    let stem = file.strip_suffix(".gguf")?;
+    let stem = if is_mmproj {
+        stem.strip_prefix("mmproj-")
+            .or_else(|| stem.strip_prefix("mmproj_"))
+            .unwrap_or(stem)
+    } else {
+        stem
+    };
+
+    let mut key = Vec::new();
+    let mut in_quant_suffix = false;
+    for token in stem.split(['-', '_']).filter(|part| !part.is_empty()) {
+        let quant_start = token
+            .strip_prefix('q')
+            .is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        if quant_start || matches!(token, "f16" | "fp16" | "bf16" | "f32" | "fp32") {
+            in_quant_suffix = true;
+        }
+        if !in_quant_suffix {
+            key.push(token);
+        }
+    }
+    (!key.is_empty()).then(|| key.join("-"))
 }
 
 fn has_any_gguf_in(roots: &[PathBuf]) -> bool {
@@ -127,7 +169,8 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
             note: if has_rapidocr {
                 "Loaded from ~/.local/share/vayu/venv".into()
             } else {
-                "Optional: `uv pip install rapidocr-onnxruntime` into ~/.local/share/vayu/venv".into()
+                "Optional: `uv pip install rapidocr-onnxruntime` into ~/.local/share/vayu/venv"
+                    .into()
             },
         },
         PerceptionAdapterInfo {
@@ -146,7 +189,8 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
             kind: "capture+dhash".into(),
             available: true,
             accelerator: "CPU".into(),
-            note: "Always available: CapturedFrame (Rgb8/Rgba8), dhash, A1..H8 cells, dirty_tiles".into(),
+            note: "Always available: CapturedFrame (Rgb8/Rgba8), dhash, A1..H8 cells, dirty_tiles"
+                .into(),
         },
     ]
 }
@@ -154,7 +198,8 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
 /// Concise next-step hint for `vayu observe` (standalone, no external `oa` dependency).
 pub fn observe_next_hint() -> String {
     if find_bin("llama-mtmd-cli").is_some() && find_vlm_gguf_pair().is_some() {
-        return "Use `vayu act click-text \"<label>\"` for 1-turn clicks or `--deep` for VLM".into();
+        return "Use `vayu act click-text \"<label>\"` for 1-turn clicks or `--deep` for VLM"
+            .into();
     }
     if cfg!(target_os = "android") && !has_bin("tesseract") {
         return "Enable Fast AX in Vayu Device tab or `pkg install -y tesseract`".into();
@@ -182,23 +227,17 @@ pub fn parse_rapidocr_json(raw: &str) -> Result<Vec<UiElement>> {
 }
 
 /// Parse VLM UI-grounding JSON (`[{"label":"...","box":[x1,y1,x2,y2]}]`), tolerating markdown fences.
-/// Coordinates are treated as pixels when any value exceeds 1000, or normalized `0..=1000` otherwise.
+/// Coordinates in `0..=1000` are treated as normalized, independent of image size.
+/// The prompt sent to the VLM requests normalized coordinates, so a small image
+/// must not cause a normalized box to be mistaken for pixel coordinates.
 pub fn parse_vlm_elements_json(raw: &str, width: u32, height: u32) -> Result<Vec<UiElement>> {
     let start = raw.find('[').ok_or_else(|| {
         VayuError::Runtime("llama-mtmd-cli output did not contain a JSON array".into())
     })?;
-    let end = raw.rfind(']').ok_or_else(|| {
-        VayuError::Runtime("llama-mtmd-cli JSON array was truncated".into())
-    })?;
+    let end = raw
+        .rfind(']')
+        .ok_or_else(|| VayuError::Runtime("llama-mtmd-cli JSON array was truncated".into()))?;
     let items: Vec<serde_json::Value> = serde_json::from_str(&raw[start..=end])?;
-    let max_coord = items
-        .iter()
-        .filter_map(|v| v.get("box").and_then(|b| b.as_array()))
-        .flatten()
-        .filter_map(|n| n.as_f64())
-        .fold(0.0_f64, f64::max);
-    let normalized = max_coord <= 1000.0 && (width > 1000 || height > 1000);
-
     let mut out = Vec::new();
     for item in items {
         let Some(label) = item
@@ -220,6 +259,7 @@ pub fn parse_vlm_elements_json(raw: &str, width: u32, height: u32) -> Result<Vec
         if coords.len() != 4 {
             continue;
         }
+        let normalized = coords.iter().all(|n| (0.0..=1000.0).contains(n));
         let (x1, y1, x2, y2) = if normalized {
             (
                 (coords[0] / 1000.0) * width as f64,
@@ -230,6 +270,16 @@ pub fn parse_vlm_elements_json(raw: &str, width: u32, height: u32) -> Result<Vec
         } else {
             (coords[0], coords[1], coords[2], coords[3])
         };
+        if width == 0 || height == 0 || x2 <= x1 || y2 <= y1 {
+            continue;
+        }
+        let x1 = x1.clamp(0.0, width as f64);
+        let y1 = y1.clamp(0.0, height as f64);
+        let x2 = x2.clamp(0.0, width as f64);
+        let y2 = y2.clamp(0.0, height as f64);
+        if x2 <= x1 || y2 <= y1 {
+            continue;
+        }
         let w = (x2 - x1).round().max(1.0) as u32;
         let h = (y2 - y1).round().max(1.0) as u32;
         out.push(UiElement {
@@ -248,11 +298,14 @@ pub fn parse_vlm_elements_json(raw: &str, width: u32, height: u32) -> Result<Vec
 /// Run local multimodal UI grounding via `llama-mtmd-cli` (`model.gguf` + `mmproj*.gguf`).
 pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Vec<UiElement>> {
     let bin = find_bin("llama-mtmd-cli").ok_or_else(|| {
-        VayuError::Unsupported("llama-mtmd-cli not found (install `pkg install -y llama-cpp`)".into())
+        VayuError::Unsupported(
+            "llama-mtmd-cli not found (install `pkg install -y llama-cpp`)".into(),
+        )
     })?;
     let (model, mmproj) = find_vlm_gguf_pair().ok_or_else(|| {
         VayuError::Unsupported(
-            "no GGUF VLM pair (model.gguf + mmproj*.gguf) found in ~/.local/share/vayu/models".into(),
+            "no GGUF VLM pair (model.gguf + mmproj*.gguf) found in ~/.local/share/vayu/models"
+                .into(),
         )
     })?;
     let prompt = "List visible interactive UI controls as strict JSON array only: \
@@ -260,7 +313,14 @@ pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Ve
     let max_tokens = std::env::var("VAYU_VLM_MAX_TOKENS")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| if cfg!(target_os = "android") { "64" } else { "256" }.into());
+        .unwrap_or_else(|| {
+            if cfg!(target_os = "android") {
+                "64"
+            } else {
+                "256"
+            }
+            .into()
+        });
     let out = Command::new(bin)
         .arg("-m")
         .arg(model)
@@ -268,7 +328,18 @@ pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Ve
         .arg(mmproj)
         .arg("--image")
         .arg(png_path)
-        .args(["--image-max-tokens", &max_tokens, "-t", "4", "-n", "384", "--temp", "0", "-p", prompt])
+        .args([
+            "--image-max-tokens",
+            &max_tokens,
+            "-t",
+            "4",
+            "-n",
+            "384",
+            "--temp",
+            "0",
+            "-p",
+            prompt,
+        ])
         .output()
         .map_err(VayuError::Io)?;
     if !out.status.success() {
@@ -328,8 +399,38 @@ mod tests {
         let elems = parse_vlm_elements_json(raw, 1200, 2000).unwrap();
         assert_eq!(elems.len(), 1);
         assert_eq!(elems[0].label, "Self-ADB");
-        assert_eq!((elems[0].x, elems[0].y, elems[0].w, elems[0].h), (120, 1000, 360, 120));
+        assert_eq!(
+            (elems[0].x, elems[0].y, elems[0].w, elems[0].h),
+            (120, 1000, 360, 120)
+        );
         assert_eq!(elems[0].source, "llama-mtmd-vlm");
+    }
+
+    #[test]
+    fn scales_normalized_vlm_boxes_for_small_images() {
+        let raw = r#"[{"label":"Settings","box":[100,100,400,300]}]"#;
+        let elems = parse_vlm_elements_json(raw, 800, 600).unwrap();
+        assert_eq!(elems.len(), 1);
+        assert_eq!(
+            (elems[0].x, elems[0].y, elems[0].w, elems[0].h),
+            (80, 60, 240, 120)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_clamps_out_of_frame_vlm_boxes() {
+        let raw = r#"[
+            {"label":"valid","box":[-10,10,40,60]},
+            {"label":"inverted","box":[80,20,40,50]},
+            {"label":"outside","box":[1100,10,1200,50]}
+        ]"#;
+        let elems = parse_vlm_elements_json(raw, 100, 100).unwrap();
+        assert_eq!(elems.len(), 1);
+        assert_eq!(elems[0].label, "valid");
+        assert_eq!(
+            (elems[0].x, elems[0].y, elems[0].w, elems[0].h),
+            (0, 10, 40, 50)
+        );
     }
 
     #[test]
@@ -338,10 +439,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("qwen2.5-vl-3b-q4.gguf"), b"m").unwrap();
-        std::fs::write(dir.join("mmproj-qwen2.5-vl-f16.gguf"), b"p").unwrap();
+        std::fs::write(dir.join("mmproj-qwen2.5-vl-3b-f16.gguf"), b"p").unwrap();
         let pair = find_vlm_gguf_pair_in(&[dir.clone()]).unwrap();
         assert!(pair.0.ends_with("qwen2.5-vl-3b-q4.gguf"));
-        assert!(pair.1.ends_with("mmproj-qwen2.5-vl-f16.gguf"));
+        assert!(pair.1.ends_with("mmproj-qwen2.5-vl-3b-f16.gguf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_compatible_vlm_pair_deterministically() {
+        let dir = std::env::temp_dir().join(format!("vayu-vlm-pairs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "a-mistral-7b-q4_k_m.gguf",
+            "z-qwen2.5-vl-3b-instruct-q4_k_m.gguf",
+            "mmproj-a-llava-7b-f16.gguf",
+            "mmproj-z-qwen2.5-vl-3b-instruct-f16.gguf",
+        ] {
+            std::fs::write(dir.join(name), b"gguf").unwrap();
+        }
+
+        let pair = find_vlm_gguf_pair_in(std::slice::from_ref(&dir)).unwrap();
+        assert!(pair.0.ends_with("z-qwen2.5-vl-3b-instruct-q4_k_m.gguf"));
+        assert!(pair.1.ends_with("mmproj-z-qwen2.5-vl-3b-instruct-f16.gguf"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn does_not_pair_unrelated_vlm_files() {
+        let dir = std::env::temp_dir().join(format!("vayu-vlm-mismatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("qwen2.5-vl-3b-q4.gguf"), b"gguf").unwrap();
+        std::fs::write(dir.join("mmproj-llava-7b-f16.gguf"), b"gguf").unwrap();
+        assert!(find_vlm_gguf_pair_in(std::slice::from_ref(&dir)).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
