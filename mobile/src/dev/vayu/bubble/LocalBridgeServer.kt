@@ -1,25 +1,26 @@
 package dev.vayu.bubble
 
 import android.content.Context
-import android.net.LocalServerSocket
-import android.net.LocalSocket
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shared singleton Android local socket so `/audio` PCM16 duplex works
- * whenever MainActivity, BubbleService, or VayuAccessibilityService is alive (even if
- * Accessibility is not yet enabled). Peer UID checks allow only the Termux app; other
- * applications cannot read accessibility data or dispatch gestures through this bridge.
+ * Shared singleton IPv4 loopback server on `127.0.0.1:7880` for Fast AX (`/dump`),
+ * gestures (`/gesture`), and PCM16 duplex audio (`/audio`).
+ * Android SELinux denies cross-app abstract Unix sockets between Termux and this app,
+ * so loopback TCP is protected by fail-closed bearer-token authentication (`VayuPrefs.KEY_TOKEN`).
  */
 object LocalBridgeServer {
-    const val SOCKET_NAME = "dev.vayu.bubble.fastax"
-    private const val TERMUX_PACKAGE = "com.termux"
+    const val BRIDGE_PORT = 7880
 
     private val running = AtomicBoolean(false)
     @Volatile
-    private var serverSocket: LocalServerSocket? = null
+    private var serverSocket: ServerSocket? = null
     @Volatile
     private var appContext: Context? = null
     @Volatile
@@ -32,7 +33,7 @@ object LocalBridgeServer {
         if (running.getAndSet(true)) return
         val thread = Thread({
             try {
-                val ss = LocalServerSocket(SOCKET_NAME)
+                val ss = ServerSocket(BRIDGE_PORT, 8, InetAddress.getByName("127.0.0.1"))
                 serverSocket = ss
                 while (running.get() && !ss.isClosed) {
                     val sock = try {
@@ -40,17 +41,13 @@ object LocalBridgeServer {
                     } catch (_: Exception) {
                         break
                     }
-                    if (!isAllowedPeer(sock)) {
-                        runCatching { sock.close() }
-                        continue
-                    }
                     Thread({ handleClient(sock) }, "vayu-bridge-conn").apply {
                         isDaemon = true
                         start()
                     }
                 }
             } catch (_: Exception) {
-                // Another Vayu process/component may already own the abstract local socket.
+                // Another Vayu process/component may already own 127.0.0.1:7880.
             } finally {
                 running.set(false)
                 serverSocket = null
@@ -62,12 +59,34 @@ object LocalBridgeServer {
         val _ignored = thread
     }
 
-    private fun isAllowedPeer(sock: LocalSocket): Boolean {
+    private fun isAuthorized(head: String): Boolean {
         val ctx = appContext ?: return false
-        return runCatching {
-            val peerUid = sock.peerCredentials.uid
-            ctx.packageManager.getPackagesForUid(peerUid)?.contains(TERMUX_PACKAGE) == true
-        }.getOrDefault(false)
+        val expected = ctx.getSharedPreferences(VayuPrefs.PREFS, Context.MODE_PRIVATE)
+            .getString(VayuPrefs.KEY_TOKEN, "")
+            ?.trim()
+            .orEmpty()
+        if (expected.isEmpty()) return false
+        val presented = head.lineSequence()
+            .drop(1)
+            .mapNotNull { line ->
+                val idx = line.indexOf(':')
+                if (idx <= 0) return@mapNotNull null
+                val name = line.substring(0, idx).trim().lowercase()
+                val value = line.substring(idx + 1).trim()
+                when {
+                    name == "x-vayu-token" -> value
+                    name == "authorization" && value.startsWith("Bearer ", ignoreCase = true) ->
+                        value.substring(7).trim()
+                    else -> null
+                }
+            }
+            .firstOrNull()
+            .orEmpty()
+        if (presented.isEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            presented.toByteArray(Charsets.UTF_8),
+        )
     }
 
     fun stopIfOwned() {
@@ -98,8 +117,9 @@ object LocalBridgeServer {
         return buf.toString(Charsets.ISO_8859_1.name())
     }
 
-    private fun handleClient(sock: LocalSocket) {
+    private fun handleClient(sock: Socket) {
         val head = try {
+            sock.tcpNoDelay = true
             sock.soTimeout = 1000
             readHttpHead(sock.getInputStream())
         } catch (_: Exception) {
@@ -115,6 +135,19 @@ object LocalBridgeServer {
         }
         val fullPath = requestLine.split(' ').getOrNull(1) ?: "/"
         val path = fullPath.substringBefore('?')
+        if (path != "/health" && !isAuthorized(head)) {
+            sock.use { s ->
+                runCatching {
+                    val body = """{"ok":false,"error":"unauthorized"}""".toByteArray(Charsets.UTF_8)
+                    val headers = "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                    val out = s.getOutputStream()
+                    out.write(headers.toByteArray(Charsets.US_ASCII))
+                    out.write(body)
+                    out.flush()
+                }
+            }
+            return
+        }
         if (path == "/audio") {
             val ctx = appContext
             if (ctx == null) {

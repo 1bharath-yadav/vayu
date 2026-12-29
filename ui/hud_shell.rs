@@ -508,9 +508,9 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
 }
 
 fn confirmation_operation_details(tool: Option<&str>, target: Option<&str>) -> (String, String, bool) {
-    let tool = tool.filter(|v| !v.trim().is_empty()).unwrap_or("Tool not provided");
+    let tool = tool.filter(|v| !v.trim().is_empty()).unwrap_or("not provided");
     let target_missing = target.is_none_or(|v| v.trim().is_empty());
-    let target = target.filter(|v| !v.trim().is_empty()).unwrap_or("Target not provided");
+    let target = target.filter(|v| !v.trim().is_empty()).unwrap_or("not provided");
     (
         format!("Tool: {tool}"),
         format!("Target: {target}"),
@@ -526,7 +526,7 @@ mod confirm_details_tests {
     fn missing_operation_target_is_explicit() {
         let (tool, target, missing) = confirmation_operation_details(Some("click"), None);
         assert_eq!(tool, "Tool: click");
-        assert_eq!(target, "Target: Target not provided");
+        assert_eq!(target, "Target: not provided");
         assert!(missing);
     }
 

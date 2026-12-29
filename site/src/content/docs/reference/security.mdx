@@ -5,7 +5,7 @@ description: Daemon access controls, credential handling, and private vulnerabil
 
 ## Daemon boundaries
 
-Local Unix socket access is protected by operating-system file permissions on supported systems. TCP daemon RPC requires a bearer token on every request and permits only the remote-safe method set. Desktop window management and raw input methods are rejected over TCP. Android Fast AX and audio use a local abstract Unix socket whose server checks that the peer UID belongs to the `com.termux` package.
+Local Unix socket access is protected by operating-system file permissions on supported systems. TCP daemon RPC requires a bearer token on every request and permits only the remote-safe method set. Desktop window management and raw input methods are rejected over TCP. Android Fast AX and audio use loopback `127.0.0.1:7880` with constant-time bearer-token authentication (`VayuPrefs.KEY_TOKEN` matching `[daemon].auth_token`); Android SELinux denies cross-app abstract Unix sockets between Termux and the app.
 
 Keep daemon tokens and provider credentials private. Review the [RPC reference](/vayu/reference/rpc/) before binding TCP to an interface reachable by other devices.
 

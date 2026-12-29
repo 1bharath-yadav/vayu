@@ -11,12 +11,12 @@ Vayu is standalone on every platform (zero external `oa` delegation).
 | `daemon start` | Unix + TCP | Unix + TCP | TCP only | `$TMPDIR/vayu.sock` + TCP | `$TMPDIR/vayu.sock` + TCP |
 | `ask` (`codex`, `claude`, `opencode`, `omp`, `agy`) | Yes | Yes | Yes | Yes (`omp`/`agy` desktop-only) | Yes (`omp`/`agy` desktop-only) |
 | `observe` (`--raw`, `--dhash`, `--save`, `--cell`) | `grim-ppm` | `grim-ppm` / `scrot` | Win32 GDI | OS blocked | `screencap-raw` / `-p` |
-| `observe --ascii` (AX + OCR) | `tesseract` | `tesseract` | `ax-win-uia` + `tesseract` | UID-checked Fast AX local socket | UID-checked Fast AX local socket + `tesseract` |
+| `observe --ascii` (AX + OCR) | `tesseract` | `tesseract` | `ax-win-uia` + `tesseract` | Fast AX :7880 (bearer-auth) | Fast AX :7880 (bearer-auth) + `tesseract` |
 | `observe --deep` (VLM fallback) | OpenVINO / `llama-mtmd-vlm` | `llama-mtmd-vlm` | `llama-mtmd-vlm` | OS blocked | `llama-mtmd-vlm` |
 | `act click / dblclick / drag / scroll` | Hyprland IPC + `ydotool` | `ydotool` / `xdotool` | `SendInput` | OS blocked | `input tap/swipe` |
 | `act type / press / combo` | `wtype` / `ydotool` | `xdotool` | `SendInput` | OS blocked | `input text/keyevent/keycombination` |
 | `act paste` (save/restore) | `wl-copy` | `xclip` | Partial | Clipboard only (`termux-api`) | `termux-api` + `KEYCODE_PASTE` |
-| `act click-text "<label>"` | OCR | OCR | `ax-win-uia` + OCR | UID-checked Fast AX local socket | UID-checked Fast AX local socket + OCR |
+| `act click-text "<label>"` | OCR | OCR | `ax-win-uia` + OCR | Fast AX :7880 (bearer-auth) | Fast AX :7880 (bearer-auth) + OCR |
 | `windows` / `workspace` / `window` | Hyprland IPC | `wmctrl` | Win32 (`windows` / `focus` / `close`) | No | No |
 | `swarm` (`herdr` / `tmux` + worktrees) | Yes | Yes | No | `tmux` | `tmux` |
 | `voice` (`sherpa-onnx` / `ollama` / `sarvam`) | Yes | Yes | Yes | Yes | Yes |

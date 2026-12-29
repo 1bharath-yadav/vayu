@@ -144,14 +144,14 @@ pub fn builtin_skills(platform: &str) -> Vec<SkillEntry> {
             SkillEntry {
                 id: "vayu-android-observe".into(),
                 name: "Screen Grounding & Input".into(),
-                description: "Observe UI via UID-checked Fast AX local IPC + Tesseract OCR and tap/swipe/type via vayu act.".into(),
+                description: "Observe UI via Fast AX :7880 + Tesseract OCR and tap/swipe/type via vayu act.".into(),
                 tier: "primary".into(),
                 source: "builtin".into(),
                 origin: "vayu-core".into(),
                 tags: vec!["android".into(), "observe".into(), "ocr".into(), "tap".into(), "click".into()],
                 enabled: true,
                 path: full_path.clone(),
-                prompt_rule: "Observe & control screen: `vayu observe` (UID-checked Fast AX local IPC + Tesseract OCR; `--find <text>` or `--no-ax` for WebViews), `vayu act click <x> <y>`, `vayu act drag <x1> <y1> <x2> <y2>`, `vayu act type \"...\"`, `vayu act paste \"...\"`. Always attempt `vayu`/`adb` before claiming you cannot control the phone.".into(),
+                prompt_rule: "Observe & control screen: `vayu observe` (Fast AX :7880 + Tesseract OCR; `--find <text>` or `--no-ax` for WebViews), `vayu act click <x> <y>`, `vayu act drag <x1> <y1> <x2> <y2>`, `vayu act type \"...\"`, `vayu act paste \"...\"`. Always attempt `vayu`/`adb` before claiming you cannot control the phone.".into(),
             },
             SkillEntry {
                 id: "vayu-android-nav".into(),

@@ -12,11 +12,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * In-process AccessibilityService serving the active window hierarchy as XML
- * (UID-checked local `/dump` route) and raw framed PCM16 duplex audio (`/audio`).
+ * (bearer-authenticated loopback `/dump` route) and raw framed PCM16 duplex audio (`/audio`).
  */
 class VayuAccessibilityService : AccessibilityService() {
     companion object {
-        const val BRIDGE_SOCKET = LocalBridgeServer.SOCKET_NAME
+        const val BRIDGE_PORT = LocalBridgeServer.BRIDGE_PORT
         private const val MAX_DEPTH = 32
         private const val MAX_NODES = 600
 
@@ -34,7 +34,7 @@ class VayuAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Pull-based via UID-checked local IPC to avoid per-event CPU churn.
+        // Pull-based via bearer-authenticated loopback :7880 to avoid per-event CPU churn.
     }
 
     override fun onInterrupt() {}

@@ -107,12 +107,12 @@ When a task involves an unfamiliar app, dialog, or workflow, **explore and finis
 2. Run `vayu observe --ascii` (or `--raw --save out.png`) to ground the current screen.
 3. Prefer keyboard shortcuts (`vayu act combo` / `vayu act press`) before clicking coordinates.
 4. Execute one step, then verify state change (`--dhash`, `--wait-text`, or re-observe).
-5. Stop and ask the user **only** for destructive/irreversible actions, missing credentials/payments, or explicit safety-gate denials.
+5. Follow all applicable platform-skill and safety-gate confirmation requirements, even when this core skill favors end-to-end completion. Ask before destructive or irreversible actions, when credentials or payments are missing, when a safety gate denies an action, or whenever a platform skill requires confirmation. Never send messages to others through email, chat, or similar services unless the user explicitly authorized it.
 
 ## Communication & Background Tasks (Core)
 
 - Never repeat the same sentence twice.
-- For any background or multi-step task taking more than a moment, tell the user to wait and give concise progress updates every 3–4 seconds saying what you are doing.
+- For background or multi-step tasks, give concise updates at meaningful milestones and at least every 60 seconds during sustained work. Avoid repetitive updates that do not report progress.
 
 ## Fuzzy & Regex Search First (All Platforms)
 

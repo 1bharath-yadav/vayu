@@ -1,5 +1,5 @@
 //! OS-agnostic `LiveAudioDuplex` trait, zero-dep speech resampler (`48k ↔ 16k / 24k`),
-//! lock-free `cpal 0.18.2` + `rtrb 0.4.1` desktop backend, Android UID-checked local audio socket
+//! lock-free `cpal 0.18.2` + `rtrb 0.4.1` desktop backend, Android bearer-authenticated `127.0.0.1:7880/audio`
 //! framed PCM16 loopback backend, and half-duplex echo-tail cooldown that resets immediately
 //! on explicit barge-in flush.
 
@@ -17,7 +17,7 @@ pub const LIVE_INPUT_RATE: u32 = 16_000;
 pub const LIVE_OUTPUT_RATE: u32 = 24_000;
 pub const ECHO_TAIL_COOLDOWN_MS: u64 = 200;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub const ANDROID_AUDIO_ADDR: &str = "dev.vayu.bubble.fastax";
+pub const ANDROID_AUDIO_ADDR: &str = "127.0.0.1:7880";
 
 const FRAME_MIC_PCM16: u8 = 0x01;
 const FRAME_SPK_PCM16: u8 = 0x02;
@@ -194,17 +194,12 @@ fn read_http_upgrade_head(r: &mut impl std::io::Read) -> std::io::Result<String>
     ))
 }
 
-/// Android PCM16 duplex backend talking to Vayu's UID-checked local socket
-/// (HTTP 101 upgrade -> `[type:u8][len:u32 LE][payload]`).
-#[cfg(all(target_os = "android", not(test)))]
-type AndroidBridgeStream = std::os::unix::net::UnixStream;
-#[cfg(any(not(target_os = "android"), test))]
-type AndroidBridgeStream = std::net::TcpStream;
-
+/// Android loopback PCM16 duplex backend talking to `VayuAccessibilityService` on
+/// bearer-authenticated `127.0.0.1:7880/audio` (HTTP 101 upgrade -> `[type:u8][len:u32 LE][payload]`).
 pub struct AndroidLiveAudio {
     pub gate: DuplexGate,
-    writer: AndroidBridgeStream,
-    reader: Option<AndroidBridgeStream>,
+    writer: std::net::TcpStream,
+    reader: Option<std::net::TcpStream>,
     stop_flag: Arc<AtomicBool>,
     rx_thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -213,34 +208,28 @@ impl AndroidLiveAudio {
     #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
     pub fn connect(addr: &str, full_duplex: bool) -> Result<Self> {
         use std::io::Write;
+        use std::net::{SocketAddr, TcpStream};
         use std::time::Duration;
         use vayu_core::VayuError;
-        #[cfg(all(target_os = "android", not(test)))]
-        let _ = addr;
 
-        #[cfg(all(target_os = "android", not(test)))]
-        let mut stream = {
-            use std::os::android::net::SocketAddrExt;
-            use std::os::unix::net::{SocketAddr, UnixStream};
-            let sock_addr = SocketAddr::from_abstract_name("dev.vayu.bubble.fastax")
-                .map_err(|e| VayuError::Runtime(format!("invalid Android audio socket name: {e}")))?;
-            UnixStream::connect_addr(&sock_addr)
-                .map_err(|e| VayuError::Runtime(format!("connect UID-checked Android audio bridge: {e}")))?
-        };
-        #[cfg(any(not(target_os = "android"), test))]
-        let mut stream = {
-            use std::net::{SocketAddr, TcpStream};
-            let sock_addr: SocketAddr = addr.parse()
-                .map_err(|e| VayuError::Runtime(format!("invalid Android audio addr '{addr}': {e}")))?;
-            TcpStream::connect_timeout(&sock_addr, Duration::from_millis(300))
-                .map_err(|e| VayuError::Runtime(format!("connect Android audio bridge {addr}: {e}")))?
-        };
+        let sock_addr: SocketAddr = addr
+            .parse()
+            .map_err(|e| VayuError::Runtime(format!("invalid Android audio addr '{addr}': {e}")))?;
+        let mut stream = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(300))
+            .map_err(|e| VayuError::Runtime(format!("connect Android audio bridge {addr}: {e}")))?;
+        let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
 
+        let tok = vayu_core::config::Config::load().daemon.auth_token;
+        let auth = if tok.trim().is_empty() {
+            String::new()
+        } else {
+            format!("Authorization: Bearer {}\r\n", tok.trim())
+        };
         let mode = if full_duplex { "full_duplex" } else { "half_duplex" };
         let req = format!(
-            "GET /audio?mode={mode} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: upgrade\r\nUpgrade: vayu-audio\r\n\r\n"
+            "GET /audio?mode={mode} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: upgrade\r\nUpgrade: vayu-audio\r\n\r\n"
         );
         stream
             .write_all(req.as_bytes())

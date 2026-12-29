@@ -3,7 +3,6 @@
 
 use crate::PlatformBackend;
 use std::io::{Read, Write};
-#[cfg(not(target_os = "android"))]
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -11,25 +10,23 @@ use std::time::Duration;
 use vayu_core::env::has_binary;
 use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
-const FAST_AX_SOCKET: &str = "dev.vayu.bubble.fastax";
+const FAST_AX_ADDR: &str = "127.0.0.1:7880";
 
-#[cfg(target_os = "android")]
-type FastAxStream = std::os::unix::net::UnixStream;
-#[cfg(not(target_os = "android"))]
-type FastAxStream = TcpStream;
-
-#[cfg(target_os = "android")]
-fn connect_fast_ax() -> Option<FastAxStream> {
-    use std::os::android::net::SocketAddrExt;
-    use std::os::unix::net::{SocketAddr, UnixStream};
-    let addr = SocketAddr::from_abstract_name(FAST_AX_SOCKET).ok()?;
-    UnixStream::connect_addr(&addr).ok()
+fn connect_fast_ax() -> Option<TcpStream> {
+    let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+    let _ = stream.set_nodelay(true);
+    Some(stream)
 }
 
-#[cfg(not(target_os = "android"))]
-fn connect_fast_ax() -> Option<FastAxStream> {
-    let addr: SocketAddr = "127.0.0.1:7880".parse().ok()?;
-    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()
+fn fast_ax_auth_header() -> String {
+    let tok = vayu_core::config::Config::load().daemon.auth_token;
+    let tok = tok.trim();
+    if tok.is_empty() {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {tok}\r\n")
+    }
 }
 
 /// RPC methods permitted from the Android floating bubble surface.
@@ -114,6 +111,9 @@ pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
     "resume_from_seq",
     "abort",
     "confirm_reply",
+    "list_permission_rules",
+    "delete_permission_rule",
+    "list_agent_models",
     "export_config",
     "get_app_config",
     "list_files",
@@ -172,7 +172,7 @@ impl AndroidBackend {
         }
     }
 
-    /// Build JSON body for `POST /gesture` on the UID-checked Android local socket.
+    /// Build JSON body for `POST /gesture` on bearer-authenticated loopback `127.0.0.1:7880`.
     pub fn build_gesture_payload(pts: &[(i32, i32, u64)]) -> String {
         let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
         let arr: Vec<String> = pts.iter().map(|(x, y, _)| format!("[{x},{y}]")).collect();
@@ -208,15 +208,16 @@ impl AndroidBackend {
         Some(parts.join(" && "))
     }
 
-    /// Send a smooth multi-point gesture via the UID-checked Vayu local socket.
+    /// Send a smooth multi-point gesture via bearer-authenticated loopback `127.0.0.1:7880`.
     fn post_gesture_bridge(pts: &[(i32, i32, u64)]) -> Option<()> {
         let body = Self::build_gesture_payload(pts);
         let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
         let mut stream = connect_fast_ax()?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(dur_ms + 900)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let auth = fast_ax_auth_header();
         let req = format!(
-            "POST /gesture HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            "POST /gesture HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
             body
         );
@@ -227,14 +228,16 @@ impl AndroidBackend {
         resp_body.contains("\"ok\":true").then_some(())
     }
 
-    /// Fetch XML hierarchy through the UID-checked Vayu local socket.
+    /// Fetch XML hierarchy through bearer-authenticated loopback `127.0.0.1:7880`.
     fn fetch_fast_ax_bridge() -> Option<String> {
         let mut stream = connect_fast_ax()?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
-        stream
-            .write_all(b"GET /dump HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-            .ok()?;
+        let auth = fast_ax_auth_header();
+        let req = format!(
+            "GET /dump HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}Connection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).ok()?;
         let mut raw = String::new();
         stream.read_to_string(&mut raw).ok()?;
         let body = Self::parse_http_ok_body(&raw)?;

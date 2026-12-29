@@ -11,7 +11,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
 | `vayu ask` (`codex`, `claude`, `opencode`, `omp`, `agy`) | Yes | Yes | Yes | Yes (`omp` desktop-only) | Yes (`omp` desktop-only) |
 | `vayu daemon` `"prompt"` RPC (`--allow-prompt` / token) | Yes | Yes | Yes | Yes | Yes |
 | `vayu observe` (`--raw`, `--dhash`, `--save`, `--cell`) | Yes (`grim-ppm`, fallback `grim-png`) | Yes (`grim-ppm`/`scrot`) | Yes (`gdi`, `PER_MONITOR_AWARE_V2`) | No (OS blocked) | **Yes** (`screencap-raw`, fallback `screencap -p`; reports `capture_transport`) |
-| `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | **Yes** (UID-checked Fast AX local socket) | **Yes** (UID-checked Fast AX local socket + `tesseract` hybrid) |
+| `vayu observe --ascii` (AX + OCR hybrid) | Yes (`tesseract`, no AT-SPI) | Yes (`tesseract`, no AT-SPI) | **Yes** (`ax-win-uia` + `tesseract` hybrid) | **Yes** (Fast AX :7880 (bearer-auth)) | **Yes** (Fast AX :7880 (bearer-auth) + `tesseract` hybrid) |
 | `vayu observe --deep` (VLM grounding fallback) | Yes (`oa-openvino` / `llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | Yes (`llama-mtmd-vlm`) | No (OS blocked) | **Yes** (`llama-mtmd-vlm`, semantic only on 500M) |
 | `vayu act click / dblclick / drag` | Yes (`ydotool`/`wtype`) | Yes (`ydotool`/`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input tap/swipe`; right-click = long-press) |
 | `vayu act scroll` (2D `dx`/`dy`) | Yes (`ydotool`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`input swipe` horizontal + vertical) |
@@ -19,7 +19,7 @@ This page lists which `vayu` commands work natively on each platform, what requi
 | `vayu act press / combo` | Yes (`ydotool`/`wtype`) | Yes (`xdotool`) | Yes (`SendInput`) | No (OS blocked) | **Yes** (`keyevent` + `keycombination`; `ctrl+c/v/x` native) |
 | `vayu act paste` (clipboard save/restore) | Yes (`wl-copy`) | Yes (`xclip`) | Partial | Clipboard only (`termux-api`) | **Yes** (`termux-api` + `KEYCODE_PASTE` `279`) |
 | `vayu act run` (JSON batch macros) | Yes | Yes | Yes | No (OS blocked) | **Yes** (same `act` primitives) |
-| `vayu act click-text "<label>"` (1-turn find & click) | Yes (`ocr`) | Yes (`ocr`) | Yes (`ax-win-uia` + `ocr`) | Yes (UID-checked Fast AX local socket) | Yes (UID-checked Fast AX local socket + `ocr`) |
+| `vayu act click-text "<label>"` (1-turn find & click) | Yes (`ocr`) | Yes (`ocr`) | Yes (`ax-win-uia` + `ocr`) | Yes (Fast AX :7880 (bearer-auth)) | Yes (Fast AX :7880 (bearer-auth) + `ocr`) |
 | `vayu windows` / `workspace` / `window` | Yes (IPC) | Yes (`wmctrl`) | Yes (Win32) | No | No |
 | `vayu swarm` (`herdr` / `tmux` + git worktrees) | Yes | Yes | No | Yes (`tmux`) | Yes (`tmux`) |
 | `vayu voice` (`sherpa-onnx` / `ollama` / Sarvam / Android native) | Yes | Yes | Yes | Yes (Android app/`sherpa-onnx`/Sarvam) | Yes (Android app/`sherpa-onnx`/Sarvam) |

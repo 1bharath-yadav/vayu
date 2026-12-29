@@ -7,7 +7,7 @@ Vayu is a local automation tool, but enabled providers and integrations can send
 
 ## Screen and accessibility
 
-`observe` may capture an image, read accessibility labels, or run local OCR/perception adapters. `--save` writes an image to the path you choose. Android Fast AX sends the active window's accessibility tree to the local Termux process over a UID-checked abstract Unix socket. Session history and active observations may be retained locally to support interaction.
+`observe` may capture an image, read accessibility labels, or run local OCR/perception adapters. `--save` writes an image to the path you choose. Android Fast AX sends the active window's accessibility tree to the local Termux process over bearer-authenticated loopback (`127.0.0.1:7880`). Session history and active observations may be retained locally to support interaction.
 
 ## Commands, agents, and voice
 

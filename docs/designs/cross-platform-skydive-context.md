@@ -1,6 +1,6 @@
 # Cross-Platform Skydive-Style Context, Skills & Serverless AXI CLI Draft
 
-> **Historical design note (2026-12-29):** This draft predates the UID-checked Android abstract local socket. References below to `127.0.0.1:7880` describe the superseded transport and are not current setup instructions. See [platforms.md](../platforms.md) for current Android behavior.
+> **Note (2026-12-29):** Android Fast AX and live audio use bearer-authenticated loopback `127.0.0.1:7880` (SELinux denies cross-app abstract Unix sockets between Termux and the app). See [platforms.md](../platforms.md) for current Android behavior.
 
 * **Status:** Draft (revised to serverless one-shot AXI actions)
 * **Date:** 2026-12-28

@@ -330,7 +330,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let msg = if audio_ok {
                         "Gemini Live active"
                     } else {
-                        "Live connected — UID-checked Android audio bridge unavailable"
+                        "Live connected — audio bridge (:7880) unavailable"
                     };
                     let _ = ev_tx.send(UiEvent::Toast(msg.into()));
                 }
