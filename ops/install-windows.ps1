@@ -1,4 +1,4 @@
-# Idempotent Windows installer & updater for Vayu CLI (x86_64 / aarch64).
+# Idempotent Windows installer & updater for Vayu CLI (x86_64).
 # Verifies SHA256 checksums against SHA256SUMS.txt and updates User PATH safely.
 [CmdletBinding()]
 param(

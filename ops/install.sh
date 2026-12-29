@@ -26,7 +26,9 @@ Options:
   --check                            Compare installed version against latest release
   --update                           Force reinstall/update even if version matches
   --version <semver>                 Install a specific release (e.g. 0.5.2)
-  --dry-run                          Print target platform and command without running
+  --dry-run                          Print target platform and install plan without running or downloading
+  Windows platform options: --method <auto|mise|zip>, --prefix <path>,
+                            --no-path, --no-deps, --no-service
   -h, --help                         Show this help
 EOF
 }
@@ -83,6 +85,74 @@ case "$PLATFORM" in
     ;;
 esac
 
+PS_ARGS=()
+if [[ "$PLATFORM" == "windows" ]]; then
+  require_value() {
+    local option="$1" value="${2:-}"
+    [[ -n "$value" && "$value" != --* ]] || {
+      echo "error: ${option} requires a value" >&2
+      exit 2
+    }
+  }
+  i=0
+  while [[ $i -lt ${#PASS_ARGS[@]} ]]; do
+    arg="${PASS_ARGS[$i]}"
+    case "$arg" in
+      --check|-Check) PS_ARGS+=("-Check") ;;
+      --update|-Update) PS_ARGS+=("-Update") ;;
+      --no-path|-NoPath) PS_ARGS+=("-NoPath") ;;
+      --no-deps|-NoDeps) PS_ARGS+=("-NoDeps") ;;
+      --no-service|-NoService) PS_ARGS+=("-NoService") ;;
+      --version|--method|--prefix|-Version|-Method|-Prefix)
+        option="$arg"
+        i=$((i + 1))
+        require_value "$option" "${PASS_ARGS[$i]:-}"
+        case "$option" in
+          --version|-Version) PS_ARGS+=("-Version" "${PASS_ARGS[$i]}") ;;
+          --method|-Method) PS_ARGS+=("-Method" "${PASS_ARGS[$i]}") ;;
+          --prefix|-Prefix) PS_ARGS+=("-Prefix" "${PASS_ARGS[$i]}") ;;
+        esac
+        ;;
+      --version=*|--method=*|--prefix=*)
+        option="${arg%%=*}"
+        value="${arg#*=}"
+        require_value "$option" "$value"
+        case "$option" in
+          --version) PS_ARGS+=("-Version" "$value") ;;
+          --method) PS_ARGS+=("-Method" "$value") ;;
+          --prefix) PS_ARGS+=("-Prefix" "$value") ;;
+        esac
+        ;;
+      *)
+        echo "error: unsupported Windows installer option '$arg'" >&2
+        echo "       supported: --check, --update, --version, --method, --prefix, --no-path, --no-deps, --no-service" >&2
+        exit 2
+        ;;
+    esac
+    i=$((i + 1))
+  done
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "platform=${PLATFORM}"
+  if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/${TARGET_FILE}" ]]; then
+    echo "source=${SCRIPT_DIR}/${TARGET_FILE}"
+  else
+    echo "source=${RAW_BASE}/${TARGET_FILE}"
+  fi
+  if [[ "$PLATFORM" == "windows" ]]; then
+    printf 'powershell-arguments='
+    if [[ ${#PS_ARGS[@]} -gt 0 ]]; then printf ' %q' "${PS_ARGS[@]}"; fi
+    printf '\n'
+  else
+    printf 'installer-arguments='
+    if [[ ${#PASS_ARGS[@]} -gt 0 ]]; then printf ' %q' "${PASS_ARGS[@]}"; fi
+    printf '\n'
+  fi
+  echo "action=run the platform installer with the arguments above; no download was performed"
+  exit 0
+fi
+
 TMP_ROOT="${TMPDIR:-${PREFIX:-/tmp}/tmp}"
 TMP_SCRIPT=""
 cleanup() {
@@ -106,24 +176,7 @@ resolve_script() {
 
 if [[ "$PLATFORM" == "windows" ]]; then
   PS_BIN="$(command -v pwsh || command -v powershell.exe || command -v powershell || true)"
-  PS_ARGS=()
-  i=0
-  while [[ $i -lt ${#PASS_ARGS[@]} ]]; do
-    arg="${PASS_ARGS[$i]}"
-    case "$arg" in
-      --check)   PS_ARGS+=("-Check") ;;
-      --update)  PS_ARGS+=("-Update") ;;
-      --version) i=$((i + 1)); PS_ARGS+=("-Version" "${PASS_ARGS[$i]:-}") ;;
-      --version=*) PS_ARGS+=("-Version" "${arg#*=}") ;;
-      *)         PS_ARGS+=("$arg") ;;
-    esac
-    i=$((i + 1))
-  done
   SCRIPT_PATH="$(resolve_script)"
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "platform=windows cmd=\"${PS_BIN:-pwsh}\" -NoProfile -ExecutionPolicy Bypass -File \"$SCRIPT_PATH\" ${PS_ARGS[*]}"
-    exit 0
-  fi
   [[ -n "$PS_BIN" ]] || { echo "error: pwsh/powershell not found; run ops/install-windows.ps1 directly" >&2; exit 1; }
   exec "$PS_BIN" -NoProfile -ExecutionPolicy Bypass -File "$SCRIPT_PATH" "${PS_ARGS[@]}"
 fi

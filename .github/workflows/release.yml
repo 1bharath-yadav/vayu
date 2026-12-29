@@ -90,7 +90,7 @@ jobs:
           Section: utils
           Priority: optional
           Architecture: ${{ matrix.deb_arch }}
-          Depends: libc6, libwayland-client0, libxkbcommon0, libx11-6
+          Depends: libc6, libwayland-client0, libxkbcommon0, libx11-6, libasound2 | libasound2t64
           Maintainer: 1bharath-yadav <1bharath-yadav@users.noreply.github.com>
           Description: Cross-platform Rust desktop automation CLI, daemon, and Rune overlay HUD
           EOF
@@ -297,5 +297,5 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64`, `aarch64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — compressed `~10 MiB` Rune APK with automatic GPU-to-CPU fallback), all built with `--features live-ws`, plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — compressed `~10 MiB` Rune APK with automatic GPU-to-CPU fallback), all built with `--features live-ws`, plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
