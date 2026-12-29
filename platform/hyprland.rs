@@ -86,13 +86,70 @@ pub fn cursor_move_cmd(x: i32, y: i32) -> String {
     format!("hl.dsp.cursor.move({{x={x}, y={y}}})")
 }
 
+fn lua_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' => {}
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn dispatch_dual(lua_cmd: &str, legacy_cmd: &str) -> Result<()> {
+    match dispatch(lua_cmd) {
+        Ok(()) => Ok(()),
+        Err(lua_err) => dispatch(legacy_cmd).map_err(|_| lua_err),
+    }
+}
+
+pub fn focus_window_cmd(id: &str) -> String {
+    format!("hl.dsp.focus({{ window = {} }})", lua_quote(&format!("address:{id}")))
+}
+
+pub fn close_window_cmd(id: &str) -> String {
+    format!("hl.dsp.window.close({{ window = {} }})", lua_quote(&format!("address:{id}")))
+}
+
+pub fn move_window_cmd(id: &str, ws: &str) -> String {
+    format!(
+        "hl.dsp.window.move({{ workspace = {}, follow = false, window = {} }})",
+        lua_quote(ws),
+        lua_quote(&format!("address:{id}"))
+    )
+}
+
+pub fn switch_workspace_cmd(target: &str) -> String {
+    format!("hl.dsp.focus({{ workspace = {} }})", lua_quote(target))
+}
+
+pub fn focus_window(id: &str) -> Result<()> {
+    dispatch_dual(&focus_window_cmd(id), &format!("focuswindow address:{id}"))
+}
+
+pub fn close_window(id: &str) -> Result<()> {
+    dispatch_dual(&close_window_cmd(id), &format!("closewindow address:{id}"))
+}
+
+pub fn move_window_to_workspace(id: &str, ws: &str) -> Result<()> {
+    dispatch_dual(&move_window_cmd(id, ws), &format!("movetoworkspacesilent {ws},address:{id}"))
+}
+
+pub fn switch_workspace(target: &str) -> Result<()> {
+    dispatch_dual(&switch_workspace_cmd(target), &format!("workspace {target}"))
+}
+
 /// Move the compositor cursor directly to logical `(x, y)` bypassing libinput pointer acceleration.
 /// Uses Lua `hl.dsp.cursor.move` first and falls back to legacy `movecursor x y` for pre-0.57 Hyprland.
 pub fn move_cursor(x: i32, y: i32) -> Result<()> {
-    match dispatch(&cursor_move_cmd(x, y)) {
-        Ok(()) => Ok(()),
-        Err(lua_err) => dispatch(&format!("movecursor {x} {y}")).map_err(|_| lua_err),
-    }
+    dispatch_dual(&cursor_move_cmd(x, y), &format!("movecursor {x} {y}"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,5 +388,15 @@ mod tests {
     fn formats_lua_cursor_move_command() {
         assert_eq!(cursor_move_cmd(768, 432), "hl.dsp.cursor.move({x=768, y=432})");
         assert_eq!(cursor_move_cmd(0, 0), "hl.dsp.cursor.move({x=0, y=0})");
+        assert_eq!(focus_window_cmd("0xabc"), r#"hl.dsp.focus({ window = "address:0xabc" })"#);
+        assert_eq!(close_window_cmd("0xabc"), r#"hl.dsp.window.close({ window = "address:0xabc" })"#);
+        assert_eq!(
+            move_window_cmd("0xabc", "2"),
+            r#"hl.dsp.window.move({ workspace = "2", follow = false, window = "address:0xabc" })"#
+        );
+        assert_eq!(
+            switch_workspace_cmd("1\");evil()--"),
+            r#"hl.dsp.focus({ workspace = "1\");evil()--" })"#
+        );
     }
 }

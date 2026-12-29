@@ -359,6 +359,45 @@ pub fn is_qwen_tool_parse_error(msg: &str) -> bool {
         || (lower.contains("http 500") && lower.contains("invalid character"))
 }
 
+/// Split assistant text at sentence boundaries (once `min_words` is reached) so local TTS
+/// can start speaking the first sentence before the rest of the reply is synthesized.
+pub fn split_tts_sentences(text: &str, min_words: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let min_w = min_words.max(1);
+    let mut chunks = Vec::new();
+    let mut cur = String::new();
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        cur.push(ch);
+        let at_boundary = ch == '\n' || chars.peek().is_none_or(|n| n.is_whitespace());
+        if matches!(ch, '.' | '?' | '!' | '\n' | '।')
+            && at_boundary
+            && cur.split_whitespace().count() >= min_w
+        {
+            let piece = cur.trim();
+            if !piece.is_empty() {
+                chunks.push(piece.to_string());
+            }
+            cur.clear();
+        }
+    }
+    let tail = cur.trim();
+    if !tail.is_empty() {
+        if tail.split_whitespace().count() < 3 && !chunks.is_empty() {
+            if let Some(last) = chunks.last_mut() {
+                last.push(' ');
+                last.push_str(tail);
+            }
+        } else {
+            chunks.push(tail.to_string());
+        }
+    }
+    chunks
+}
+
 /// Parse a JSON-mode retry reply (`{"tool":"...","arguments":{...}}` or `{"text":"..."}`).
 pub fn parse_json_mode_reply(resp: &Value, next_id: &mut u64) -> Option<OllamaChatReply> {
     let raw = resp
@@ -749,14 +788,19 @@ impl SessionWorker {
                 finished: true,
             });
             if let Some(tts) = self.speech.tts.clone() {
-                let spoken = reply.content.clone();
                 let gen_ref = self.turn_gen.clone();
                 let ev_tx = self.ev_tx.clone();
-                if let Ok(Ok(pcm24k)) = tokio::task::spawn_blocking(move || tts(&spoken)).await
-                    && !pcm24k.is_empty()
-                    && gen_ref.load(Ordering::Acquire) == my_gen
-                {
-                    let _ = ev_tx.send(LiveEvent::AudioOut(pcm24k));
+                for chunk in split_tts_sentences(&reply.content, 6) {
+                    if gen_ref.load(Ordering::Acquire) != my_gen {
+                        break;
+                    }
+                    let tts_fn = tts.clone();
+                    if let Ok(Ok(pcm24k)) = tokio::task::spawn_blocking(move || tts_fn(&chunk)).await
+                        && !pcm24k.is_empty()
+                        && gen_ref.load(Ordering::Acquire) == my_gen
+                    {
+                        let _ = ev_tx.send(LiveEvent::AudioOut(pcm24k));
+                    }
                 }
             }
         }
@@ -998,6 +1042,33 @@ impl RealtimeSession for OllamaLiveSession {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn splits_tts_sentences_speculatively_at_min_words() {
+        assert!(split_tts_sentences("   ", 6).is_empty());
+        assert_eq!(split_tts_sentences("Short reply.", 6), vec!["Short reply."]);
+        let two = split_tts_sentences(
+            "I opened the Chrome browser window now. Next I am going to check the active tab.",
+            6,
+        );
+        assert_eq!(
+            two,
+            vec![
+                "I opened the Chrome browser window now.",
+                "Next I am going to check the active tab.",
+            ]
+        );
+        // Tiny trailing fragment merges into the previous chunk rather than spawning a stub TTS call.
+        assert_eq!(
+            split_tts_sentences("Dr. Smith checked your open Chrome window right now. Done.", 6),
+            vec!["Dr. Smith checked your open Chrome window right now. Done."],
+        );
+        // Decimals and filenames must not split mid-token.
+        assert_eq!(
+            split_tts_sentences("Set the timeout to roughly 1.5 seconds please now.", 6),
+            vec!["Set the timeout to roughly 1.5 seconds please now."],
+        );
+    }
 
     #[test]
     fn normalizes_urls_models_and_gemini_tool_schemas() {

@@ -46,7 +46,13 @@ pub fn cell_in_region(cell: &str, region: &str) -> bool {
 use vayu_core::env::has_binary as has_bin;
 
 fn run_clip_write(cmd: &str, args: &[&str], data: &[u8]) -> std::io::Result<bool> {
-    let mut child = Command::new(cmd).args(args).stdin(Stdio::piped()).spawn()?;
+    // Detach stdout/stderr so background clipboard owners (`wl-copy`, `xclip`) never pin caller pipes open.
+    let mut child = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(data)?;
     }

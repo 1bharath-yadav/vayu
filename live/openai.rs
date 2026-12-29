@@ -272,8 +272,8 @@ impl OpenAiTx {
             .map_err(|_| VayuError::Runtime("OpenAI Realtime session closed".into()))?;
         let ready = {
             let mut set = self.pending_calls.lock().unwrap_or_else(|e| e.into_inner());
-            set.remove(call_id);
-            set.is_empty()
+            // Only emit response.create for a call ID that was still pending (never after cancel_response).
+            set.remove(call_id) && set.is_empty()
         };
         if ready {
             self.out_tx
@@ -301,6 +301,17 @@ impl OpenAiTx {
             .map_err(|_| VayuError::Runtime("OpenAI Realtime session closed".into()))?;
         self.out_tx
             .send(json!({ "type": "response.create" }))
+            .map_err(|_| VayuError::Runtime("OpenAI Realtime session closed".into()))
+    }
+
+    /// Immediately cancel any in-flight assistant response (barge-in) and clear pending tool IDs.
+    pub async fn cancel_response(&self) -> Result<()> {
+        self.pending_calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.out_tx
+            .send(json!({ "type": "response.cancel" }))
             .map_err(|_| VayuError::Runtime("OpenAI Realtime session closed".into()))
     }
 }
@@ -442,10 +453,8 @@ impl RealtimeSession for OpenAiRealtimeSession {
     }
 
     fn send_activity_start(&self) -> LiveFut<'_, Result<()>> {
-        Box::pin(async move {
-            let _ = self.out_tx.send(json!({ "type": "response.cancel" }));
-            Ok(())
-        })
+        let tx = self.tx_session();
+        Box::pin(async move { tx.cancel_response().await })
     }
 
     fn send_activity_end(&self) -> LiveFut<'_, Result<()>> {
@@ -673,5 +682,21 @@ mod tests {
         }
         assert!(saw_tool && saw_audio && saw_text);
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancel_response_clears_pending_calls_and_blocks_late_response_create() {
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+        let (_ev_tx, ev_rx) = mpsc::unbounded_channel::<LiveEvent>();
+        let pending_calls = Arc::new(Mutex::new(HashSet::from(["call_a".to_string()])));
+        let s = OpenAiRealtimeSession { out_tx, ev_rx, pending_calls: pending_calls.clone() };
+        let tx = s.tx_session();
+        tx.cancel_response().await.unwrap();
+        assert!(pending_calls.lock().unwrap().is_empty());
+        assert_eq!(out_rx.recv().await.unwrap()["type"], "response.cancel");
+        // Late tool completion for cancelled call must emit function_call_output, never response.create.
+        tx.send_tool_response("call_a", "point_at", json!({ "ok": true })).await.unwrap();
+        assert_eq!(out_rx.recv().await.unwrap()["type"], "conversation.item.create");
+        assert!(out_rx.try_recv().is_err());
     }
 }

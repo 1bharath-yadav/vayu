@@ -245,6 +245,13 @@ impl LiveTx {
             Self::OpenAi(tx) => tx.send_context(text).await,
         }
     }
+
+    async fn cancel_response(&self) -> Result<()> {
+        match self {
+            Self::OpenAi(tx) => tx.cancel_response().await,
+            Self::Gemini(_) | Self::Ollama(_) => Ok(()),
+        }
+    }
 }
 
 #[cfg(feature = "live-ws")]
@@ -595,6 +602,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                             {
                                 match act {
                                     crate::reflex::ReflexAction::Stop => {
+                                        let _ = tx_session.cancel_response().await;
                                         let st = st_loop.lock().await;
                                         audio.flush_playback();
                                         st.abort_signal.store(true, std::sync::atomic::Ordering::Relaxed);

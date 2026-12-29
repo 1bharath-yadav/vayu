@@ -310,23 +310,23 @@ impl PlatformBackend for LinuxBackend {
     }
 
     fn focus_window(&self, id: &str) -> Result<()> {
-        if hyprland::is_available() { return hyprland::dispatch(&format!("focuswindow address:{id}")); }
+        if hyprland::is_available() { return hyprland::focus_window(id); }
         let (tool, flag) = if Self::has_tool("wmctrl") { ("wmctrl", "-ia") } else { ("xdotool", "windowactivate") };
         Self::run(tool, &[flag.into(), id.into()], &[]).map(|_| ())
     }
 
     fn close_window(&self, id: &str) -> Result<()> {
-        if hyprland::is_available() { return hyprland::dispatch(&format!("closewindow address:{id}")); }
+        if hyprland::is_available() { return hyprland::close_window(id); }
         Self::run("wmctrl", &["-ic".into(), id.into()], &[]).map(|_| ())
     }
 
     fn move_window_to_workspace(&self, id: &str, ws: &str) -> Result<()> {
-        if hyprland::is_available() { return hyprland::dispatch(&format!("movetoworkspacesilent {ws},address:{id}")); }
+        if hyprland::is_available() { return hyprland::move_window_to_workspace(id, ws); }
         Self::run("wmctrl", &["-ir".into(), id.into(), "-t".into(), ws.into()], &[]).map(|_| ())
     }
 
     fn switch_workspace(&self, target: &str) -> Result<()> {
-        if hyprland::is_available() { return hyprland::dispatch(&format!("workspace {target}")); }
+        if hyprland::is_available() { return hyprland::switch_workspace(target); }
         Self::run("wmctrl", &["-s".into(), target.into()], &[]).map(|_| ())
     }
 
