@@ -1,8 +1,9 @@
 //! Native Ollama voice adapter using `GET /api/tags` + `POST /api/show` capability discovery
 //! (`"audio"` for STT via `/v1/audio/transcriptions`, `"speech"` + `voices` for TTS via `/v1/audio/speech`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,34 @@ use crate::filter::{is_speakable_text, strip_markdown_for_tts};
 use crate::providers::probe_tcp;
 
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
+
+static NEXT_TTS_TEMP_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TtsTempFile(PathBuf);
+
+impl Drop for TtsTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn reserve_tts_temp_file() -> Result<TtsTempFile> {
+    let dir = writable_temp_dir();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    for _ in 0..64 {
+        let serial = NEXT_TTS_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("vayu-ollama-tts-{}-{stamp}-{serial}.wav", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(TtsTempFile(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(VayuError::Io(e)),
+        }
+    }
+    Err(VayuError::Runtime("could not reserve a unique Ollama TTS output file".into()))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OllamaVoiceModel {
@@ -214,8 +243,7 @@ pub fn ollama_speak_wav(
     };
     let curl = find_binary("curl")
         .ok_or_else(|| VayuError::Unsupported("curl is required for Ollama voice HTTP requests".into()))?;
-    let out_wav = writable_temp_dir().join(format!("vayu-ollama-tts-{}.wav", std::process::id()));
-    let _ = std::fs::remove_file(&out_wav);
+    let out_wav = reserve_tts_temp_file()?;
     let payload = json!({
         "model": model,
         "input": cleaned,
@@ -230,7 +258,7 @@ pub fn ollama_speak_wav(
             "--max-time",
             "60",
             "-o",
-            &out_wav.to_string_lossy(),
+            &out_wav.0.to_string_lossy(),
             "-w",
             "%{http_code}",
             "-H",
@@ -242,7 +270,6 @@ pub fn ollama_speak_wav(
         .output()
         .map_err(VayuError::Io)?;
     if !out.status.success() {
-        let _ = std::fs::remove_file(&out_wav);
         return Err(VayuError::Runtime(format!(
             "Ollama TTS request failed: {}",
             String::from_utf8_lossy(&out.stderr).trim()
@@ -250,13 +277,11 @@ pub fn ollama_speak_wav(
     }
     let status = String::from_utf8_lossy(&out.stdout);
     if !status.trim().starts_with('2') {
-        let err_body = std::fs::read_to_string(&out_wav).unwrap_or_default();
-        let _ = std::fs::remove_file(&out_wav);
+        let err_body = std::fs::read_to_string(&out_wav.0).unwrap_or_default();
         let msg: String = err_body.trim().chars().take(180).collect();
         return Err(VayuError::Runtime(format!("Ollama TTS HTTP {status}: {msg}")));
     }
-    let mut bytes = std::fs::read(&out_wav).map_err(VayuError::Io)?;
-    let _ = std::fs::remove_file(&out_wav);
+    let mut bytes = std::fs::read(&out_wav.0).map_err(VayuError::Io)?;
     fix_streaming_wav_header(&mut bytes);
     Ok(bytes)
 }
@@ -294,6 +319,15 @@ pub fn fix_streaming_wav_header(bytes: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_tts_temp_reservations_are_distinct() {
+        let first = reserve_tts_temp_file().unwrap();
+        let second = reserve_tts_temp_file().unwrap();
+        assert_ne!(first.0, second.0);
+        assert!(first.0.exists());
+        assert!(second.0.exists());
+    }
 
     #[test]
     fn parses_ollama_host_and_port() {

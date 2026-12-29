@@ -14,6 +14,17 @@ use vayu_core::{Result, VayuError};
 
 use crate::{LiveEvent, LiveFut, LiveSessionConfig, RealtimeSession, normalize_model_name};
 
+fn build_system_instruction(text: String) -> Option<Content> {
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(Content {
+            role: None,
+            parts: vec![Part { text: Some(text), inline_data: None }],
+        })
+    }
+}
+
 pub struct GeminiLiveSession {
     session: Session,
     pending: VecDeque<LiveEvent>,
@@ -46,14 +57,7 @@ impl GeminiLiveSession {
                 .collect();
             Some(vec![Tool::FunctionDeclarations(decls)])
         };
-        let system_instruction = if cfg.system_instruction.trim().is_empty() {
-            None
-        } else {
-            Some(Content {
-                role: Some("user".into()),
-                parts: vec![Part { text: Some(cfg.system_instruction), inline_data: None }],
-            })
-        };
+        let system_instruction = build_system_instruction(cfg.system_instruction);
         let setup = SetupConfig {
             model: normalize_model_name(&cfg.model),
             generation_config: Some(GenerationConfig {
@@ -252,6 +256,14 @@ impl RealtimeSession for GeminiLiveSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_instruction_omits_user_role() {
+        let content = build_system_instruction("system-only context".into()).unwrap();
+        assert_eq!(content.role, None);
+        assert_eq!(content.parts[0].text.as_deref(), Some("system-only context"));
+        assert!(build_system_instruction("  ".into()).is_none());
+    }
     use std::time::Duration;
 
     #[tokio::test]

@@ -3,6 +3,24 @@
 use crate::PlatformBackend;
 use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
+#[cfg(any(test, target_os = "windows"))]
+fn bounded_wheel_data(delta: i32) -> u32 {
+    delta.saturating_mul(120) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounded_wheel_data;
+
+    #[test]
+    fn wheel_conversion_does_not_overflow() {
+        assert_eq!(bounded_wheel_data(1), 120);
+        assert_eq!(bounded_wheel_data(-1), (-120i32) as u32);
+        assert_eq!(bounded_wheel_data(i32::MAX), i32::MAX as u32);
+        assert_eq!(bounded_wheel_data(i32::MIN), i32::MIN as u32);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct WindowsBackend;
 
@@ -58,9 +76,8 @@ mod imp {
         });
     }
 
-    fn active_monitor_bounds() -> Option<((i32, i32), (u32, u32), f32)> {
+    fn monitor_bounds_for(hwnd: HWND) -> Option<((i32, i32), (u32, u32), f32)> {
         ensure_per_monitor_dpi();
-        let hwnd = unsafe { GetForegroundWindow() };
         let hmon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         if hmon.is_null() {
             return None;
@@ -77,6 +94,10 @@ mod imp {
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = if dpi > 0 { (dpi as f32 / 96.0).max(0.1) } else { 1.0 };
         Some(((info.rcMonitor.left, info.rcMonitor.top), (w, h), scale))
+    }
+
+    fn active_monitor_bounds() -> Option<((i32, i32), (u32, u32), f32)> {
+        monitor_bounds_for(unsafe { GetForegroundWindow() })
     }
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
@@ -281,11 +302,13 @@ mod imp {
                     }
                 }
                 CaptureTarget::Window(id) => {
+                    let hwnd = parse_hwnd(&id)?;
                     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                    if unsafe { GetWindowRect(parse_hwnd(&id)?, &mut r) } == 0 {
+                    if unsafe { GetWindowRect(hwnd, &mut r) } == 0 {
                         return Err(VayuError::NotFound(format!("window {id}")));
                     }
-                    capture_rect(r.left, r.top, (r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32, scale)
+                    let target_scale = monitor_bounds_for(hwnd).map_or(1.0, |(_, _, s)| s);
+                    capture_rect(r.left, r.top, (r.right - r.left).max(0) as u32, (r.bottom - r.top).max(0) as u32, target_scale)
                 }
                 CaptureTarget::Region { x, y, w, h } => capture_rect(x, y, w, h, scale),
             }
@@ -318,8 +341,8 @@ mod imp {
         fn scroll(&self, x: i32, y: i32, dx: i32, dy: i32) -> Result<()> {
             let (nx, ny) = norm_xy(x, y)?;
             let mut events = vec![mouse_ev(nx, ny, 0, MOVE_ABS)];
-            if dy != 0 { events.push(mouse_ev(0, 0, (dy * WHEEL_DELTA as i32) as u32, MOUSEEVENTF_WHEEL)); }
-            if dx != 0 { events.push(mouse_ev(0, 0, (dx * WHEEL_DELTA as i32) as u32, MOUSEEVENTF_HWHEEL)); }
+            if dy != 0 { events.push(mouse_ev(0, 0, bounded_wheel_data(dy), MOUSEEVENTF_WHEEL)); }
+            if dx != 0 { events.push(mouse_ev(0, 0, bounded_wheel_data(dx), MOUSEEVENTF_HWHEEL)); }
             send_inputs(&events)
         }
 

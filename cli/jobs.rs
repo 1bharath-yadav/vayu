@@ -4,7 +4,7 @@
 //! and supports instant cancellation by killing the child PID.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -16,6 +16,53 @@ use vayu_core::{Result, VayuError};
 
 const MAX_JOBS: usize = 20;
 const MAX_LOG_LINES: usize = 60;
+const MAX_JOB_LINE_BYTES: usize = 256 * 1024;
+
+/// Visit subprocess output lines while bounding memory even if a child writes
+/// one very large line. Excess bytes are drained through the next newline.
+fn for_each_bounded_line<R, F>(mut reader: R, mut visit: F) -> io::Result<()>
+where
+    R: BufRead,
+    F: FnMut(&str),
+{
+    let mut bytes = Vec::with_capacity(8192);
+    loop {
+        bytes.clear();
+        let mut truncated = false;
+        let mut saw_bytes = false;
+        loop {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                if !saw_bytes {
+                    return Ok(());
+                }
+                break;
+            }
+            saw_bytes = true;
+            let newline_end = available.iter().position(|b| *b == b'\n').map_or(available.len(), |i| i + 1);
+            let room = MAX_JOB_LINE_BYTES.saturating_sub(bytes.len());
+            let keep = room.min(newline_end);
+            bytes.extend_from_slice(&available[..keep]);
+            truncated |= keep < newline_end;
+            let ended = available.get(newline_end - 1) == Some(&b'\n');
+            reader.consume(newline_end);
+            if ended {
+                break;
+            }
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        }
+        let mut line = String::from_utf8_lossy(&bytes).into_owned();
+        if truncated {
+            line.push_str(" [output line truncated]");
+        }
+        visit(&line);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobSnapshot {
@@ -253,11 +300,11 @@ impl JobStore {
             let h = Arc::clone(&handle);
             let k = progress_kind.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(out).lines().map_while(|r| r.ok()) {
+                let _ = for_each_bounded_line(BufReader::new(out), |line| {
                     if let Ok(mut g) = h.lock() {
-                        push_log(&mut g.snapshot, &line, &k, false);
+                        push_log(&mut g.snapshot, line, &k, false);
                     }
-                }
+                });
             });
         }
         // Background stderr reader
@@ -265,11 +312,11 @@ impl JobStore {
             let h = Arc::clone(&handle);
             let k = progress_kind.clone();
             std::thread::spawn(move || {
-                for line in BufReader::new(err).lines().map_while(|r| r.ok()) {
+                let _ = for_each_bounded_line(BufReader::new(err), |line| {
                     if let Ok(mut g) = h.lock() {
-                        push_log(&mut g.snapshot, &line, &k, true);
+                        push_log(&mut g.snapshot, line, &k, true);
                     }
-                }
+                });
             });
         }
         // Background waiter updating final status
@@ -403,22 +450,22 @@ impl JobStore {
                     let h = Arc::clone(&h_worker);
                     let k = progress_kind.clone();
                     std::thread::spawn(move || {
-                        for line in BufReader::new(out).lines().map_while(|r| r.ok()) {
+                        let _ = for_each_bounded_line(BufReader::new(out), |line| {
                             if let Ok(mut g) = h.lock() {
-                                push_log(&mut g.snapshot, &line, &k, false);
+                                push_log(&mut g.snapshot, line, &k, false);
                             }
-                        }
+                        });
                     });
                 }
                 if let Some(err) = stderr {
                     let h = Arc::clone(&h_worker);
                     let k = progress_kind.clone();
                     std::thread::spawn(move || {
-                        for line in BufReader::new(err).lines().map_while(|r| r.ok()) {
+                        let _ = for_each_bounded_line(BufReader::new(err), |line| {
                             if let Ok(mut g) = h.lock() {
-                                push_log(&mut g.snapshot, &line, &k, true);
+                                push_log(&mut g.snapshot, line, &k, true);
                             }
-                        }
+                        });
                     });
                 }
                 let status = loop {
@@ -548,6 +595,18 @@ impl JobStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_reader_truncates_and_drains_oversized_line() {
+        let mut input = vec![b'x'; MAX_JOB_LINE_BYTES + 1_000_000];
+        input.extend_from_slice(b"\nsmall\n");
+        let mut lines = Vec::new();
+        for_each_bounded_line(BufReader::new(input.as_slice()), |line| lines.push(line.to_string())).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].len() <= MAX_JOB_LINE_BYTES + 32);
+        assert!(lines[0].ends_with("[output line truncated]"));
+        assert_eq!(lines[1], "small");
+    }
 
     #[test]
     fn parses_ffmpeg_and_ytdlp_progress() {
