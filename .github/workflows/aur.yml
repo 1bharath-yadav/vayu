@@ -1,0 +1,128 @@
+name: Publish to AUR
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release version or tag (e.g. v0.5.10 or 0.5.10)"
+        required: true
+        type: string
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: false
+      AUR_USERNAME:
+        required: false
+      AUR_EMAIL:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version or tag to publish (defaults to pkgver in PKGBUILD)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  publish-aur:
+    name: Push vayu-bin to AUR
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Check AUR secrets
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+        run: |
+          missing=""
+          [[ -z "$AUR_SSH_PRIVATE_KEY" ]] && missing+=" AUR_SSH_PRIVATE_KEY"
+          [[ -z "$AUR_USERNAME" ]] && missing+=" AUR_USERNAME"
+          [[ -z "$AUR_EMAIL" ]] && missing+=" AUR_EMAIL"
+          if [[ -n "$missing" ]]; then
+            msg="Missing GitHub Actions secret(s):${missing}. Configure them under Settings -> Secrets and variables -> Actions."
+            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+              echo "::error::${msg}"
+              exit 1
+            fi
+            echo "::notice::Skipping AUR publish — ${msg}"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Install required Arch tools
+        if: steps.check.outputs.skip != 'true'
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
+
+      - name: Configure SSH for AUR
+        if: steps.check.outputs.skip != 'true'
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519,rsa,ecdsa aur.archlinux.org >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          cat <<'EOF' > ~/.ssh/config
+          Host aur.archlinux.org
+            HostName aur.archlinux.org
+            User aur
+            IdentityFile ~/.ssh/aur
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 ~/.ssh/config
+
+      - name: Update and push vayu-bin to AUR
+        if: steps.check.outputs.skip != 'true'
+        env:
+          PKGNAME: vayu-bin
+          RAW_VERSION: ${{ inputs.version }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RAW_VERSION" ]]; then
+            CLEAN_VER="${RAW_VERSION#v}"
+          else
+            CLEAN_VER="$(sed -nE 's/^pkgver=([^[:space:]]+).*/\1/p' "packaging/${PKGNAME}/PKGBUILD" | head -n1)"
+          fi
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::Invalid version string: ${CLEAN_VER}"
+            exit 1
+          fi
+
+          git clone "ssh://aur@aur.archlinux.org/${PKGNAME}.git" aur-repo
+          cp "packaging/${PKGNAME}/PKGBUILD" "packaging/${PKGNAME}/${PKGNAME}.install" aur-repo/
+          cd aur-repo
+          git checkout -B master
+          git config --global --add safe.directory "$PWD"
+
+          sed -i -E "s/^pkgver=[^[:space:]]+/pkgver=${CLEAN_VER}/" PKGBUILD
+          sed -i -E "s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+
+          useradd -m builder
+          chown -R builder:builder .
+          su builder -c "HOME=/home/builder updpkgsums && HOME=/home/builder makepkg --printsrcinfo > .SRCINFO"
+
+          git config user.name "$AUR_USERNAME"
+          git config user.email "$AUR_EMAIL"
+          git add PKGBUILD "${PKGNAME}.install" .SRCINFO
+          if git diff --cached --quiet; then
+            echo "No changes to push for ${PKGNAME} ${CLEAN_VER}-1"
+            exit 0
+          fi
+          git commit -m "Update ${PKGNAME} to ${CLEAN_VER}-1"
+          git push -u origin master
