@@ -51,11 +51,23 @@ class TermuxProbeReceiver : BroadcastReceiver() {
         if (installId != null) {
             val label = intent.getStringExtra("install_label") ?: installId
             val ok = internalErr == Activity.RESULT_OK && exitCode == 0
-            android.widget.Toast.makeText(
-                context,
-                if (ok) "Installed $label" else "Failed $label (exit $exitCode)",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
+            if (installId == "self-adb") {
+                if (ok) {
+                    SelfAdbPairManager.notifyConnected(context)
+                } else {
+                    SelfAdbPairManager.postStatus(
+                        context,
+                        "Self-ADB pairing failed",
+                        "Check code and try Setup again",
+                    )
+                }
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    if (ok) "Installed $label" else "Failed $label (exit $exitCode)",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
             context.sendBroadcast(
                 Intent(ACTION_PROBE_UPDATED)
                     .setPackage(context.packageName)
@@ -118,6 +130,9 @@ class TermuxProbeReceiver : BroadcastReceiver() {
             installedModels.addAll(files)
 
             val adbOk = json.optBoolean("adb_ok", false)
+            if (adbOk) {
+                SelfAdbPairManager.dismissIfActive(context)
+            }
             prefs.edit()
                 .putStringSet(VayuPrefs.KEY_SETUP_INSTALLED, installedRuntimes)
                 .putStringSet(KEY_INSTALLED_MODELS, installedModels)

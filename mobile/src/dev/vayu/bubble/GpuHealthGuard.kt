@@ -75,21 +75,31 @@ object GpuHealthGuard {
         if (!prefs.getBoolean(KEY_FORCE_CPU, false) && prefs.getBoolean(KEY_PENDING, false)) {
             val prevBoot = prefs.getInt(KEY_BOOT, -1)
             val currBoot = currentBootCount(app)
-            val strikes = prefs.getInt(KEY_STRIKES, 0) + 1
             val rebooted = prevBoot >= 0 && currBoot > prevBoot
-            val badExit = lastExitWasNativeOrAnr(app)
-            if (rebooted || badExit || strikes >= 2) {
-                Log.w(TAG, "Auto-switching to CPU fallback (rebooted=$rebooted badExit=$badExit strikes=$strikes)")
+            val exitReason = lastExitReason(app)
+            val benignExit = isBenignExit(exitReason)
+            val badExit = exitReason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                exitReason == ApplicationExitInfo.REASON_ANR
+            if (benignExit && !rebooted) {
+                // Ignore `adb install`, `am force-stop`, and user swipe-away kills.
                 prefs.edit()
-                    .putBoolean(KEY_FORCE_CPU, true)
                     .putBoolean(KEY_PENDING, false)
-                    .putInt(KEY_STRIKES, strikes)
                     .commit()
             } else {
-                prefs.edit()
-                    .putBoolean(KEY_PENDING, false)
-                    .putInt(KEY_STRIKES, strikes)
-                    .commit()
+                val strikes = prefs.getInt(KEY_STRIKES, 0) + 1
+                if (rebooted || badExit || strikes >= 2) {
+                    Log.w(TAG, "Auto-switching to CPU fallback (rebooted=$rebooted badExit=$badExit strikes=$strikes exit=$exitReason)")
+                    prefs.edit()
+                        .putBoolean(KEY_FORCE_CPU, true)
+                        .putBoolean(KEY_PENDING, false)
+                        .putInt(KEY_STRIKES, strikes)
+                        .commit()
+                } else {
+                    prefs.edit()
+                        .putBoolean(KEY_PENDING, false)
+                        .putInt(KEY_STRIKES, strikes)
+                        .commit()
+                }
             }
         }
 
@@ -206,25 +216,34 @@ object GpuHealthGuard {
         -1
     }
 
-    private fun lastExitWasNativeOrAnr(app: Application): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+    private fun lastExitReason(app: Application): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return -1
         return try {
-            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
-            val reason = am.getHistoricalProcessExitReasons(app.packageName, 0, 1).firstOrNull()?.reason
-            reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_ANR
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return -1
+            am.getHistoricalProcessExitReasons(app.packageName, 0, 1).firstOrNull()?.reason ?: -1
         } catch (_: Throwable) {
-            false
+            -1
         }
+    }
+
+    private fun isBenignExit(reason: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        return reason == ApplicationExitInfo.REASON_USER_REQUESTED ||
+            reason == ApplicationExitInfo.REASON_USER_STOPPED ||
+            reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED ||
+            reason == ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE ||
+            reason == ApplicationExitInfo.REASON_EXIT_SELF
     }
 
     @Suppress("DEPRECATION")
     private fun currentEnvKey(app: Application): String {
-        val code = try {
+        val (code, updatedAt) = try {
             val info = app.packageManager.getPackageInfo(app.packageName, 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+            val vc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+            vc to info.lastUpdateTime
         } catch (_: Throwable) {
-            0L
+            0L to 0L
         }
-        return "${Build.FINGERPRINT}|$code"
+        return "${Build.FINGERPRINT}|$code|$updatedAt"
     }
 }

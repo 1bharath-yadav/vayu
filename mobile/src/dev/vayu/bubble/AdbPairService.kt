@@ -36,6 +36,7 @@ class AdbPairService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             SelfAdbPairManager.stop(this)
+            SelfAdbPairManager.cancelNotification(this)
             emitState(0, "Stopped")
             stopWatching()
             stopForeground(STOP_FOREGROUND_REMOVE)

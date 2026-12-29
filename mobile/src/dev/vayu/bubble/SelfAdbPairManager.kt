@@ -10,6 +10,8 @@ import android.content.Intent
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 
 /**
  * Shizuku-style Wireless Debugging listener:
@@ -28,7 +30,12 @@ object SelfAdbPairManager {
 
     @Volatile var listening: Boolean = false
         private set
+    @Volatile var notifActive: Boolean = false
+        private set
+    @Volatile private var connectedShown: Boolean = false
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dismissRunnable: Runnable? = null
     private var nsd: NsdManager? = null
     private var pairListener: NsdManager.DiscoveryListener? = null
     private var connListener: NsdManager.DiscoveryListener? = null
@@ -102,6 +109,7 @@ object SelfAdbPairManager {
     }
 
     fun postNotification(context: Context, title: String, text: String) {
+        cancelPendingDismiss()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             nm.createNotificationChannel(
@@ -122,6 +130,8 @@ object SelfAdbPairManager {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
+        notifActive = true
+        connectedShown = false
         nm.notify(
             NOTIF_ID,
             builder
@@ -135,22 +145,78 @@ object SelfAdbPairManager {
         )
     }
 
-    fun postStatus(context: Context, title: String, text: String) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    fun postStatus(context: Context, title: String, text: String, timeoutMs: Long = 15_000L) {
+        val appCtx = context.applicationContext
+        cancelPendingDismiss()
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Self-ADB Pairing", NotificationManager.IMPORTANCE_HIGH),
+            )
+        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, CHANNEL_ID)
+            Notification.Builder(appCtx, CHANNEL_ID)
         } else {
             @Suppress("DEPRECATION")
-            Notification.Builder(context)
+            Notification.Builder(appCtx)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && timeoutMs > 0L) {
+            builder.setTimeoutAfter(timeoutMs)
+        }
+        notifActive = true
         nm.notify(
             NOTIF_ID,
             builder
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentTitle(title)
                 .setContentText(text)
+                .setOngoing(false)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
                 .build(),
         )
+        if (timeoutMs > 0L) {
+            val r = Runnable { cancelNotification(appCtx) }
+            dismissRunnable = r
+            mainHandler.postDelayed(r, timeoutMs)
+        }
+    }
+
+    fun notifyConnected(context: Context) {
+        val appCtx = context.applicationContext
+        stop(appCtx)
+        runCatching { appCtx.stopService(Intent(appCtx, AdbPairService::class.java)) }
+        connectedShown = true
+        postStatus(appCtx, "Wireless debugging connected", "Connected to 127.0.0.1:5555", timeoutMs = 3_000L)
+        VayuAndroidBridge.emitEvent(
+            "adb_pair_state",
+            org.json.JSONObject().put("state", 0).put("detail", "Connected").toString(),
+        )
+    }
+
+    fun dismissIfActive(context: Context) {
+        if (connectedShown) return
+        val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val hasShadeNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && nm != null) {
+            runCatching { nm.activeNotifications.any { it.id == NOTIF_ID || it.id == 7881 } }.getOrDefault(false)
+        } else {
+            false
+        }
+        if (listening || notifActive || hasShadeNotif) {
+            notifyConnected(context)
+        }
+    }
+
+    fun cancelNotification(context: Context) {
+        cancelPendingDismiss()
+        notifActive = false
+        connectedShown = false
+        val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(NOTIF_ID)
+    }
+
+    private fun cancelPendingDismiss() {
+        dismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        dismissRunnable = null
     }
 }
