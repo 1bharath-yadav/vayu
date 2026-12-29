@@ -331,7 +331,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             st.last_text = if audio_connected {
                 "Live ready".into()
             } else {
-                "Live connected (no audio bridge on :7880)".into()
+                "Live connected (no UID-checked Android audio bridge)".into()
             };
             st.emit_state();
             st.fsm.turn_id

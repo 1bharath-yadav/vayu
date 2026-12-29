@@ -3,6 +3,7 @@ package dev.vayu.bubble
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.LocalSocket
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -14,7 +15,6 @@ import android.os.Build
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.OutputStream
-import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -22,7 +22,7 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * Raw framed PCM16 duplex bridge over loopback `127.0.0.1:7880/audio` (HTTP 101 upgrade).
+ * Raw framed PCM16 duplex bridge over the UID-checked Vayu local socket (`/audio` HTTP upgrade).
  *
  * Frame layout (little-endian): `[1-byte type][4-byte u32 length][payload]`
  * - `0x01` MIC_PCM16 (Android -> Rust): 16 kHz mono signed 16-bit LE
@@ -32,7 +32,7 @@ import kotlin.math.sqrt
  * - `0x05` STOP      (Rust -> Android): len=0; closes session cleanly
  */
 class AudioLoopbackBridge private constructor(
-    private val socket: Socket,
+    private val socket: LocalSocket,
     private val outStream: OutputStream,
     private val record: AudioRecord,
     private val track: AudioTrack,
@@ -57,7 +57,7 @@ class AudioLoopbackBridge private constructor(
             activeSession.getAndSet(null)?.close()
         }
 
-        fun handleUpgrade(context: Context, sock: Socket, fullPath: String) {
+        fun handleUpgrade(context: Context, sock: LocalSocket, fullPath: String) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -154,7 +154,6 @@ class AudioLoopbackBridge private constructor(
             }
 
             try {
-                sock.tcpNoDelay = true
                 sock.soTimeout = 0
                 val out = sock.getOutputStream()
                 val aecHeader = if (aec != null) "1" else "0"
@@ -178,7 +177,7 @@ class AudioLoopbackBridge private constructor(
             }
         }
 
-        private fun writeHttpError(sock: Socket, status: String, jsonBody: String) {
+        private fun writeHttpError(sock: LocalSocket, status: String, jsonBody: String) {
             runCatching {
                 val bytes = jsonBody.toByteArray(Charsets.UTF_8)
                 val head = "HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"

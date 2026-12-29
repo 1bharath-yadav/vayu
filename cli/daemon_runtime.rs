@@ -30,10 +30,13 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     }
 
     let tcp_addr = tcp_override.unwrap_or_else(|| cfg.daemon.tcp_bind.clone());
-    let tcp_auth_mode = if cfg.daemon.auth_token.trim().is_empty() { "open" } else { "bearer" };
-    if !tcp_addr.is_empty() && tcp_auth_mode == "open" {
-        eprintln!("warning: Vayu TCP server at {tcp_addr} is running unauthenticated (no auth_token set); set VAYU_DAEMON_TOKEN or configure a server password in Settings -> Device");
+    if !tcp_addr.is_empty() && cfg.daemon.auth_token.trim().is_empty() {
+        let token = vayu_core::config::ensure_server_token()
+            .map_err(|e| VayuError::Runtime(format!("cannot secure TCP daemon: failed to create/read private server token: {e}")))?;
+        cfg.daemon.auth_token = token;
+        cfg.save().map_err(|e| VayuError::Runtime(format!("cannot secure TCP daemon: failed to save private auth configuration: {e}")))?;
     }
+    let tcp_auth_mode = if cfg.daemon.auth_token.trim().is_empty() { "open" } else { "bearer" };
     let _ = crate::dots::ensure_firstmate_dot(&cfg.swarm.default_agent);
     let mut init_state = DaemonState::new(cfg);
     init_state.persist_session = true;

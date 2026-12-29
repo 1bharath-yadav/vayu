@@ -40,6 +40,7 @@ pub struct DaemonState {
     pub suspend_ack_seq: u64,
     pub pending_suspend_acks: HashMap<u64, oneshot::Sender<()>>,
     pub pending_confirms: HashMap<String, oneshot::Sender<crate::daemon_broker::ConfirmReply>>,
+    pub pending_confirm_reqs: HashMap<String, String>,
     pub readiness_cache: Option<Value>,
     pub live_running: bool,
     pub live_camera_on: bool,
@@ -80,6 +81,7 @@ impl DaemonState {
             suspend_ack_seq: 0,
             pending_suspend_acks: HashMap::new(),
             pending_confirms: HashMap::new(),
+            pending_confirm_reqs: HashMap::new(),
             readiness_cache: None,
             live_running: false,
             live_camera_on: false,
@@ -291,11 +293,15 @@ pub use crate::daemon_runtime::{call_daemon, run_daemon, stop_daemon};
 #[cfg(any(feature = "live-ws", test))]
 pub use crate::daemon_server::with_overlay_suspended;
 
-pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, _is_tcp: bool) -> RpcResponse {
-    // OpenCode server model: single auth gate (optional server password / bearer token).
-    // Once authenticated (or when no password is set), all RPC methods are available identically
-    // over Unix socket and TCP. `pair_exchange` stays exempt (single-use rate-limited code).
-    let auth_ok = req.method == "pair_exchange" || verify_token(&state.cfg, req.token.as_deref());
+pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> RpcResponse {
+    if is_tcp && !crate::daemon_server::tcp_method_allowed(&req.method) {
+        return RpcResponse::err(&req.id, "forbidden_tcp", "method is not available over TCP", None);
+    }
+    let auth_ok = if is_tcp {
+        req.method == "pair_exchange" || verify_tcp_token(&state.cfg, req.token.as_deref())
+    } else {
+        req.method == "pair_exchange" || verify_token(&state.cfg, req.token.as_deref())
+    };
     if !auth_ok {
         return RpcResponse::err(
             &req.id,

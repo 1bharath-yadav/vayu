@@ -361,7 +361,9 @@ where
                     return (json!({ "ok": false, "error": "cmd is required" }), None);
                 }
                 let parsed = crate::live_context::split_argv_no_shell(&raw_cmd).ok();
-                let safe_ro = parsed.as_deref().is_some_and(crate::live_context::is_safe_readonly_argv);
+                let safe_ro = parsed.as_deref().is_some_and(|argv| {
+                    crate::live_context::is_safe_readonly_argv_at(argv, cwd.as_deref())
+                });
                 if !safe_ro {
                     let ok = request_confirmation(
                         &state,

@@ -3,6 +3,7 @@
 
 use crate::PlatformBackend;
 use std::io::{Read, Write};
+#[cfg(not(target_os = "android"))]
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -10,7 +11,26 @@ use std::time::Duration;
 use vayu_core::env::has_binary;
 use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
-const FAST_AX_ADDR: &str = "127.0.0.1:7880";
+const FAST_AX_SOCKET: &str = "dev.vayu.bubble.fastax";
+
+#[cfg(target_os = "android")]
+type FastAxStream = std::os::unix::net::UnixStream;
+#[cfg(not(target_os = "android"))]
+type FastAxStream = TcpStream;
+
+#[cfg(target_os = "android")]
+fn connect_fast_ax() -> Option<FastAxStream> {
+    use std::os::android::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    let addr = SocketAddr::from_abstract_name(FAST_AX_SOCKET).ok()?;
+    UnixStream::connect_addr(&addr).ok()
+}
+
+#[cfg(not(target_os = "android"))]
+fn connect_fast_ax() -> Option<FastAxStream> {
+    let addr: SocketAddr = "127.0.0.1:7880".parse().ok()?;
+    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()
+}
 
 /// RPC methods permitted from the Android floating bubble surface.
 pub const BUBBLE_ALLOWLIST_METHODS: &[&str] = &[
@@ -152,7 +172,7 @@ impl AndroidBackend {
         }
     }
 
-    /// Build JSON body for `POST 127.0.0.1:7880/gesture` (`dispatchGesture()`).
+    /// Build JSON body for `POST /gesture` on the UID-checked Android local socket.
     pub fn build_gesture_payload(pts: &[(i32, i32, u64)]) -> String {
         let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
         let arr: Vec<String> = pts.iter().map(|(x, y, _)| format!("[{x},{y}]")).collect();
@@ -188,12 +208,11 @@ impl AndroidBackend {
         Some(parts.join(" && "))
     }
 
-    /// Send a smooth multi-point gesture via in-process `VayuAccessibilityService` (`127.0.0.1:7880/gesture`).
+    /// Send a smooth multi-point gesture via the UID-checked Vayu local socket.
     fn post_gesture_bridge(pts: &[(i32, i32, u64)]) -> Option<()> {
         let body = Self::build_gesture_payload(pts);
         let dur_ms: u64 = pts.iter().map(|p| p.2).sum::<u64>().clamp(40, 3500);
-        let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+        let mut stream = connect_fast_ax()?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(dur_ms + 900)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
         let req = format!(
@@ -208,10 +227,9 @@ impl AndroidBackend {
         resp_body.contains("\"ok\":true").then_some(())
     }
 
-    /// Fetch sub-30 ms XML hierarchy from the in-process Vayu AccessibilityService (`127.0.0.1:7880/dump`).
+    /// Fetch XML hierarchy through the UID-checked Vayu local socket.
     fn fetch_fast_ax_bridge() -> Option<String> {
-        let addr: SocketAddr = FAST_AX_ADDR.parse().ok()?;
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(120)).ok()?;
+        let mut stream = connect_fast_ax()?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
         stream

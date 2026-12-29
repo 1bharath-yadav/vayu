@@ -616,7 +616,7 @@ object DaemonClient {
                 if (audioOk) {
                     true to "Gemini Live active"
                 } else {
-                    true to "Live connected — audio bridge (:7880) unavailable"
+                    true to "Live connected — UID-checked Android audio bridge unavailable"
                 }
             } else {
                 false to (root.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "live_start failed" })

@@ -13,6 +13,21 @@ use vayu_core::protocol::{HudEvent, RpcRequest, RpcResponse};
 use crate::daemon::{DaemonState, MAX_RPC_LINE_BYTES, SUSPEND_ACK_TIMEOUT_MS, dispatch_rpc};
 use crate::daemon_config::*;
 
+/// Expose only bubble clients and safe prompt/voice streams over TCP.
+pub(crate) fn tcp_method_allowed(method: &str) -> bool {
+    !matches!(method, "pair_code")
+        && (matches!(method, "subscribe" | "speak" | "prompt")
+            || vayu_platform::android::is_bubble_method_allowed(method))
+}
+
+static NEXT_APPROVAL_REQ_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn next_approval_req_id() -> String {
+    let seq = NEXT_APPROVAL_REQ_ID.fetch_add(1, Ordering::Relaxed);
+    format!("ag-cf-{}-{seq}", crate::sessions::now_ms())
+}
+
 pub async fn suspend_overlay_for_capture(state: &Arc<Mutex<DaemonState>>) -> (Option<u64>, bool) {
     let (ack_id, rx) = {
         let mut st = state.lock().await;
@@ -98,6 +113,28 @@ pub(crate) async fn handle_stream<R, W>(
                 continue;
             }
         };
+
+        if is_tcp {
+            let token_ok = if req.method == "pair_exchange" {
+                // Pair exchange authenticates with a short-lived, single-use code
+                // and is rate limited in the RPC handler. It is the only bootstrap
+                // request allowed without an existing bearer token.
+                true
+            } else {
+                let st = state.lock().await;
+                verify_tcp_token(&st.cfg, req.token.as_deref())
+            };
+            if !token_ok {
+                let resp = RpcResponse::err(&req.id, "unauthorized", "missing or invalid bearer token", None);
+                if write_json_line(&mut writer, &resp).await.is_err() { break; }
+                continue;
+            }
+            if !tcp_method_allowed(&req.method) {
+                let resp = RpcResponse::err(&req.id, "forbidden_tcp", "method is not available over TCP", None);
+                if write_json_line(&mut writer, &resp).await.is_err() { break; }
+                continue;
+            }
+        }
 
         if req.method == "subscribe" {
             let token_ok = {
@@ -616,7 +653,7 @@ async fn handle_prompt_rpc(
         let ev_tx_c = approval_ev_tx.clone();
         let areq_c = areq.clone();
         rt_handle.block_on(async move {
-            let req_id = format!("ag-cf-{}", crate::sessions::now_ms());
+            let req_id = next_approval_req_id();
             let (rx, ttl_sec, confirm_id) = {
                 let mut st = st_arc.lock().await;
                 let ttl = st.cfg.server.confirm_ttl_sec.clamp(5, 300);
@@ -628,7 +665,8 @@ async fn handle_prompt_rpc(
                 );
                 let cid = ticket.confirm_id.clone();
                 let (tx, rx) = tokio::sync::oneshot::channel();
-                st.pending_confirms.insert(req_id.clone(), tx);
+                st.pending_confirms.insert(cid.clone(), tx);
+                st.pending_confirm_reqs.insert(req_id.clone(), cid.clone());
                 st.emit_event(HudEvent::ConfirmRequest {
                     req_id: req_id.clone(),
                     summary: areq_c.summary.clone(),
@@ -647,7 +685,7 @@ async fn handle_prompt_rpc(
                     req_id: req_id.clone(),
                     summary: areq_c.summary.clone(),
                     reason: areq_c.reason.clone(),
-                    confirm_id: Some(confirm_id),
+                    confirm_id: Some(confirm_id.clone()),
                     tool: Some(areq_c.tool.clone()),
                     target: Some(areq_c.target.clone()),
                     kind: Some(areq_c.kind.to_string()),
@@ -662,7 +700,8 @@ async fn handle_prompt_rpc(
                 ),
                 _ => {
                     let mut st = st_arc.lock().await;
-                    st.pending_confirms.remove(&req_id);
+                    st.pending_confirms.remove(&confirm_id);
+                    st.pending_confirm_reqs.remove(&req_id);
                     crate::agent_permissions::PermissionDecision::Deny
                 }
             };

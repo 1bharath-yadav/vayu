@@ -344,6 +344,42 @@ fn touches_secret_path(arg: &str) -> bool {
     is_denied_memory_source(arg) || SECRET_PATH_NEEDLES.iter().any(|n| low.contains(n))
 }
 
+fn file_operands<'a>(bin: &str, args: &'a [String]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(bin, "head" | "tail") && matches!(arg.as_str(), "-n" | "--lines" | "-c" | "--bytes") {
+            skip_next = true;
+            continue;
+        }
+        if arg == "--" {
+            continue;
+        }
+        if !arg.starts_with('-') {
+            out.push(arg.as_str());
+        }
+    }
+    out
+}
+
+fn is_sensitive_operand(path: &str, cwd: Option<&Path>) -> bool {
+    if touches_secret_path(path) {
+        return true;
+    }
+    let p = Path::new(path);
+    let base = cwd.map(Path::to_path_buf).or_else(|| std::env::current_dir().ok());
+    let Some(base) = base else { return true };
+    let candidate = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+    match std::fs::canonicalize(candidate) {
+        Ok(real) => touches_secret_path(&real.to_string_lossy()),
+        Err(_) => true,
+    }
+}
+
 fn has_file_operand(args: &[String]) -> bool {
     let mut skip_next = false;
     for a in args {
@@ -367,15 +403,27 @@ fn has_file_operand(args: &[String]) -> bool {
 
 /// Strict allowlist for zero-shell AutoAllow execution. Everything else prompts via HUD confirm.
 pub fn is_safe_readonly_argv(argv: &[String]) -> bool {
+    is_safe_readonly_argv_at(argv, None)
+}
+
+pub fn is_safe_readonly_argv_at(argv: &[String], cwd: Option<&Path>) -> bool {
     let Some(bin) = argv.first().map(|s| s.as_str()) else { return false };
     let args = &argv[1..];
     if args.iter().any(|a| touches_secret_path(a)) {
         return false;
     }
+    if matches!(bin, "cat" | "head" | "tail" | "wc")
+        && file_operands(bin, args).iter().any(|path| is_sensitive_operand(path, cwd))
+    {
+        return false;
+    }
     match bin {
         "ls" | "pwd" | "whoami" | "date" | "uname" | "uptime" => true,
         "cat" | "head" | "tail" | "wc" => has_file_operand(args),
-        "rg" => !args.iter().any(|a| a == "--pre" || a.starts_with("--pre=")),
+        // `rg` accepts a pattern, multiple paths, recursive directories, glob
+        // overrides, and file-backed pattern sources. Requiring confirmation
+        // avoids trying to infer every path read from this flexible grammar.
+        "rg" => false,
         "fd" => !args.iter().any(|a| {
             matches!(a.as_str(), "-x" | "--exec" | "-X" | "--exec-batch")
                 || a.starts_with("--exec=")
@@ -495,6 +543,8 @@ mod tests {
         assert!(!is_safe_readonly_argv(&ext_diff));
         let rg_pre = split_argv_no_shell("rg --pre evil foo .").unwrap();
         assert!(!is_safe_readonly_argv(&rg_pre));
+        let rg_read = split_argv_no_shell("rg TODO src").unwrap();
+        assert!(!is_safe_readonly_argv(&rg_read)); // Flexible path grammar requires approval.
         let ssh = split_argv_no_shell("cat ~/.ssh/id_rsa").unwrap();
         assert!(!is_safe_readonly_argv(&ssh));
         let envf = split_argv_no_shell("cat .env.local").unwrap();
@@ -511,8 +561,9 @@ mod tests {
         assert!(!is_safe_readonly_argv(&head_no_file));
         let cat_dash = split_argv_no_shell("cat -").unwrap();
         assert!(!is_safe_readonly_argv(&cat_dash));
-        let cat_ok = split_argv_no_shell("cat README.md").unwrap();
-        assert!(is_safe_readonly_argv(&cat_ok));
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let cat_ok = vec!["cat".into(), "README.md".into()];
+        assert!(is_safe_readonly_argv_at(&cat_ok, Some(repo_root)));
 
         let fd_ok = split_argv_no_shell("fd -i report .").unwrap();
         assert!(is_safe_readonly_argv(&fd_ok));
@@ -524,6 +575,23 @@ mod tests {
         assert!(!is_safe_readonly_argv(&fzf_tui));
         let fzf_prev = split_argv_no_shell("fzf --filter=a --preview=id").unwrap();
         assert!(!is_safe_readonly_argv(&fzf_prev));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn readonly_classifier_resolves_symlink_targets_in_effective_cwd() {
+        let base = std::env::temp_dir().join(format!("vayu-live-symlink-{}", std::process::id()));
+        let secret_dir = base.join(".ssh");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        std::fs::write(secret_dir.join("id_ed25519"), "private key bytes").unwrap();
+        std::os::unix::fs::symlink(secret_dir.join("id_ed25519"), base.join("notes.txt")).unwrap();
+        let argv = vec!["cat".into(), "notes.txt".into()];
+        assert!(!is_safe_readonly_argv_at(&argv, Some(&base)));
+        std::fs::write(base.join("ordinary.txt"), "hello").unwrap();
+        let ordinary = vec!["cat".into(), "ordinary.txt".into()];
+        assert!(is_safe_readonly_argv_at(&ordinary, Some(&base)));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

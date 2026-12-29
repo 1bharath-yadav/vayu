@@ -240,7 +240,7 @@ def port_open(p):
     try:
         with socket.create_connection(("127.0.0.1", p), timeout=0.25): return True
     except Exception: return False
-ports = [{"name": n, "port": p, "open": port_open(p)} for n, p in [("Vayu", 7878), ("Artifact UI", 7881), ("Fast AX", 7880), ("Self-ADB", 5555), ("Ollama", 11434)]]
+ports = [{"name": n, "port": p, "open": port_open(p)} for n, p in [("Vayu", 7878), ("Artifact UI", 7881), ("Self-ADB", 5555), ("Ollama", 11434)]]
 def bin_ver(b, flag="--version"):
     if not shutil.which(b): return (False, "")
     if b in ("sherpa-onnx-offline", "sherpa-onnx-offline-denoiser"):

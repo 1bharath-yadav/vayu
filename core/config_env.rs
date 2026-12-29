@@ -216,43 +216,122 @@ pub fn server_token_path() -> PathBuf {
 
 /// Load or create a 32-byte random hex token at `path` with `0600` permissions on Unix.
 pub fn ensure_server_token_at(path: &Path) -> std::io::Result<String> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && !meta.file_type().is_file()
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "server token path must be a regular file"));
+    }
+    if path == server_token_path()
+        && let Some(parent) = path.parent()
+    {
+        std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
     if let Ok(existing) = std::fs::read_to_string(path) {
         let t = existing.trim();
         if t.len() >= 32 {
+            set_private_file_permissions(path)?;
             return Ok(t.to_string());
         }
     }
     let mut bytes = [0u8; 32];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut f = std::fs::File::open("/dev/urandom")?;
-        f.read_exact(&mut bytes)?;
-    }
-    #[cfg(not(unix))]
-    {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        for (i, b) in bytes.iter_mut().enumerate() {
-            let mix = nanos ^ ((std::process::id() as u128) << 32) ^ ((i as u128) * 0x9e3779b97f4a7c15);
-            *b = (mix.rotate_left((i * 7) as u32) & 0xff) as u8;
-        }
-    }
+    fill_os_random(&mut bytes)?;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        if path == server_token_path() {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
     }
-    let tmp = path.with_extension("token.tmp");
-    std::fs::write(&tmp, format!("{hex}\n"))?;
+    let mut nonce = [0u8; 8];
+    fill_os_random(&mut nonce)?;
+    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = path.with_extension(format!("token.{nonce}.tmp"));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    use std::io::Write;
+    let mut file = opts.open(&tmp)?;
+    if let Err(e) = set_private_file_permissions(&tmp) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = file.write_all(format!("{hex}\n").as_bytes()).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    set_private_file_permissions(path)?;
+    Ok(hex)
+}
+
+pub(crate) fn fill_os_random(buf: &mut [u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        return std::fs::File::open("/dev/urandom")?.read_exact(buf);
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(alg: *mut core::ffi::c_void, buf: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let len = u32::try_from(buf.len()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "random request too large"))?;
+        let status = unsafe { BCryptGenRandom(core::ptr::null_mut(), buf.as_mut_ptr(), len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        if status == 0 { Ok(()) } else { Err(std::io::Error::other(format!("BCryptGenRandom failed: {status:#x}"))) }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = buf;
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "OS CSPRNG unavailable"))
+    }
+}
+
+pub(crate) fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     }
-    std::fs::rename(&tmp, path)?;
-    Ok(hex)
+    #[cfg(windows)]
+    {
+        let who = std::process::Command::new("whoami").output()?;
+        if !who.status.success() {
+            return Err(std::io::Error::other("could not determine current Windows account for secret ACL"));
+        }
+        let account = String::from_utf8_lossy(&who.stdout).trim().to_string();
+        if account.is_empty() {
+            return Err(std::io::Error::other("current Windows account is empty"));
+        }
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .arg("/inheritance:r")
+            .arg("/grant:r")
+            .arg(format!("{account}:(F)"))
+            .status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("icacls failed to protect secret file: {status}")));
+        }
+    }
+    Ok(())
 }
 
 pub fn ensure_server_token() -> std::io::Result<String> {
@@ -387,6 +466,25 @@ max_keyframes = 60
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn server_token_is_random_and_existing_permissions_are_repaired() {
+        let dir = std::env::temp_dir().join(format!("vayu-server-token-test-{}", std::process::id()));
+        let path = dir.join("server.token");
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = ensure_server_token_at(&path).unwrap();
+        assert_eq!(first.len(), 64);
+        let second = ensure_server_token_at(&path).unwrap();
+        assert_eq!(first, second);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(ensure_server_token_at(&path).unwrap(), first);
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
