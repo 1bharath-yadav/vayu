@@ -11,9 +11,48 @@ pub enum ReflexAction {
     HideHud,
     ShowHud,
     Scroll { dy: i32 },
+    ScrollDx { dx: i32 },
+    KeyCombo { mods: &'static [&'static str], key: &'static str },
     ClickId { id: u32 },
     OpenApp { target: String },
     SwitchWorkspace { target: String },
+}
+
+/// Strip leading ASR fillers/hesitations (`uh`, `um`, `okay`, `can you`, `please`, ...) in < 5 us.
+pub fn strip_fillers(raw: &str) -> String {
+    let mut s = raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace("? uh, ", " ")
+        .replace("? uh ", " ")
+        .replace("? um, ", " ")
+        .replace("? um ", " ")
+        .replace(", uh, ", " ")
+        .replace(", um, ", " ")
+        .replace(" uh, ", " ")
+        .replace(" um, ", " ")
+        .replace(" uh ", " ")
+        .replace(" um ", " ");
+    let mut rest = s.as_str().trim();
+    loop {
+        let before = rest;
+        for prefix in [
+            "uh", "um", "er", "erm", "ah", "hey", "yo", "okay", "ok", "alright", "cool",
+            "yeah", "yes", "so", "and", "now", "actually", "basically", "wait",
+            "can you", "could you", "would you", "please", "just",
+        ] {
+            if let Some(after) = rest.strip_prefix(prefix)
+                && (after.is_empty() || after.starts_with([' ', ',', '?', '.', '!']))
+            {
+                rest = after.trim_start_matches([' ', ',', '?', '.', '!']);
+            }
+        }
+        if rest == before {
+            break;
+        }
+    }
+    s = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    s
 }
 
 fn is_explicit_linux_platform(raw: &str) -> bool {
@@ -24,7 +63,7 @@ fn is_explicit_linux_platform(raw: &str) -> bool {
         || low.contains("x11")
 }
 
-fn is_safe_workspace_token(s: &str) -> bool {
+pub(crate) fn is_safe_workspace_token(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 24
         && s.bytes()
@@ -46,10 +85,7 @@ pub fn match_reflex_for_platform(raw: &str, platform: &str) -> Option<ReflexActi
     if trimmed.ends_with('?') {
         return None;
     }
-    let cleaned = trimmed
-        .trim_end_matches(|c: char| matches!(c, '.' | '!' | ','))
-        .trim()
-        .to_ascii_lowercase();
+    let cleaned = strip_fillers(trimmed.trim_end_matches(|c: char| matches!(c, '.' | '!' | ',')));
     let words: Vec<&str> = cleaned.split_whitespace().collect();
     if words.is_empty() || words.len() > 4 {
         return None;
@@ -99,15 +135,14 @@ pub fn resolve_overlay_ttl_ms(cfg: &Config, explicit: Option<u64>) -> u64 {
 /// so it falls straight through to the live model or agent CLI.
 #[allow(dead_code)]
 pub fn match_reflex(raw: &str) -> Option<ReflexAction> {
-    let cleaned = raw
-        .trim()
-        .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ','))
-        .trim()
-        .to_ascii_lowercase();
-    if cleaned.is_empty() {
+    let trimmed = raw.trim();
+    if trimmed.ends_with('?') {
         return None;
     }
-    let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let normalized = strip_fillers(trimmed.trim_end_matches(|c: char| matches!(c, '.' | '!' | ',')));
+    if normalized.is_empty() {
+        return None;
+    }
 
     match normalized.as_str() {
         "stop" | "cancel" | "abort" | "be quiet" | "shut up" => Some(ReflexAction::Stop),
@@ -118,6 +153,25 @@ pub fn match_reflex(raw: &str) -> Option<ReflexAction> {
         "show hud" | "show overlay" | "show bubble" => Some(ReflexAction::ShowHud),
         "scroll down" => Some(ReflexAction::Scroll { dy: -5 }),
         "scroll up" => Some(ReflexAction::Scroll { dy: 5 }),
+        "scroll down a bit" | "scroll a bit down" => Some(ReflexAction::Scroll { dy: -2 }),
+        "scroll up a bit" | "scroll a bit up" => Some(ReflexAction::Scroll { dy: 2 }),
+        "scroll left" => Some(ReflexAction::ScrollDx { dx: -5 }),
+        "scroll right" => Some(ReflexAction::ScrollDx { dx: 5 }),
+        "new tab" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "t" }),
+        "close tab" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "w" }),
+        "reopen tab" => Some(ReflexAction::KeyCombo { mods: &["ctrl", "shift"], key: "t" }),
+        "next tab" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "Tab" }),
+        "previous tab" | "prev tab" => Some(ReflexAction::KeyCombo { mods: &["ctrl", "shift"], key: "Tab" }),
+        "reload" | "refresh" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "r" }),
+        "zoom in" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "equal" }),
+        "zoom out" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "minus" }),
+        "reset zoom" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "0" }),
+        "go back" => Some(ReflexAction::KeyCombo { mods: &["alt"], key: "Left" }),
+        "go forward" => Some(ReflexAction::KeyCombo { mods: &["alt"], key: "Right" }),
+        "undo" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "z" }),
+        "redo" => Some(ReflexAction::KeyCombo { mods: &["ctrl", "shift"], key: "z" }),
+        "save" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "s" }),
+        "bold" | "bold selection" | "bold the selection" => Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "b" }),
         _ => {
             let rest = normalized.strip_prefix("click ")?;
             let digits = rest.strip_prefix('#').unwrap_or(rest);
@@ -158,6 +212,11 @@ mod tests {
         assert_eq!(match_reflex("scroll down slowly and read the error"), None);
         assert_eq!(match_reflex("click "), None);
         assert_eq!(match_reflex(""), None);
+        // Hesitation/filler stripping + universal OpenSky shortcuts.
+        assert_eq!(match_reflex("uh, okay can you please scroll down a bit"), Some(ReflexAction::Scroll { dy: -2 }));
+        assert_eq!(match_reflex("hey um next tab!"), Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "Tab" }));
+        assert_eq!(match_reflex("bold the selection"), Some(ReflexAction::KeyCombo { mods: &["ctrl"], key: "b" }));
+        assert_eq!(match_reflex("next tab?"), None);
     }
 
     #[test]

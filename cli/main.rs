@@ -51,6 +51,7 @@ mod live_harness;
 #[cfg(any(feature = "live-ws", test))]
 mod live_ollama_audio;
 mod live_runner;
+mod mcp;
 mod reflex;
 mod sessions;
 mod skills;

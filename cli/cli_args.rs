@@ -228,6 +228,8 @@ pub enum Commands {
         #[arg(long)]
         check: Option<PathBuf>,
     },
+    /// Run built-in stdio JSON-RPC 2.0 MCP server for external coding agents
+    Mcp,
 }
 
 #[derive(Subcommand)]
@@ -360,9 +362,12 @@ pub enum ActCmd {
         start_deg: f64,
         #[arg(long, default_value_t = 180.0)]
         end_deg: f64,
-        /// Optional JSON array of `[x, y]` points for `polyline`, `pen`, or `bezier`
+        /// Optional JSON array of `[x, y]` points for `polyline`, `pen`, or `freehand` / `bezier`
         #[arg(long)]
         points: Option<String>,
+        /// Optional SVG path `d` string (`M/m/L/l/H/h/V/v/Q/q/C/c/Z/z`) scaled uniformly inside `--x/--y/--w/--h`
+        #[arg(long)]
+        svg: Option<String>,
         /// Trajectory speed: fast, balanced, deliberate
         #[arg(long, default_value = "balanced")]
         speed: String,

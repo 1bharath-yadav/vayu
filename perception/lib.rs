@@ -15,8 +15,8 @@ pub use adapters::{
 };
 
 pub use diff::{
-    TileRect, compute_dhash, decode_png, dirty_bbox, dirty_tiles, encode_png, hamming_distance,
-    is_settled, tile_hashes,
+    ScrollVerify, TileRect, compute_dhash, decode_png, dirty_bbox, dirty_tiles, encode_png,
+    hamming_distance, is_settled, tile_hashes, verify_scroll_shift,
 };
 pub use layout::{UiElement, bounds_to_cell, cell_to_bounds, render_ascii_map, resolve_model_path};
 pub use live_frame::{

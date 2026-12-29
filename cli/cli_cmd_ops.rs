@@ -150,19 +150,25 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                         vec![],
                     ))
                 }
-                ActCmd::Draw { shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, points, speed, yes } => {
+                ActCmd::Draw { shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, points, svg, speed, yes } => {
                     if !yes {
                         commands::check_action_gate(&cfg, backend.as_ref(), "drag", &shape)?;
                     }
-                    let parsed_pts: Vec<(f64, f64)> = match points.as_deref() {
-                        Some(raw) => serde_json::from_str::<Vec<[f64; 2]>>(raw)
-                            .map_err(|e| VayuError::InvalidArgs(format!("invalid --points JSON: {e}")))?
-                            .into_iter().map(|p| (p[0], p[1])).collect(),
-                        None => Vec::new(),
+                    let subpaths = if let Some(d) = svg.as_deref() {
+                        let mut sp = vayu_core::cursor_geom::parse_svg_path_subpaths(d)?;
+                        vayu_core::cursor_geom::fit_subpaths_to_bounds(&mut sp, (x, y, x + w, y + h));
+                        sp
+                    } else {
+                        let parsed_pts: Vec<(f64, f64)> = match points.as_deref() {
+                            Some(raw) => serde_json::from_str::<Vec<[f64; 2]>>(raw)
+                                .map_err(|e| VayuError::InvalidArgs(format!("invalid --points JSON: {e}")))?
+                                .into_iter().map(|p| (p[0], p[1])).collect(),
+                            None => Vec::new(),
+                        };
+                        vayu_core::cursor_geom::build_shape_subpaths(
+                            &shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, &parsed_pts,
+                        )?
                     };
-                    let subpaths = vayu_core::cursor_geom::build_shape_subpaths(
-                        &shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, &parsed_pts,
-                    )?;
                     let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
                     let mut total_pts = 0usize;
                     for sp in &subpaths {
@@ -670,6 +676,10 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                 out["skill_in_sync"] = json!(axi::check_skill_file(skill)?);
             }
             Ok((out, vec![]))
+        }
+        Commands::Mcp => {
+            crate::mcp::run_stdio(&cfg)?;
+            std::process::exit(0);
         }
         Commands::Skill { check } => {
             if let Some(path) = check {

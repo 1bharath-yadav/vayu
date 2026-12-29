@@ -198,6 +198,9 @@ pub fn build_ollama_speech_hooks(cfg: &Config, platform: &str) -> OllamaSpeechHo
                     | crate::reflex::ReflexAction::ShowHud
                     | crate::reflex::ReflexAction::OpenApp { .. }
                     | crate::reflex::ReflexAction::SwitchWorkspace { .. }
+                    | crate::reflex::ReflexAction::KeyCombo { .. }
+                    | crate::reflex::ReflexAction::Scroll { .. }
+                    | crate::reflex::ReflexAction::ScrollDx { .. }
             )
         )
     });

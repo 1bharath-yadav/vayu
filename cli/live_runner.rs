@@ -637,7 +637,37 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                     }
                                     crate::reflex::ReflexAction::OpenApp { .. }
                                     | crate::reflex::ReflexAction::SwitchWorkspace { .. } => {}
-                                    crate::reflex::ReflexAction::Scroll { .. } | crate::reflex::ReflexAction::ClickId { .. } => {}
+                                    crate::reflex::ReflexAction::KeyCombo { mods, key } => {
+                                        let cfg_snap = st_loop.lock().await.cfg.clone();
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            let b = vayu_platform::default_backend();
+                                            let label = format!("{}+{key}", mods.join("+"));
+                                            if crate::commands::check_action_gate(&cfg_snap, b.as_ref(), "combo", &label).is_ok() {
+                                                let _ = b.key_combo(mods, key);
+                                            }
+                                        });
+                                    }
+                                    crate::reflex::ReflexAction::Scroll { dy } => {
+                                        let cfg_snap = st_loop.lock().await.cfg.clone();
+                                        let (cx, cy) = ((disp_size.0 / 2) as i32, (disp_size.1 / 2) as i32);
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            let b = vayu_platform::default_backend();
+                                            if crate::commands::check_action_gate(&cfg_snap, b.as_ref(), "scroll", "").is_ok() {
+                                                let _ = b.scroll(cx, cy, 0, dy);
+                                            }
+                                        });
+                                    }
+                                    crate::reflex::ReflexAction::ScrollDx { dx } => {
+                                        let cfg_snap = st_loop.lock().await.cfg.clone();
+                                        let (cx, cy) = ((disp_size.0 / 2) as i32, (disp_size.1 / 2) as i32);
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            let b = vayu_platform::default_backend();
+                                            if crate::commands::check_action_gate(&cfg_snap, b.as_ref(), "scroll", "").is_ok() {
+                                                let _ = b.scroll(cx, cy, dx, 0);
+                                            }
+                                        });
+                                    }
+                                    crate::reflex::ReflexAction::ClickId { .. } => {}
                                 }
                             }
                             let snapshot_text = if is_user { user_buf.trim().to_string() } else { model_buf.trim().to_string() };

@@ -282,6 +282,217 @@ pub fn sample_minimum_jerk(points: &[(f64, f64)], speed: CursorSpeed, min_step_p
     out
 }
 
+/// Uniformly scale & recenter multi-stroke drawings only when any point leaves `bounds`
+/// `(left, top, right, bottom)`, preserving wheel centers and shared edge alignment.
+pub fn fit_subpaths_to_bounds(subpaths: &mut [Vec<(f64, f64)>], bounds: (f64, f64, f64, f64)) {
+    let (l, t, r, b) = bounds;
+    if !l.is_finite() || !t.is_finite() || !r.is_finite() || !b.is_finite() || r <= l || b <= t {
+        return;
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for sp in subpaths.iter() {
+        for &(x, y) in sp {
+            if x.is_finite() && y.is_finite() {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if !min_x.is_finite() || (min_x >= l && min_y >= t && max_x <= r && max_y <= b) {
+        return;
+    }
+    let w = (max_x - min_x).max(1.0);
+    let h = (max_y - min_y).max(1.0);
+    let k = (0.88 * ((r - l) / w).min((b - t) / h)).min(1.0);
+    let (cx_dst, cy_dst) = ((l + r) * 0.5, (t + b) * 0.5);
+    let (cx_src, cy_src) = ((min_x + max_x) * 0.5, (min_y + max_y) * 0.5);
+    for sp in subpaths.iter_mut() {
+        for (x, y) in sp.iter_mut() {
+            *x = cx_dst + k * (*x - cx_src);
+            *y = cy_dst + k * (*y - cy_src);
+        }
+    }
+}
+
+/// Minimal pure-Rust SVG path `d` parser (`M/m, L/l, H/h, V/v, Q/q, C/c, Z/z`) with bounded output.
+pub fn parse_svg_path_subpaths(d: &str) -> crate::Result<Vec<Vec<(f64, f64)>>> {
+    const MAX_POINTS: usize = 20_000;
+    let bytes = d.as_bytes();
+    let mut i = 0usize;
+    let skip_ws = |idx: &mut usize| {
+        while *idx < bytes.len() && matches!(bytes[*idx], b' ' | b'\t' | b'\r' | b'\n' | b',') {
+            *idx += 1;
+        }
+    };
+    let read_num = |idx: &mut usize| -> Option<f64> {
+        skip_ws(idx);
+        let start = *idx;
+        if *idx < bytes.len() && matches!(bytes[*idx], b'+' | b'-') {
+            *idx += 1;
+        }
+        let mut saw_digit = false;
+        while *idx < bytes.len() && bytes[*idx].is_ascii_digit() {
+            saw_digit = true;
+            *idx += 1;
+        }
+        if *idx < bytes.len() && bytes[*idx] == b'.' {
+            *idx += 1;
+            while *idx < bytes.len() && bytes[*idx].is_ascii_digit() {
+                saw_digit = true;
+                *idx += 1;
+            }
+        }
+        if !saw_digit {
+            *idx = start;
+            return None;
+        }
+        if *idx < bytes.len() && matches!(bytes[*idx], b'e' | b'E') {
+            let exp_start = *idx;
+            *idx += 1;
+            if *idx < bytes.len() && matches!(bytes[*idx], b'+' | b'-') {
+                *idx += 1;
+            }
+            let mut exp_digits = false;
+            while *idx < bytes.len() && bytes[*idx].is_ascii_digit() {
+                exp_digits = true;
+                *idx += 1;
+            }
+            if !exp_digits {
+                *idx = exp_start;
+            }
+        }
+        d[start..*idx].parse::<f64>().ok().filter(|v| v.is_finite())
+    };
+
+    let mut subpaths: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut cur_sp: Vec<(f64, f64)> = Vec::new();
+    let mut cur = (0.0, 0.0);
+    let mut start = (0.0, 0.0);
+    let mut cmd: u8 = 0;
+    let mut total_pts = 0usize;
+
+    let push_pt = |sp: &mut Vec<(f64, f64)>, pt: (f64, f64), total: &mut usize| -> crate::Result<()> {
+        if !pt.0.is_finite() || !pt.1.is_finite() {
+            return Err(crate::VayuError::InvalidArgs("SVG path coordinate overflow".into()));
+        }
+        if *total >= MAX_POINTS {
+            return Err(crate::VayuError::InvalidArgs("SVG path exceeds 20,000 flattened points".into()));
+        }
+        sp.push(pt);
+        *total += 1;
+        Ok(())
+    };
+
+    loop {
+        skip_ws(&mut i);
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i].is_ascii_alphabetic() {
+            cmd = bytes[i];
+            i += 1;
+        } else if cmd == 0 {
+            return Err(crate::VayuError::InvalidArgs("SVG path must start with a command".into()));
+        }
+        let rel = cmd.is_ascii_lowercase();
+        let op = cmd.to_ascii_uppercase();
+        match op {
+            b'M' => {
+                let (Some(x), Some(y)) = (read_num(&mut i), read_num(&mut i)) else {
+                    return Err(crate::VayuError::InvalidArgs("SVG M requires (x, y)".into()));
+                };
+                if cur_sp.len() >= 2 {
+                    subpaths.push(std::mem::take(&mut cur_sp));
+                } else {
+                    cur_sp.clear();
+                }
+                cur = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                start = cur;
+                push_pt(&mut cur_sp, cur, &mut total_pts)?;
+                cmd = if rel { b'l' } else { b'L' };
+            }
+            b'L' => {
+                let (Some(x), Some(y)) = (read_num(&mut i), read_num(&mut i)) else {
+                    return Err(crate::VayuError::InvalidArgs("SVG L requires (x, y)".into()));
+                };
+                cur = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                push_pt(&mut cur_sp, cur, &mut total_pts)?;
+            }
+            b'H' => {
+                let Some(x) = read_num(&mut i) else {
+                    return Err(crate::VayuError::InvalidArgs("SVG H requires x".into()));
+                };
+                cur.0 = if rel { cur.0 + x } else { x };
+                push_pt(&mut cur_sp, cur, &mut total_pts)?;
+            }
+            b'V' => {
+                let Some(y) = read_num(&mut i) else {
+                    return Err(crate::VayuError::InvalidArgs("SVG V requires y".into()));
+                };
+                cur.1 = if rel { cur.1 + y } else { y };
+                push_pt(&mut cur_sp, cur, &mut total_pts)?;
+            }
+            b'Q' => {
+                let (Some(cx), Some(cy), Some(x), Some(y)) =
+                    (read_num(&mut i), read_num(&mut i), read_num(&mut i), read_num(&mut i))
+                else {
+                    return Err(crate::VayuError::InvalidArgs("SVG Q requires 4 coordinates".into()));
+                };
+                let c = if rel { (cur.0 + cx, cur.1 + cy) } else { (cx, cy) };
+                let end = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                for pt in flatten_quad(cur, c, end, 0.5) {
+                    push_pt(&mut cur_sp, pt, &mut total_pts)?;
+                }
+                cur = end;
+            }
+            b'C' => {
+                let (Some(c1x), Some(c1y), Some(c2x), Some(c2y), Some(x), Some(y)) = (
+                    read_num(&mut i),
+                    read_num(&mut i),
+                    read_num(&mut i),
+                    read_num(&mut i),
+                    read_num(&mut i),
+                    read_num(&mut i),
+                ) else {
+                    return Err(crate::VayuError::InvalidArgs("SVG C requires 6 coordinates".into()));
+                };
+                let c1 = if rel { (cur.0 + c1x, cur.1 + c1y) } else { (c1x, c1y) };
+                let c2 = if rel { (cur.0 + c2x, cur.1 + c2y) } else { (c2x, c2y) };
+                let end = if rel { (cur.0 + x, cur.1 + y) } else { (x, y) };
+                for pt in flatten_cubic(cur, c1, c2, end, 0.5) {
+                    push_pt(&mut cur_sp, pt, &mut total_pts)?;
+                }
+                cur = end;
+            }
+            b'Z' => {
+                if !cur_sp.is_empty() && cur != start {
+                    push_pt(&mut cur_sp, start, &mut total_pts)?;
+                    cur = start;
+                }
+                if cur_sp.len() >= 2 {
+                    subpaths.push(std::mem::take(&mut cur_sp));
+                }
+                cmd = 0;
+            }
+            other => {
+                return Err(crate::VayuError::InvalidArgs(format!(
+                    "unsupported SVG path command '{}'",
+                    other as char
+                )));
+            }
+        }
+    }
+    if cur_sp.len() >= 2 {
+        subpaths.push(cur_sp);
+    }
+    if subpaths.is_empty() {
+        return Err(crate::VayuError::InvalidArgs("SVG path produced no strokes".into()));
+    }
+    Ok(subpaths)
+}
+
 /// Unified direct-canvas shape builder shared by `vayu act draw` and Live pointer actions.
 #[allow(clippy::too_many_arguments)]
 pub fn build_shape_subpaths(
@@ -310,11 +521,15 @@ pub fn build_shape_subpaths(
         "poly" | "polygon" => Ok(vec![regular_polygon(cx, cy, rx, ry, sides, -90.0)]),
         "line" => Ok(vec![vec![(x, y), (x2.unwrap_or(x + w), y2.unwrap_or(y + h))]]),
         "arrow" => Ok(arrow_subpaths((x, y), (x2.unwrap_or(x + w), y2.unwrap_or(y + h)))),
-        "polyline" | "pen" => {
+        "polyline" | "pen" | "freehand" => {
             if points.len() < 2 {
-                return Err(crate::VayuError::InvalidArgs("polyline/pen requires at least 2 --points".into()));
+                return Err(crate::VayuError::InvalidArgs("polyline/pen/freehand requires at least 2 --points".into()));
             }
-            let out = if kind == "pen" { chaikin_smooth(points, 2) } else { points.to_vec() };
+            let out = if matches!(kind.as_str(), "pen" | "freehand") {
+                chaikin_smooth(points, 2)
+            } else {
+                points.to_vec()
+            };
             Ok(vec![out])
         }
         "bezier" => match points {
@@ -366,5 +581,23 @@ mod tests {
         let fitted = fit_subpaths_to_box(&[vec![(0.0, 0.0), (200.0, 100.0)]], 10.0, 20.0, 100.0, 100.0);
         assert!((fitted[0][0].0 - 10.0).abs() < 1e-6);
         assert!((fitted[0][1].0 - 110.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_svg_path_and_fits_multistroke_sketch_uniformly() {
+        let sps = parse_svg_path_subpaths("M 0 0 L 100 0 l 0 50 H 0 Z M 20 80 Q 60 120 100 80 C 120 80 140 120 160 120").unwrap();
+        assert_eq!(sps.len(), 2);
+        assert_eq!(sps[0].first().copied(), Some((0.0, 0.0)));
+        assert_eq!(sps[0].last().copied(), Some((0.0, 0.0)));
+        assert!(sps[1].len() >= 6);
+        assert!(parse_svg_path_subpaths("M 0 0 X 10 10").is_err());
+        assert!(parse_svg_path_subpaths("M 1e308 0 l 1e308 0").is_err());
+
+        let mut big = vec![vec![(100.0, 100.0), (1500.0, 500.0)]];
+        fit_subpaths_to_bounds(&mut big, (800.0, 600.0, 1800.0, 1200.0));
+        assert!(big[0].iter().all(|&(x, y)| x > 800.0 && x < 1800.0 && y > 600.0 && y < 1200.0));
+        let before = big.clone();
+        fit_subpaths_to_bounds(&mut big, (800.0, 600.0, 1800.0, 1200.0));
+        assert_eq!(big, before);
     }
 }

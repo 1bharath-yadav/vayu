@@ -287,6 +287,148 @@ pub fn decode_png(bytes: &[u8]) -> Result<CapturedFrame> {
     Ok(CapturedFrame::rgba_identity(info.width, info.height, pixels))
 }
 
+/// Result of direction-verified 1D row-projection scroll detection (OpenSky `bench:scroll` style).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollVerify {
+    pub confirmed: bool,
+    pub shift_px: i32,
+    pub ncc: f32,
+    pub changed_fraction: f32,
+    pub reason: &'static str,
+}
+
+/// Verify that content inside `prev_luma`/`next_luma` (grayscale `width x height`) genuinely
+/// scrolled in `expected_dy_sign` (`< 0` = wheel down / content moves up; `> 0` = wheel up / content moves down).
+/// Crops top 12% and bottom 10% to ignore sticky headers, tab strips, and carets; rejects uniform pages,
+/// dimming/flashes, small blinking carets, and opposite-direction shifts.
+pub fn verify_scroll_shift(
+    prev_luma: &[u8],
+    next_luma: &[u8],
+    width: usize,
+    height: usize,
+    expected_dy_sign: i32,
+    max_shift: usize,
+) -> ScrollVerify {
+    let fail = |reason: &'static str, shift_px: i32, ncc: f32, changed_fraction: f32| ScrollVerify {
+        confirmed: false,
+        shift_px,
+        ncc,
+        changed_fraction,
+        reason,
+    };
+    let Some(expected_len) = width.checked_mul(height) else {
+        return fail("invalid_frame", 0, 0.0, 0.0);
+    };
+    if width == 0 || height < 24 || prev_luma.len() < expected_len || next_luma.len() < expected_len {
+        return fail("invalid_frame", 0, 0.0, 0.0);
+    }
+    let y0 = (height * 12) / 100;
+    let y1 = height - (height * 10) / 100;
+    let crop_h = y1.saturating_sub(y0);
+    if crop_h < 16 {
+        return fail("crop_too_small", 0, 0.0, 0.0);
+    }
+    let mut r_prev = vec![0.0_f64; crop_h];
+    let mut r_next = vec![0.0_f64; crop_h];
+    let mut changed_px = 0usize;
+    let inv_w = 1.0 / width as f64;
+    for row in 0..crop_h {
+        let base = (y0 + row) * width;
+        let (mut sp, mut sn) = (0u64, 0u64);
+        for x in 0..width {
+            let p = prev_luma[base + x];
+            let n = next_luma[base + x];
+            sp += u64::from(p);
+            sn += u64::from(n);
+            if p.abs_diff(n) >= 6 {
+                changed_px += 1;
+            }
+        }
+        r_prev[row] = sp as f64 * inv_w;
+        r_next[row] = sn as f64 * inv_w;
+    }
+    let changed_frac = (changed_px as f32) / (width * crop_h) as f32;
+    if changed_frac < 0.15 {
+        return fail("insufficient_change", 0, 0.0, changed_frac);
+    }
+    let std_of = |v: &[f64]| {
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len() as f64).sqrt()
+    };
+    if std_of(&r_prev) < 1.5 || std_of(&r_next) < 1.5 {
+        return fail("uniform_content", 0, 0.0, changed_frac);
+    }
+    let min_shift = 4isize;
+    let lim = (max_shift.min(crop_h / 2)) as isize;
+    if lim < min_shift {
+        return fail("crop_too_small", 0, 0.0, changed_frac);
+    }
+    let corr_at = |shift: isize| -> Option<f64> {
+        let y_start = (-shift).max(0) as usize;
+        let y_end = (crop_h as isize - shift).min(crop_h as isize) as usize;
+        if y_end <= y_start + 8 {
+            return None;
+        }
+        let (mut sum_a, mut sum_b, mut n) = (0.0_f64, 0.0_f64, 0usize);
+        for y in y_start..y_end {
+            sum_a += r_prev[(y as isize + shift) as usize];
+            sum_b += r_next[y];
+            n += 1;
+        }
+        let ma = sum_a / n as f64;
+        let mb = sum_b / n as f64;
+        let (mut num, mut da, mut db) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for y in y_start..y_end {
+            let a = r_prev[(y as isize + shift) as usize] - ma;
+            let b = r_next[y] - mb;
+            num += a * b;
+            da += a * a;
+            db += b * b;
+        }
+        let denom = (da * db).sqrt();
+        (denom >= 1e-6).then_some(num / denom)
+    };
+    let ncc_zero = corr_at(0).unwrap_or(0.0);
+    let mut best_shift = 0isize;
+    let mut best_ncc = f64::NEG_INFINITY;
+    for shift in -lim..=lim {
+        if shift.abs() < min_shift {
+            continue;
+        }
+        if let Some(ncc) = corr_at(shift)
+            && ncc > best_ncc
+        {
+            best_ncc = ncc;
+            best_shift = shift;
+        }
+    }
+    let ncc_f = if best_ncc.is_finite() { best_ncc as f32 } else { 0.0 };
+    // Reject static or repeating-row pages that merely dimmed/flashed without actually scrolling.
+    if best_ncc <= ncc_zero + 0.02 {
+        return fail("static_or_dimmed", 0, ncc_f, changed_frac);
+    }
+    if ncc_f < 0.88 {
+        return fail("low_correlation", best_shift as i32, ncc_f, changed_frac);
+    }
+    let dir_ok = if expected_dy_sign < 0 {
+        best_shift > 0
+    } else if expected_dy_sign > 0 {
+        best_shift < 0
+    } else {
+        best_shift != 0
+    };
+    if !dir_ok {
+        return fail("wrong_direction", best_shift as i32, ncc_f, changed_frac);
+    }
+    ScrollVerify {
+        confirmed: true,
+        shift_px: best_shift as i32,
+        ncc: ncc_f,
+        changed_fraction: changed_frac,
+        reason: "ok",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,5 +576,45 @@ mod tests {
         );
         assert!(is_settled(&prev, &curr, 2));
         assert!(!is_settled(&prev, &curr, 1));
+    }
+
+    #[test]
+    fn verify_scroll_shift_confirms_direction_and_rejects_false_positives() {
+        let (w, h) = (32usize, 100usize);
+        let make_page = |offset: isize| -> Vec<u8> {
+            let mut buf = vec![0u8; w * h];
+            for y in 0..h {
+                let sy = (y as isize + offset).max(0) as f64;
+                let row = (128.0 + 90.0 * (sy * 0.21).sin() + 30.0 * (sy * 0.07).cos()).clamp(0.0, 255.0) as u8;
+                for x in 0..w {
+                    buf[y * w + x] = row;
+                }
+            }
+            buf
+        };
+        let p0 = make_page(0);
+        let p_down = make_page(12);
+        let ok = verify_scroll_shift(&p0, &p_down, w, h, -1, 30);
+        assert!(ok.confirmed, "expected scroll down confirm, got {ok:?}");
+        assert!((ok.shift_px - 12).abs() <= 1);
+        assert!(ok.ncc >= 0.95);
+
+        let wrong = verify_scroll_shift(&p0, &p_down, w, h, 1, 30);
+        assert!(!wrong.confirmed);
+        assert_eq!(wrong.reason, "wrong_direction");
+
+        let dimmed: Vec<u8> = p0.iter().map(|v| v / 2).collect();
+        let dim_res = verify_scroll_shift(&p0, &dimmed, w, h, -1, 30);
+        assert!(!dim_res.confirmed);
+        assert_eq!(dim_res.reason, "static_or_dimmed");
+
+        let mut caret = p0.clone();
+        for i in 0..20 {
+            caret[w * 40 + i] = 255;
+        }
+        assert!(!verify_scroll_shift(&p0, &caret, w, h, -1, 30).confirmed);
+
+        let flat = vec![200u8; w * h];
+        assert!(!verify_scroll_shift(&flat, &flat, w, h, -1, 30).confirmed);
     }
 }
