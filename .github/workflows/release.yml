@@ -497,7 +497,7 @@ jobs:
           useradd -m builder
           chown -R builder:builder .
           su builder -c "HOME=/home/builder makepkg --printsrcinfo > .SRCINFO"
-          gh release upload "v${VER}" --repo "$REPO" --clobber PKGBUILD vayu-bin.install .SRCINFO
+          gh release upload "v${VER}" --repo "$REPO" --clobber PKGBUILD vayu-bin.install
           git config --global --add safe.directory "$(git rev-parse --show-toplevel)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
