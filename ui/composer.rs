@@ -126,7 +126,7 @@ pub fn send_composer(s: &mut DesktopState, tx: &mut Tx) {
     };
     s.overlays.record_prompt(&raw);
     let display = if quote.is_some() { payload.clone() } else { raw };
-    s.messages.push(ChatMessage { from_user: true, text: display, meta: String::new(), turn_id: 0, attachments: atts.clone(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
+    s.messages.push(ChatMessage { from_user: true, sender: String::new(), text: display, meta: String::new(), turn_id: 0, attachments: atts.clone(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
     s.composer.clear();
     s.composer_popover = ComposerPopover::None;
     s.mention_files.clear();

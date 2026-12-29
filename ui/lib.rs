@@ -54,6 +54,7 @@ mod sidebar;
 mod state;
 mod state_demo;
 mod state_events;
+mod swarm_orbit;
 mod swarm_view;
 mod theme;
 mod toast;
@@ -79,7 +80,7 @@ use theme::bg;
 pub fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
     theme::set_palette(&s.prefs.palette_id);
     theme::apply_theme(&s.prefs.theme, cx.system_dark());
-    let win_w = cx.window_size().0;
+    let (win_w, win_h) = cx.window_size();
     let ui_ctx = platform_ui::UiContext::from_width(win_w);
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
     let pad_bottom = safe_bottom.max(cx.keyboard_inset());
@@ -109,7 +110,7 @@ pub fn main_view(s: &DesktopState, cx: &mut Cx<DesktopState>) -> El {
             });
     }
     let content = match s.active_tab {
-        ActiveTab::Chat => chat_view::render_chat_view(s, win_w),
+        ActiveTab::Chat => chat_view::render_chat_view(s, win_w, win_h),
         ActiveTab::Projects => projects_view::render_projects_view(s),
         ActiveTab::Plugins => plugins_view::render_plugins_view(s),
         ActiveTab::Artifacts => artifacts_view::render_artifacts_view(s, ui_ctx),
@@ -484,10 +485,18 @@ pub fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
         s.last_job_poll = t;
         s.send_rpc(RpcCmd::PollJob(j.id.clone()));
     }
+    if !s.pulses.is_empty() {
+        let before = s.pulses.len();
+        s.pulses.retain(|p| (t - p.started_at).max(0.0) < crate::swarm_orbit::PULSE_LIFE_SEC);
+        if s.pulses.len() != before && s.chat_mode == "swarm" {
+            dirty = true;
+        }
+    }
+    let pulse_anim = s.chat_mode == "swarm" && crate::swarm_orbit::has_live_pulse(s);
     let ob_anim = !s.prefs.onboarded && s.overlays.onboarding_step == 0;
     let live_anim = s.overlays.call_mode_open || s.live_running;
-    let busy = s.prompt_busy || s.voice_busy || live_anim || s.staging_count > 0 || s.formats_loading || job_running || ob_anim;
-    let delay = if s.voice_busy || s.prompt_busy || ob_anim || live_anim { 33 } else if s.staging_count > 0 { 60 } else if busy { 120 } else { 300 };
+    let busy = s.prompt_busy || s.voice_busy || live_anim || pulse_anim || s.staging_count > 0 || s.formats_loading || job_running || ob_anim;
+    let delay = if s.voice_busy || s.prompt_busy || ob_anim || live_anim { 33 } else if pulse_anim { 45 } else if s.staging_count > 0 { 60 } else if busy { 120 } else { 300 };
     tx.wake_after(Duration::from_millis(delay));
     dirty || busy
 }

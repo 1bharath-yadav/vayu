@@ -55,8 +55,8 @@ impl SharedHud {
             reply_text: "Fast AX 19 ms · OCR 420 ms · 89 tests passing.".into(),
             hidden: false,
             workers: vec![
-                WorkerNode { id: "arch-01".into(), agent: "omp".into(), status: "working".into() },
-                WorkerNode { id: "test-02".into(), agent: "codex".into(), status: "done".into() },
+                WorkerNode { id: "arch-01".into(), agent: "omp".into(), status: "working".into(), session_id: String::new(), parent_id: String::new(), task: String::new(), stalled: false },
+                WorkerNode { id: "test-02".into(), agent: "codex".into(), status: "done".into(), session_id: String::new(), parent_id: String::new(), task: String::new(), stalled: false },
             ],
             pulses: vec![LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 }],
             levels: vec![0.18, 0.42, 0.78, 0.55, 0.90, 0.64, 0.38, 0.60, 0.28],

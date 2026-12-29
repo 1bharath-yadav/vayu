@@ -36,12 +36,21 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             Ok(res) => {
                 let voice = res.get("voice").and_then(Value::as_str).unwrap_or("IDLE").to_string();
                 let workers = parse_workers(&res);
+                let links = res.get("links").and_then(Value::as_array).map(|arr| {
+                    arr.iter().filter_map(|l| {
+                        Some((
+                            l.get("from")?.as_str()?.to_string(),
+                            l.get("to")?.as_str()?.to_string(),
+                            l.get("seq")?.as_u64()?,
+                        ))
+                    }).collect()
+                }).unwrap_or_default();
                 let hud_hidden = res.get("hud_hidden").and_then(Value::as_bool);
                 let live_running = res.get("live_running").and_then(Value::as_bool);
-                let _ = ev_tx.send(UiEvent::Status { online: true, voice, workers, note: "Connected".into(), hud_hidden, live_running });
+                let _ = ev_tx.send(UiEvent::Status { online: true, voice, workers, links, note: "Connected".into(), hud_hidden, live_running });
             }
             Err(e) => {
-                let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), note: e, hud_hidden: None, live_running: Some(false) });
+                let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), links: Vec::new(), note: e, hud_hidden: None, live_running: Some(false) });
             }
         },
         RpcCmd::SyncAll => {
@@ -278,7 +287,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     });
                 }
                 Err(e) => {
-                    let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), note: e.clone(), hud_hidden: None, live_running: Some(false) });
+                    let _ = ev_tx.send(UiEvent::Status { online: false, voice: "OFFLINE".into(), workers: Vec::new(), links: Vec::new(), note: e.clone(), hud_hidden: None, live_running: Some(false) });
                     let _ = ev_tx.send(UiEvent::Toast(format!("Live config error: {e}")));
                 }
             }
@@ -505,6 +514,58 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             match rpc_call(ep, tok, "set_swarm_config", json!({ "swarm": cfg })) {
                 Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Swarm config saved".into())); }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}"))); }
+            }
+        }
+        RpcCmd::OpenSwarmWorker { id } => {
+            match rpc_call(ep, tok, "swarm_worker_session", json!({ "id": id })) {
+                Ok(r) => {
+                    let worker = crate::swarm_view::WorkerNode {
+                        id: r.get("id").and_then(Value::as_str).unwrap_or(&id).to_string(),
+                        agent: r.get("agent").and_then(Value::as_str).unwrap_or("").to_string(),
+                        status: r.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
+                        session_id: r.get("session_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                        parent_id: r.get("parent_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                        task: r.get("task").and_then(Value::as_str).unwrap_or("").to_string(),
+                        stalled: r.get("status").and_then(Value::as_str) == Some("stalled"),
+                    };
+                    let messages = r.get("messages").and_then(Value::as_array).map(|a| {
+                        a.iter().map(|m| {
+                            let tools = m.get("tools").and_then(Value::as_array).map(|ta| {
+                                ta.iter().filter_map(|t| {
+                                    let arr = t.as_array()?;
+                                    Some((
+                                        arr.first()?.as_str()?.to_string(),
+                                        arr.get(1)?.as_str().unwrap_or("").to_string(),
+                                        arr.get(2)?.as_str().unwrap_or("completed").to_string(),
+                                    ))
+                                }).collect()
+                            }).unwrap_or_default();
+                            crate::models::ChatMessage {
+                                from_user: m.get("from_user").and_then(Value::as_bool).unwrap_or(false),
+                                sender: m.get("sender").and_then(Value::as_str).unwrap_or("").to_string(),
+                                text: m.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+                                meta: m.get("meta").and_then(Value::as_str).unwrap_or("").to_string(),
+                                turn_id: 0,
+                                attachments: Vec::new(),
+                                tools,
+                                thought: m.get("thought").and_then(Value::as_str).unwrap_or("").to_string(),
+                                duration_ms: m.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
+                                out_tokens: 0,
+                            }
+                        }).collect()
+                    }).unwrap_or_default();
+                    let turns = r.get("history").and_then(Value::as_array).map(|a| {
+                        a.iter().filter_map(|p| {
+                            let arr = p.as_array()?;
+                            Some((arr.first()?.as_str()?.to_string(), arr.get(1)?.as_str().unwrap_or("").to_string()))
+                        }).collect()
+                    }).unwrap_or_default();
+                    let output = r.get("output").and_then(Value::as_str).unwrap_or("").to_string();
+                    let _ = ev_tx.send(UiEvent::SwarmWorkerSession { worker, messages, turns, output });
+                }
+                Err(e) => {
+                    let _ = ev_tx.send(UiEvent::Toast(format!("Could not load worker '{id}': {e}")));
+                }
             }
         }
         RpcCmd::GetArtifact(id) => {

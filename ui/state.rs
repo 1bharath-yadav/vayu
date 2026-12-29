@@ -85,7 +85,14 @@ pub struct DesktopState {
     pub active_project_id: String,
     pub active_agent_override: String,
     pub workers: Vec<WorkerNode>,
+    pub swarm_zoom: f32,
     pub pulses: Vec<LinkPulse>,
+    pub last_swarm_link_seq: u64,
+    pub swarm_paused: bool,
+    pub swarm_frozen_t: f64,
+    pub focused_worker: Option<WorkerNode>,
+    pub worker_peek_text: String,
+    pub worker_peek_loading: bool,
 
     // Sessions & Projects
     pub sessions: Vec<SessionItem>,
@@ -249,7 +256,14 @@ impl DesktopState {
             active_project_id: String::new(),
             active_agent_override: String::new(),
             workers: Vec::new(),
+            swarm_zoom: 1.0,
             pulses: Vec::new(),
+            last_swarm_link_seq: 0,
+            swarm_paused: false,
+            swarm_frozen_t: 0.0,
+            focused_worker: None,
+            worker_peek_text: String::new(),
+            worker_peek_loading: false,
             sessions: Vec::new(),
             projects: Vec::new(),
             proj_form_open: false,
@@ -398,6 +412,7 @@ impl DesktopState {
         } else {
             self.messages.push(ChatMessage {
                 from_user,
+                sender: String::new(),
                 text: text.to_string(),
                 meta,
                 turn_id,
@@ -499,6 +514,13 @@ impl DesktopState {
         self.sess_rename_in.clear();
         self.sess_summary_in.clear();
         self.sess_note_in.clear();
+        self.workers.clear();
+        self.swarm_zoom = 1.0;
+        self.pulses.clear();
+        self.last_swarm_link_seq = 0;
+        self.focused_worker = None;
+        self.worker_peek_text.clear();
+        self.worker_peek_loading = false;
     }
 
     pub fn send_rpc(&self, cmd: RpcCmd) {
@@ -527,6 +549,12 @@ mod tests {
         let (rpc, tx, rx) = crate::rpc::spawn_rpc();
         let mut st = DesktopState::new_with_tx(rpc, rx, tx);
         st.apply_live_transcript(7, "user", "What is", false);
+        // Ensure empty Status clears old swarm workers & pulses cleanly.
+        st.workers.push(WorkerNode { id: "old-w".into(), agent: "codex".into(), status: "working".into(), session_id: "s-old".into(), parent_id: String::new(), task: String::new(), stalled: false });
+        st.pulses.push(LinkPulse { from: "firstmate".into(), to: "old-w".into(), started_at: 1.0 });
+        st.clear_active_session();
+        assert!(st.workers.is_empty());
+        assert!(st.pulses.is_empty());
         st.apply_live_transcript(7, "user", "What is on my screen?", true);
         st.apply_live_transcript(7, "model", "A terminal", false);
         st.apply_live_transcript(8, "user", "Stop", true);

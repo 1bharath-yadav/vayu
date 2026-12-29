@@ -56,6 +56,7 @@ pub enum RpcCmd {
     ListAgentModels(String),
     SaveAgentConfig { default_backend: String, agents: Value },
     SaveSwarmConfig(Value),
+    OpenSwarmWorker { id: String },
     GetLiveConfig,
     SaveLiveConfig(Value),
     SetApiKey { name: String, value: String },
@@ -110,7 +111,8 @@ pub enum RpcCmd {
 
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    Status { online: bool, voice: String, workers: Vec<WorkerNode>, note: String, hud_hidden: Option<bool>, live_running: Option<bool> },
+    Status { online: bool, voice: String, workers: Vec<WorkerNode>, links: Vec<(String, String, u64)>, note: String, hud_hidden: Option<bool>, live_running: Option<bool> },
+    SwarmWorkerSession { worker: WorkerNode, messages: Vec<crate::models::ChatMessage>, turns: Vec<(String, String)>, output: String },
     HudHidden(bool),
     Sessions(Vec<SessionItem>),
     Projects(Vec<ProjectItem>),

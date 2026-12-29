@@ -19,7 +19,7 @@ use crate::theme::{
 fn render_header(s: &DesktopState) -> El {
     let is_swarm = s.chat_mode == "swarm";
     let toggle = row()
-        .padding(3.0)
+        .padding(2.0)
         .radius(999.0)
         .fill(surface())
         .border(1.0, border())
@@ -27,7 +27,7 @@ fn render_header(s: &DesktopState) -> El {
         .child(
             el().key("mode-chat")
                 .role("button")
-                .px(14.0)
+                .px(12.0)
                 .py(5.0)
                 .radius(999.0)
                 .fill(if !is_swarm { white() } else { surface() })
@@ -37,7 +37,7 @@ fn render_header(s: &DesktopState) -> El {
         .child(
             el().key("mode-swarm")
                 .role("button")
-                .px(14.0)
+                .px(12.0)
                 .py(5.0)
                 .radius(999.0)
                 .fill(if is_swarm { white() } else { surface() })
@@ -45,14 +45,18 @@ fn render_header(s: &DesktopState) -> El {
                 .on_press(|st: &mut DesktopState| { st.chat_mode = "swarm".into(); }),
         );
 
+    let sidebar_btn = icon_btn("toggle-sidebar", &IC_MENU, 32.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+        st.sidebar_open = !st.sidebar_open;
+    });
+
     let right_actions = row()
         .center_y()
-        .gap(6.0)
+        .gap(4.0)
         .child(if !s.messages.is_empty() && s.chat_mode != "swarm" {
             icon_btn(
                 "hdr-find",
                 &IC_SEARCH,
-                34.0,
+                32.0,
                 if s.overlays.find_bar.open { white() } else { surface_alt() },
                 if s.overlays.find_bar.open { ink() } else { text_col() },
             )
@@ -64,7 +68,7 @@ fn render_header(s: &DesktopState) -> El {
             })
         } else { el() })
         .child(
-            icon_btn("hdr-new-chat", &IC_NEW, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
+            icon_btn("hdr-new-chat", &IC_NEW, 32.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
                 st.clear_active_session();
                 st.chat_mode = "chat".into();
                 st.send_rpc(RpcCmd::NewSession { project_id: st.active_project_id.clone() });
@@ -73,9 +77,9 @@ fn render_header(s: &DesktopState) -> El {
         .child(
             el().key("hdr-more")
                 .role("button")
-                .w(34.0)
-                .h(34.0)
-                .radius(17.0)
+                .w(32.0)
+                .h(32.0)
+                .radius(16.0)
                 .fill(if s.overlays.session_menu_open { white() } else { surface_alt() })
                 .border(1.0, border())
                 .center()
@@ -85,20 +89,25 @@ fn render_header(s: &DesktopState) -> El {
                 }),
         );
 
-    row().w_full()
+    // True horizontal centering of `Chat | Swarm` independent of asymmetric left/right controls.
+    el().key("hdr-root")
+        .w_full()
         .h(56.0)
-        .px(14.0)
-        .center_y()
-        .gap(8.0)
         .child(
-            icon_btn("toggle-sidebar", &IC_MENU, 34.0, surface_alt(), text_col()).on_press(|st: &mut DesktopState| {
-                st.sidebar_open = !st.sidebar_open;
-            }),
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .center()
+                .child(toggle),
         )
-        .child(el().grow(1.0).min_w(0.0))
-        .child(toggle)
-        .child(el().grow(1.0).min_w(0.0))
-        .child(right_actions)
+        .child(
+            el().pin(Some(12.0), Some(0.0), None, Some(0.0))
+                .center_y()
+                .child(sidebar_btn),
+        )
+        .child(
+            el().pin(None, Some(0.0), Some(12.0), Some(0.0))
+                .center_y()
+                .child(right_actions),
+        )
 }
 
 /// Extract a concise single-word tool name from a raw command or title (never dump full args collapsed).
@@ -115,46 +124,101 @@ fn short_tool_label(raw: &str) -> String {
     }
 }
 
-/// OpenCode/ChatGPT-style collapsible disclosure: quiet single line when collapsed (`› <tool>`),
-/// expands on tap into a bordered inset card with thought text and full wrapped tool calls.
-fn render_tool_disclosure(
-    disc_key: String,
-    tools: &[(String, String, String)],
+/// Collapsible Thinking chevron independent of tool calls (uses `thinking_expanded` while
+/// streaming and `expanded_tools` key `thought-msg-{i}` on settled messages).
+fn render_thought_disclosure(
+    thought_key: String,
     thought: &str,
     open: bool,
     running: bool,
     now: f64,
 ) -> El {
-    let has_tools = !tools.is_empty();
-    let has_thought = !thought.trim().is_empty();
-    if !has_tools && !has_thought {
+    let trimmed = thought.trim();
+    if trimmed.is_empty() {
         return el();
     }
-    let summary = if has_tools {
-        if tools.len() == 1 {
-            let name = short_tool_label(&tools[0].1);
-            if running { format!("Running {name}") } else { format!("Used {name}") }
+    let is_live = thought_key == "live";
+    let k_toggle = thought_key.clone();
+    let label = if running { "Thinking" } else { "Thought" };
+    let hdr = row()
+        .key(format!("thought-hdr-{thought_key}"))
+        .role("button")
+        .self_start()
+        .px(8.0)
+        .py(4.0)
+        .radius(8.0)
+        .border(1.0, if open { accent().alpha(0.55) } else { border().alpha(0.0) })
+        .fill(if open { surface() } else { surface().alpha(0.0) })
+        .center_y()
+        .gap(6.0)
+        .child(if running {
+            crate::opencode_anim::soft_radar_spinner(now, 12.0, accent())
         } else {
-            let unique: Vec<String> = {
-                let mut seen = Vec::new();
-                for (_, title, _) in tools {
-                    let s = short_tool_label(title);
-                    if !seen.contains(&s) {
-                        seen.push(s);
-                    }
-                }
-                seen
-            };
-            if unique.len() == 1 {
-                format!("{} {} ({}×)", if running { "Running" } else { "Used" }, unique[0], tools.len())
-            } else {
-                format!("{} {} tools", if running { "Running" } else { "Used" }, tools.len())
+            status_dot(muted(), 5.5)
+        })
+        .child(lbl(label, 11.8, if open { text_col() } else { muted() }))
+        .child(icon(if open { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
+        .on_press(move |st: &mut DesktopState| {
+            if is_live {
+                st.thinking_expanded = !st.thinking_expanded;
+            } else if !st.expanded_tools.remove(&k_toggle) {
+                st.expanded_tools.insert(k_toggle.clone());
             }
-        }
-    } else if running {
-        "Thinking".into()
+        });
+
+    let mut out = col().w_full().min_w(0.0).gap(5.0).child(hdr);
+    if open {
+        out = out.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .px(10.0)
+                .py(8.0)
+                .radius(10.0)
+                .fill(surface())
+                .border(1.0, border())
+                .child(
+                    rune::text(trimmed.to_string())
+                        .font(rune::TextStyle::new(11.4, 420.0).lh(16.5))
+                        .color(muted())
+                        .wrap_anywhere(),
+                ),
+        );
+    }
+    out
+}
+
+/// OpenCode/ChatGPT-style collapsible tool disclosure: quiet single line when collapsed (`› <tool>`),
+/// expands on tap into a bordered inset card with wrapped tool calls.
+fn render_tool_disclosure(
+    disc_key: String,
+    tools: &[(String, String, String)],
+    open: bool,
+    running: bool,
+    now: f64,
+) -> El {
+    if tools.is_empty() {
+        return el();
+    }
+    let summary = if tools.len() == 1 {
+        let name = short_tool_label(&tools[0].1);
+        if running { format!("Running {name}") } else { format!("Used {name}") }
     } else {
-        "Thought".into()
+        let unique: Vec<String> = {
+            let mut seen = Vec::new();
+            for (_, title, _) in tools {
+                let s = short_tool_label(title);
+                if !seen.contains(&s) {
+                    seen.push(s);
+                }
+            }
+            seen
+        };
+        if unique.len() == 1 {
+            format!("{} {} ({}×)", if running { "Running" } else { "Used" }, unique[0], tools.len())
+        } else {
+            format!("{} {} tools", if running { "Running" } else { "Used" }, tools.len())
+        }
     };
 
     let k_toggle = disc_key.clone();
@@ -172,7 +236,7 @@ fn render_tool_disclosure(
         .child(if running {
             crate::opencode_anim::soft_radar_spinner(now, 12.0, accent())
         } else {
-            status_dot(if has_tools { green() } else { muted() }, 5.5)
+            status_dot(green(), 5.5)
         })
         .child(lbl(summary, 11.8, if open { text_col() } else { muted() }))
         .child(icon(if open { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
@@ -193,17 +257,6 @@ fn render_tool_disclosure(
             .fill(surface())
             .border(1.0, border())
             .gap(6.0);
-        if has_thought {
-            body = body.child(
-                rune::text(thought.trim().to_string())
-                    .font(rune::TextStyle::new(11.4, 420.0).lh(16.5))
-                    .color(muted())
-                    .wrap_anywhere(),
-            );
-        }
-        if has_thought && has_tools {
-            body = body.child(el().w_full().h(1.0).fill(border()));
-        }
         for (tid, title, status) in tools {
             let done = status == "completed" || status == "done";
             body = body.child(
@@ -298,59 +351,50 @@ fn render_session_memory_bar(s: &DesktopState) -> El {
     )
 }
 
-fn render_swarm_constellation(s: &DesktopState) -> El {
-    let mut grid = row().w_full().flex_wrap().center().gap(14.0).px(24.0);
-    if s.workers.is_empty() {
-        return col()
-            .w_full()
-            .grow(1.0)
-            .px(24.0)
-            .center()
-            .gap(16.0)
-            .child(render_chakra_orb("IDLE", s.now, 72.0))
-            .child(crate::theme::lbl_b("No active swarm workers", 15.0, text_col()))
-            .child(crate::theme::lbl("Spawn crew agents from chat or configure defaults in Settings → Swarm.", 12.5, muted()).wrap());
-    }
-    for w in &s.workers {
-        let dot_c = worker_color(&w.status);
-        let agent = w.agent.clone();
-        let wid = w.id.clone();
-        grid = grid.child(
-            col()
-                .key(format!("swarm-node-{wid}"))
-                .role("button")
-                .w(180.0)
-                .padding(14.0)
-                .radius(16.0)
-                .fill(surface())
-                .border(1.0, dot_c)
-                .gap(6.0)
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(8.0)
-                        .child(status_dot(dot_c, 9.0))
-                        .child(crate::theme::lbl_b(w.id.clone(), 13.0, white()).grow(1.0)),
-                )
-                .child(crate::theme::lbl(format!("{} · {}", w.agent, w.status), 11.5, muted()))
-                .on_press(move |st: &mut DesktopState| {
-                    st.active_agent_override = agent.clone();
-                    st.chat_mode = "chat".into();
-                    st.show_toast(format!("Switched to {wid} ({agent})"));
-                }),
-        );
-    }
-
-    col()
+fn render_worker_focus_banner(s: &DesktopState) -> El {
+    let Some(w) = &s.focused_worker else { return el() };
+    let status_lbl = if w.stalled { "stalled" } else { w.status.as_str() };
+    let dc = worker_color(status_lbl);
+    row()
+        .key("worker-focus-banner")
         .w_full()
-        .grow(1.0)
-        .center()
-        .gap(24.0)
-        .child(render_chakra_orb("PROCESSING", s.now, 84.0))
-        .child(crate::theme::lbl_b(format!("Primary Agent · {}", s.active_agent()), 13.5, white()))
-        .child(grid)
-        .child(crate::theme::lbl("Click any worker node to open its chat context", 11.5, muted()))
+        .px(14.0)
+        .py(8.0)
+        .fill(surface())
+        .border(1.0, border())
+        .center_y()
+        .gap(10.0)
+        .child(
+            el().key("worker-back-btn")
+                .role("button")
+                .px(10.0)
+                .py(5.0)
+                .radius(999.0)
+                .fill(surface_alt())
+                .border(1.0, border())
+                .child(lbl_b("← Orchestrator", 11.2, text_col()))
+                .on_press(|st: &mut DesktopState| {
+                    st.focused_worker = None;
+                    st.worker_peek_text.clear();
+                    st.worker_peek_loading = false;
+                    st.expanded_tools.remove("worker-task");
+                    if !st.active_session_id.is_empty() {
+                        st.send_rpc(RpcCmd::SwitchSession(st.active_session_id.clone()));
+                    } else {
+                        st.messages.clear();
+                    }
+                }),
+        )
+        .child(icon(crate::icons::agent_icon(&w.agent), 18.0))
+        .child(
+            col().grow(1.0).min_w(0.0).gap(1.0)
+                .child(
+                    row().gap(6.0).center_y()
+                        .child(status_dot(dc, 7.0))
+                        .child(lbl_b(w.id.clone(), 13.0, white())),
+                )
+                .child(lbl(format!("{} · {}", w.agent, status_lbl), 11.0, muted())),
+        )
 }
 
 fn render_messages(s: &DesktopState, win_w: f32) -> El {
@@ -383,8 +427,26 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
     for (i, m) in s.messages.iter().enumerate() {
         let is_hit = find_hits.contains(&i);
         let is_active_hit = active_hit == Some(i);
-        if m.from_user {
-            let mut bubble_col = col().w_full().min_w(0.0).gap(6.0);
+        if m.meta == "link" {
+            list = list.child(
+                row().key(format!("msg-link-{i}")).w_full().center().py(2.0).child(
+                    row().px(10.0).py(4.0).radius(999.0).fill(surface()).border(1.0, border()).center_y().gap(6.0)
+                        .child(status_dot(accent(), 6.0))
+                        .child(lbl(m.text.clone(), 11.0, muted())),
+                ),
+            );
+        } else if m.from_user {
+            let mut bubble_col = col().w_full().min_w(0.0).gap(4.0);
+            if !m.sender.is_empty() {
+                let is_hub = m.sender == "firstmate" || m.sender == "parent" || m.sender == "orchestrator";
+                bubble_col = bubble_col.child(
+                    row().w_full().min_w(0.0).child(el().grow(1.0).min_w(0.0)).child(
+                        row().gap(5.0).center_y().px(4.0)
+                            .child(status_dot(if is_hub { accent() } else { green() }, 5.5))
+                            .child(lbl_b(m.sender.clone(), 10.8, muted())),
+                    ),
+                );
+            }
             if !m.attachments.is_empty() {
                 bubble_col = bubble_col.child(
                     row().w_full().min_w(0.0).child(el().grow(1.0).min_w(0.0)).child(
@@ -393,7 +455,31 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
                 );
             }
             if !m.text.is_empty() {
-                let bubble_txt = m.text.replace("**", "").replace("__", "").replace('`', "");
+                let cleaned = m.text.replace("**", "").replace("__", "").replace('`', "");
+                let is_long = !m.sender.is_empty() && cleaned.chars().count() > 260;
+                let ek = format!("msg-exp-{i}");
+                let expanded = !is_long || s.expanded_tools.contains(&ek);
+                let shown = if expanded {
+                    cleaned
+                } else {
+                    let head: String = cleaned.chars().take(240).collect();
+                    format!("{head}…")
+                };
+                let mut inner = col().w_full().min_w(0.0).gap(6.0).child(lbl(shown, 13.6, text_col()).wrap().w_full());
+                if is_long {
+                    let ek_c = ek.clone();
+                    inner = inner.child(
+                        el().key(format!("msg-exp-btn-{i}"))
+                            .role("button")
+                            .self_start()
+                            .on_press(move |st: &mut DesktopState| {
+                                if !st.expanded_tools.remove(&ek_c) {
+                                    st.expanded_tools.insert(ek_c.clone());
+                                }
+                            })
+                            .child(lbl_b(if expanded { "Show less" } else { "Show full prompt" }, 11.0, accent())),
+                    );
+                }
                 bubble_col = bubble_col.child(
                     row().w_full().min_w(0.0).child(el().grow(1.0).min_w(0.0)).child(
                         el().key(format!("msg-{i}"))
@@ -404,77 +490,108 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
                             .radius(16.0)
                             .fill(surface_alt())
                             .border(if is_active_hit { 1.5 } else { 1.0 }, if is_hit { accent() } else { border() })
-                            .child(lbl(bubble_txt, 14.0, text_col()).wrap().w_full()),
+                            .child(inner),
                     ),
                 );
             }
             list = list.child(bubble_col);
+        } else if m.meta == "error" && !m.sender.is_empty() {
+            list = list.child(
+                col().key(format!("msg-err-{i}")).w_full().min_w(0.0).padding(12.0).gap(4.0)
+                    .radius(12.0).fill(red().alpha(0.10)).border(1.0, red().alpha(0.42))
+                    .child(row().gap(6.0).center_y().child(status_dot(red(), 6.0)).child(lbl_b(format!("{} · stopped", m.sender), 11.2, red())))
+                    .child(lbl(m.text.clone(), 12.8, text_col()).wrap().w_full()),
+            );
         } else {
             let txt = m.text.clone();
             let q_txt = m.text.clone();
-            let q_role = if m.meta.is_empty() { "assistant".to_string() } else { m.meta.clone() };
+            let has_text = !m.text.trim().is_empty();
+            let q_role = if !m.sender.is_empty() { m.sender.clone() } else if m.meta.is_empty() { "assistant".to_string() } else { m.meta.clone() };
             let openui_on = s.orch.ui_mode == "openui"
                 || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
-            list = list.child(
-                col()
-                    .key(format!("msg-{i}"))
-                    .w_full()
-                    .min_w(0.0)
-                    .gap(6.0)
-                    .child(if !m.tools.is_empty() || !m.thought.trim().is_empty() {
-                        let dk = format!("msg-{i}");
-                        let is_open = s.expanded_tools.contains(&dk);
-                        render_tool_disclosure(dk, &m.tools, &m.thought, is_open, false, s.now)
-                    } else {
-                        el()
-                    })
+            let sender_hdr = if !m.sender.is_empty() {
+                let agent_hint = s.focused_worker.as_ref().map(|w| w.agent.as_str()).unwrap_or("opencode");
+                let meta_lbl = if !m.meta.is_empty() && m.meta != "streaming…" {
+                    format!(" · {}", m.meta)
+                } else {
+                    String::new()
+                };
+                row().gap(6.0).center_y()
+                    .child(icon(crate::icons::agent_icon(agent_hint), 13.0))
+                    .child(lbl_b(m.sender.clone(), 11.2, text_col()))
+                    .child(if !meta_lbl.is_empty() { lbl(meta_lbl, 10.8, muted()) } else { el() })
+            } else {
+                el()
+            };
+            let mut turn_col = col()
+                .key(format!("msg-{i}"))
+                .w_full()
+                .min_w(0.0)
+                .gap(6.0)
+                .child(sender_hdr)
+                .child(if !m.thought.trim().is_empty() {
+                    let tk = format!("thought-msg-{i}");
+                    let is_open = s.expanded_tools.contains(&tk);
+                    render_thought_disclosure(tk, &m.thought, is_open, false, s.now)
+                } else {
+                    el()
+                })
+                .child(if !m.tools.is_empty() {
+                    let dk = format!("msg-{i}");
+                    let is_open = s.expanded_tools.contains(&dk);
+                    render_tool_disclosure(dk, &m.tools, is_open, false, s.now)
+                } else {
+                    el()
+                });
+            if has_text {
+                turn_col = turn_col
                     .child(crate::chat_render::render_assistant_message(&m.text, openui_on, i))
-                    .child(
-                        {
-                            // OpenCode settled_tail footer: Copy + Quote, then quiet `model · 1.4s · 42 tok` metadata.
-                            let mut meta_parts: Vec<String> = Vec::new();
-                            if !m.meta.is_empty() && m.meta != "streaming…" {
-                                meta_parts.push(m.meta.clone());
-                            }
-                            if m.duration_ms >= 100 {
-                                meta_parts.push(format!("{:.1}s", m.duration_ms as f64 / 1000.0));
-                            }
-                            if m.out_tokens > 0 {
-                                meta_parts.push(format!("{} tok", m.out_tokens));
-                            }
-                            let meta_line = meta_parts.join(" · ");
-                            row()
-                                .w_full()
-                                .flex_wrap()
-                                .gap(10.0)
-                                .center_y()
-                                .pt(2.0)
-                                .child(
-                                    row().key(format!("copy-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
-                                        .child(icon(&IC_COPY, 12.0).color(muted()))
-                                        .child(lbl("Copy", 11.0, muted()))
-                                        .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
-                                            tx.copy(txt.clone());
-                                            st.show_toast("Copied reply");
-                                        }),
-                                )
-                                .child(
-                                    row().key(format!("quote-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
-                                        .child(icon(&IC_QUOTE, 12.0).color(muted()))
-                                        .child(lbl("Quote", 11.0, muted()))
-                                        .on_press(move |st: &mut DesktopState| {
-                                            let snip: String = q_txt.chars().take(180).collect();
-                                            st.quoted_reply = Some((q_role.clone(), snip));
-                                        }),
-                                )
-                                .child(if !meta_line.is_empty() {
-                                    lbl(meta_line, 11.0, muted())
-                                } else {
-                                    el()
-                                })
-                        },
-                    ),
-            );
+                    .child({
+                        let mut meta_parts: Vec<String> = Vec::new();
+                        if !m.meta.is_empty() && m.meta != "streaming…" {
+                            meta_parts.push(m.meta.clone());
+                        }
+                        if m.duration_ms >= 100 {
+                            meta_parts.push(format!("{:.1}s", m.duration_ms as f64 / 1000.0));
+                        }
+                        if m.out_tokens > 0 {
+                            meta_parts.push(format!("{} tok", m.out_tokens));
+                        }
+                        let meta_line = meta_parts.join(" · ");
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(10.0)
+                            .center_y()
+                            .pt(2.0)
+                            .child(
+                                row().key(format!("copy-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
+                                    .child(icon(&IC_COPY, 12.0).color(muted()))
+                                    .child(lbl("Copy", 11.0, muted()))
+                                    .on_press(move |st: &mut DesktopState, tx: &mut Tx| {
+                                        tx.copy(txt.clone());
+                                        st.show_toast("Copied reply");
+                                    }),
+                            )
+                            .child(
+                                row().key(format!("quote-{i}")).role("button").px(6.0).py(2.0).radius(6.0).gap(4.0).center_y()
+                                    .child(icon(&IC_QUOTE, 12.0).color(muted()))
+                                    .child(lbl("Quote", 11.0, muted()))
+                                    .on_press(move |st: &mut DesktopState| {
+                                        let snip: String = q_txt.chars().take(180).collect();
+                                        st.quoted_reply = Some((q_role.clone(), snip));
+                                    }),
+                            )
+                            .child(if !meta_line.is_empty() {
+                                lbl(meta_line, 11.0, muted())
+                            } else {
+                                el()
+                            })
+                    });
+            } else if m.duration_ms >= 100 {
+                turn_col = turn_col.child(lbl(format!("{:.1}s", m.duration_ms as f64 / 1000.0), 10.6, muted()).px(8.0));
+            }
+            list = list.child(turn_col);
         }
     }
     if s.prompt_busy {
@@ -511,18 +628,62 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
         );
         let mut activity = col().w_full().min_w(0.0).gap(5.0)
             .child(status_row);
-        if !s.live_tools.is_empty() || !s.live_thought.trim().is_empty() {
+        if !s.live_thought.trim().is_empty() {
+            activity = activity.child(render_thought_disclosure(
+                "live".into(),
+                &s.live_thought,
+                s.thinking_expanded,
+                streaming.is_none() && !has_running_tool,
+                s.now,
+            ));
+        }
+        if !s.live_tools.is_empty() {
             let is_open = s.expanded_tools.contains("live");
             activity = activity.child(render_tool_disclosure(
                 "live".into(),
                 &s.live_tools,
-                &s.live_thought,
                 is_open,
-                has_running_tool || s.live_tools.is_empty(),
+                has_running_tool,
                 s.now,
             ));
         }
         list = list.child(activity);
+    }
+
+    // Quiet collapsible raw terminal peek at the bottom of subagent chats.
+    if s.focused_worker.is_some() && !s.worker_peek_text.trim().is_empty() {
+        let term_open = s.expanded_tools.contains("worker-terminal");
+        let mut term = col().w_full().min_w(0.0).gap(5.0).pt(4.0).child(
+            row()
+                .key("worker-terminal-toggle")
+                .role("button")
+                .self_start()
+                .px(8.0)
+                .py(4.0)
+                .radius(8.0)
+                .border(1.0, if term_open { accent().alpha(0.55) } else { border() })
+                .fill(if term_open { surface() } else { surface().alpha(0.0) })
+                .center_y()
+                .gap(6.0)
+                .child(lbl("Terminal peek", 11.2, if term_open { text_col() } else { muted() }))
+                .child(icon(if term_open { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
+                .on_press(|st: &mut DesktopState| {
+                    if !st.expanded_tools.remove("worker-terminal") {
+                        st.expanded_tools.insert("worker-terminal".into());
+                    }
+                }),
+        );
+        if term_open {
+            term = term.child(
+                col().w_full().min_w(0.0).px(10.0).py(8.0).radius(10.0).fill(surface()).border(1.0, border()).child(
+                    rune::text(s.worker_peek_text.clone())
+                        .font(rune::TextStyle::new(11.0, 420.0).mono().lh(16.0))
+                        .color(muted())
+                        .wrap_anywhere(),
+                ),
+            );
+        }
+        list = list.child(term);
     }
 
     col()
@@ -534,7 +695,7 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
         .child(list)
 }
 
-pub fn render_chat_view(s: &DesktopState, win_w: f32) -> El {
+pub fn render_chat_view(s: &DesktopState, win_w: f32, win_h: f32) -> El {
     let side_pad = if win_w > 0.0 && win_w < 600.0 { 16.0 } else { 24.0 };
     // OpenCode dock/permission.rs visual grammar: icon + wrapped human heading,
     // inset monospace code block for shell commands, wrapped right-aligned action footer.
@@ -674,7 +835,83 @@ pub fn render_chat_view(s: &DesktopState, win_w: f32) -> El {
         el()
     };
 
-    let is_empty_chat = s.chat_mode != "swarm" && s.messages.is_empty();
+    let is_worker_view = s.chat_mode != "swarm" && s.focused_worker.is_some();
+    let is_empty_chat = s.chat_mode != "swarm" && !is_worker_view && s.messages.is_empty();
+    let worker_body = if is_worker_view && s.messages.is_empty() {
+        let peek = if s.worker_peek_loading {
+            "Loading subagent session…".to_string()
+        } else if s.worker_peek_text.trim().is_empty() {
+            "No messages yet for this subagent session.".to_string()
+        } else {
+            s.worker_peek_text.clone()
+        };
+        let task_open = s.expanded_tools.contains("worker-task");
+        let task_card = if let Some(w) = s.focused_worker.as_ref().filter(|w| !w.task.trim().is_empty()) {
+            let mut tc = col().w_full().min_w(0.0).gap(6.0).child(
+                row()
+                    .key("worker-task-toggle")
+                    .role("button")
+                    .self_start()
+                    .px(10.0)
+                    .py(5.0)
+                    .radius(8.0)
+                    .fill(surface())
+                    .border(1.0, if task_open { accent().alpha(0.55) } else { border() })
+                    .center_y()
+                    .gap(6.0)
+                    .child(lbl_b("Task prompt", 11.4, if task_open { text_col() } else { muted() }))
+                    .child(icon(if task_open { &IC_CHEVRON_DOWN } else { &IC_CHEVRON }, 13.0).color(muted()))
+                    .on_press(|st: &mut DesktopState| {
+                        if !st.expanded_tools.remove("worker-task") {
+                            st.expanded_tools.insert("worker-task".into());
+                        }
+                    }),
+            );
+            if task_open {
+                tc = tc.child(
+                    col()
+                        .w_full()
+                        .min_w(0.0)
+                        .padding(12.0)
+                        .radius(12.0)
+                        .fill(surface())
+                        .border(1.0, border())
+                        .child(
+                            rune::text(w.task.trim().to_string())
+                                .font(rune::TextStyle::new(12.0, 420.0).lh(17.5))
+                                .color(muted())
+                                .wrap_anywhere(),
+                        ),
+                );
+            }
+            tc
+        } else {
+            el()
+        };
+        col()
+            .key("worker-output-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .min_w(0.0)
+            .scroll(ScrollSpec { stick_bottom: true })
+            .child(
+                col().w_full().min_w(0.0).px(side_pad).py(12.0).gap(10.0)
+                    .child(task_card)
+                    .child(
+                        col().w_full().min_w(0.0).padding(12.0).radius(12.0).fill(surface()).border(1.0, border()).gap(8.0)
+                            .child(section_label("LIVE OUTPUT"))
+                            .child(
+                                rune::text(peek)
+                                    .font(rune::TextStyle::new(11.4, 420.0).mono().lh(16.8))
+                                    .color(text_col())
+                                    .wrap_anywhere(),
+                            ),
+                    ),
+            )
+    } else {
+        render_messages(s, win_w)
+    };
     let base = if is_empty_chat {
         col()
             .w_full()
@@ -695,9 +932,10 @@ pub fn render_chat_view(s: &DesktopState, win_w: f32) -> El {
             .h_full()
             .fill(bg())
             .child(render_header(s))
+            .child(if is_worker_view { render_worker_focus_banner(s) } else { el() })
             .child(crate::find_bar::render_find_bar(s))
             .child(if s.session_panel_open && !s.active_session_id.is_empty() { render_session_memory_bar(s) } else { el() })
-            .child(if s.chat_mode == "swarm" { render_swarm_constellation(s) } else { render_messages(s, win_w) })
+            .child(if s.chat_mode == "swarm" { crate::swarm_orbit::render_swarm_orbit(s, win_w, win_h) } else { worker_body })
             .child(
                 col().w_full().px(side_pad).pb(10.0).pt(6.0).center()
                     .child(confirm_banner)

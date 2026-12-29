@@ -8,7 +8,6 @@ use crate::models::{
     ProjectItem, SessionItem, SettingsSubTab, SkillItem,
 };
 use crate::state::DesktopState;
-use crate::swarm_view::LinkPulse;
 
 use crate::swarm_view::WorkerNode;
 
@@ -56,13 +55,21 @@ impl DesktopState {
             SkillItem { id: "vayu-linux".into(), name: "Vayu Linux".into(), description: "Hyprland, grim, ydotool, OpenVINO".into(), tier: "on_demand".into(), source: "builtin".into(), enabled: true },
         ];
         self.workers = vec![
-            WorkerNode { id: "arch-01".into(), agent: "omp".into(), status: "working".into() },
-            WorkerNode { id: "test-02".into(), agent: "codex".into(), status: "done".into() },
+            WorkerNode { id: "codex-01".into(), agent: "codex".into(), status: "working".into(), session_id: "demo-1".into(), parent_id: String::new(), task: "Refactor parser tests".into(), stalled: false },
+            WorkerNode { id: "claude-02".into(), agent: "claude".into(), status: "working".into(), session_id: "demo-1".into(), parent_id: String::new(), task: "Review security boundary".into(), stalled: false },
+            WorkerNode { id: "omp-03".into(), agent: "omp".into(), status: "stalled".into(), session_id: "demo-1".into(), parent_id: String::new(), task: "Benchmark OCR pipeline".into(), stalled: true },
+            WorkerNode { id: "opencode-04".into(), agent: "opencode".into(), status: "done".into(), session_id: "demo-1".into(), parent_id: String::new(), task: "Update Starlight docs".into(), stalled: false },
+            WorkerNode { id: "helper-05".into(), agent: "codex".into(), status: "working".into(), session_id: "demo-1".into(), parent_id: "codex-01".into(), task: "Write edge-case fixtures".into(), stalled: false },
         ];
-        self.pulses = vec![LinkPulse { from: "parent".into(), to: "arch-01".into(), started_at: 0.0 }];
+        self.pulses = vec![
+            crate::swarm_view::LinkPulse { from: "firstmate".into(), to: "codex-01".into(), started_at: self.now - 0.35 },
+            crate::swarm_view::LinkPulse { from: "claude-02".into(), to: "firstmate".into(), started_at: self.now - 0.60 },
+            crate::swarm_view::LinkPulse { from: "codex-01".into(), to: "claude-02".into(), started_at: self.now - 0.25 },
+            crate::swarm_view::LinkPulse { from: "codex-01".into(), to: "helper-05".into(), started_at: self.now - 0.15 },
+        ];
         self.messages = vec![
-            ChatMessage { from_user: true, text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
-            ChatMessage { from_user: false, text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 1400, out_tokens: 34 },
+            ChatMessage { from_user: true, sender: String::new(), text: "Fetch formats for this YouTube link and save to ~/Downloads/Vayu".into(), meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
+            ChatMessage { from_user: false, sender: String::new(), text: "Fetched 20 video and 5 audio formats using node JS runtime. Pick a stream or run Best Available directly — output goes straight to ~/Downloads/Vayu.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 1400, out_tokens: 34 },
         ];
         self.artifacts = vec![
             ArtifactItem {
@@ -180,8 +187,8 @@ impl DesktopState {
                     AttachmentRef { name: "24f1001694_tables.pdf".into(), path: "/tmp/demo.pdf".into(), mime: "application/pdf".into(), bytes: 420_000 },
                 ];
                 self.messages = vec![
-                    ChatMessage { from_user: true, text: "Summarize both attached documents.".into(), meta: String::new(), turn_id: 0, attachments: sent_atts, tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
-                    ChatMessage { from_user: false, text: "Reviewed both files and extracted the key tables and action items.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 900, out_tokens: 18 },
+                    ChatMessage { from_user: true, sender: String::new(), text: "Summarize both attached documents.".into(), meta: String::new(), turn_id: 0, attachments: sent_atts, tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 },
+                    ChatMessage { from_user: false, sender: String::new(), text: "Reviewed both files and extracted the key tables and action items.".into(), meta: "codex".into(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 900, out_tokens: 18 },
                 ];
                 self.pending_attachments = vec![
                     AttachmentRef { name: "23f2004169-notes.ipynb".into(), path: "/tmp/notes.ipynb".into(), mime: "application/json".into(), bytes: 185_000 },

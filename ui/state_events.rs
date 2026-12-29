@@ -22,15 +22,28 @@ impl DesktopState {
         let had_events = !drained.is_empty();
         for ev in drained {
             match ev {
-                UiEvent::Status { online, voice, workers, note, hud_hidden, live_running } => {
+                UiEvent::Status { online, voice, workers, links, note, hud_hidden, live_running } => {
                     let reconnected = online && !self.online;
                     self.online = online;
                     if !(self.voice_state.eq_ignore_ascii_case("CONNECTING") && voice.eq_ignore_ascii_case("IDLE")) {
                         self.voice_state = voice;
                     }
-                    if !workers.is_empty() || !online {
-                        self.workers = workers;
+                    // Strictly session-scoped: background workers from other sessions never appear here.
+                    self.workers = workers;
+                    if self.workers.is_empty() {
+                        self.pulses.clear();
                     }
+                    for (from, to, seq) in links {
+                        if seq > self.last_swarm_link_seq {
+                            self.last_swarm_link_seq = seq;
+                            self.pulses.push(crate::swarm_view::LinkPulse { from, to, started_at: self.now });
+                            if self.pulses.len() > 24 {
+                                let drop_n = self.pulses.len() - 24;
+                                self.pulses.drain(..drop_n);
+                            }
+                        }
+                    }
+                    self.pulses.retain(|p| (self.now - p.started_at).max(0.0) < 2.6);
                     if let Some(h) = hud_hidden {
                         self.hud_hidden = h;
                     }
@@ -59,6 +72,7 @@ impl DesktopState {
                     } else {
                         self.messages.push(ChatMessage {
                             from_user: false,
+                            sender: String::new(),
                             text,
                             meta: "streaming…".into(),
                             turn_id: 0,
@@ -326,6 +340,7 @@ impl DesktopState {
                         } else {
                             self.messages.push(ChatMessage {
                                 from_user: false,
+                                sender: String::new(),
                                 text: text.clone(),
                                 meta: agent,
                                 turn_id: 0,
@@ -349,6 +364,7 @@ impl DesktopState {
                     } else {
                         self.messages.push(ChatMessage {
                             from_user: false,
+                            sender: String::new(),
                             text: format!("Error: {err}"),
                             meta: "error".into(),
                             turn_id: 0,
@@ -361,18 +377,51 @@ impl DesktopState {
                     }
                     tx.scroll_to_bottom("chat-messages");
                 }
+                UiEvent::SwarmWorkerSession { worker, messages, turns, output } => {
+                    self.focused_worker = Some(worker.clone());
+                    self.worker_peek_loading = false;
+                    self.worker_peek_text = output;
+                    self.active_agent_override = worker.agent.clone();
+                    self.messages.clear();
+                    self.expanded_tools.remove("worker-terminal");
+                    if !messages.is_empty() {
+                        self.messages = messages;
+                    } else {
+                        for (idx, (u, a)) in turns.into_iter().enumerate() {
+                            if !u.is_empty() {
+                                self.messages.push(ChatMessage { from_user: true, sender: if idx == 0 { "firstmate".into() } else { "user".into() }, text: u, meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
+                            }
+                            if !a.is_empty() {
+                                self.messages.push(ChatMessage { from_user: false, sender: worker.id.clone(), text: a, meta: worker.agent.clone(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
+                            }
+                        }
+                    }
+                    self.active_tab = ActiveTab::Chat;
+                    self.chat_mode = "chat".into();
+                    tx.scroll_to_bottom("chat-messages");
+                }
                 UiEvent::SessionHistory { session_id, title, pinned, summary, notes, turns } => {
+                    let switching_session = !self.active_session_id.is_empty() && self.active_session_id != session_id;
                     self.active_session_id = session_id;
                     self.active_session_title = title.clone();
                     self.active_session_pinned = pinned;
                     self.active_session_summary = summary.clone();
                     self.active_session_notes = notes;
+                    self.focused_worker = None;
+                    self.worker_peek_text.clear();
+                    self.worker_peek_loading = false;
+                    if switching_session {
+                        self.workers.clear();
+                        self.swarm_zoom = 1.0;
+                        self.pulses.clear();
+                        self.last_swarm_link_seq = 0;
+                    }
                     self.sess_rename_in = TextEdit::new(&title);
                     self.sess_summary_in = TextEdit::new(&summary);
                     self.messages.clear();
                     for (u, a) in turns {
-                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, text: u, meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
-                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
+                        if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, sender: String::new(), text: u, meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
+                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, sender: String::new(), text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
                     }
                     self.active_tab = ActiveTab::Chat;
                     self.chat_mode = "chat".into();
@@ -476,7 +525,7 @@ impl DesktopState {
                                     self.active_dot_id.clone()
                                 };
                                 let job_id = format!("gr_{}", (self.now * 1000.0) as u64);
-                                self.messages.push(ChatMessage { from_user: true, text: text.clone(), meta: format!("→ {dot_target}"), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
+                                self.messages.push(ChatMessage { from_user: true, sender: String::new(), text: text.clone(), meta: format!("→ {dot_target}"), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 });
                                 self.prompt_busy = true;
                                 self.prompt_started_at = self.now;
                                 self.speak_next_reply = true;

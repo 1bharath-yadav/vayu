@@ -80,6 +80,8 @@ impl SettingsSubTab {
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
     pub from_user: bool,
+    /// Optional sender label shown in subagent chats (e.g. `firstmate`, peer ID, or worker ID).
+    pub sender: String,
     pub text: String,
     pub meta: String,
     /// Non-zero when streaming/finalized from `HudEvent::LiveTranscript` so barge-in overlaps
