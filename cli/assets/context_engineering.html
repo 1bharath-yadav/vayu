@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Context Engineering</title>
+<style>
+  :root {
+    --bg: #151515; --surface: #1f1f1f; --surface-alt: #262626;
+    --border: #2e2e2e; --text: #ececec; --muted: #9a9a9a;
+    --white: #ffffff; --ink: #141414; --mint: #7ee0b5;
+    --amber: #f5b74c; --red: #f26d6d; --accent: #7ab7ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; max-width: 100%; overflow-x: hidden;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { width: 100%; max-width: 820px; margin: 0 auto; padding: 12px 14px 40px; overflow-x: hidden; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; min-width: 0; }
+  .top > div:first-child { min-width: 0; flex: 1 1 170px; }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+  .sub { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; word-break: break-word; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface-alt); color: var(--text);
+    border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0; text-decoration: none;
+  }
+  .btn.sm { padding: 4px 10px; font-size: 11.5px; }
+  select {
+    background: var(--surface-alt); color: var(--text); border: 1px solid var(--border);
+    border-radius: 999px; padding: 6px 10px; font-size: 12px; outline: none; max-width: 160px;
+  }
+  .tabs {
+    display: flex; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--border);
+    margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; max-width: 100%;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    border: 1px solid var(--border); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+  }
+  .tab.active { background: var(--white); color: var(--ink); border-color: transparent; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; margin-bottom: 10px; min-width: 0; max-width: 100%; overflow: hidden;
+  }
+  .card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .label { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .item {
+    border: 1px solid var(--border); background: var(--surface-alt); border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 8px; min-width: 0;
+  }
+  .item:last-child { margin-bottom: 0; }
+  .item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .name { font-size: 13px; font-weight: 700; color: var(--white); }
+  .pill {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); text-transform: uppercase;
+  }
+  .pill.on { color: var(--mint); border-color: rgba(126,224,181,.4); }
+  .pill.pin { color: var(--amber); border-color: rgba(245,183,76,.4); }
+  .pill.accent { color: var(--accent); border-color: rgba(122,183,255,.4); }
+  .bar-bg { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; margin-top: 6px; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+  .md-box { margin-top: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+  .stat .v { font-size: 17px; font-weight: 700; color: var(--white); }
+  .stat .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="title">Context Engineering</div>
+      <div class="sub" id="statusSub">Loading snapshot…</div>
+    </div>
+    <div class="row">
+      <select id="dotSel" title="Selected Dot"></select>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="prompt">Prompt &amp; Budget</button>
+    <button class="tab" data-tab="agents">Agents</button>
+    <button class="tab" data-tab="dots">Dots &amp; Firstmate</button>
+    <button class="tab" data-tab="memory">Memory</button>
+    <button class="tab" data-tab="skills">Skills</button>
+    <button class="tab" data-tab="session">Session &amp; Live</button>
+  </div>
+
+  <div id="tab-prompt"></div>
+  <div id="tab-agents" class="hidden"></div>
+  <div id="tab-dots" class="hidden"></div>
+  <div id="tab-memory" class="hidden"></div>
+  <div id="tab-skills" class="hidden"></div>
+  <div id="tab-session" class="hidden"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const Q = new URLSearchParams(location.search).get("t") || "";
+const TPARAM = Q ? "?t=" + encodeURIComponent(Q) : "";
+const H = { "X-Vayu-Token": Q };
+const esc = s => window.vayu && window.vayu.mdEsc ? window.vayu.mdEsc(s) : String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+const mdHtml = s => window.vayu && window.vayu.renderMarkdown ? window.vayu.renderMarkdown(s || "") : "<pre>" + esc(s || "") + "</pre>";
+const bindCopy = root => { if (window.vayu && window.vayu.bindMarkdownCopy) window.vayu.bindMarkdownCopy(root); };
+
+let curDot = "firstmate";
+let snap = null;
+
+document.querySelectorAll(".tab").forEach(b => {
+  b.onclick = () => {
+    const t = b.dataset.tab;
+    document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === b));
+    ["prompt", "agents", "dots", "memory", "skills", "session"].forEach(k => $("tab-" + k).classList.toggle("hidden", k !== t));
+  };
+});
+
+async function load() {
+  const url = `/api/context/snapshot?dot=${encodeURIComponent(curDot)}${Q ? "&t=" + encodeURIComponent(Q) : ""}`;
+  const r = await fetch(url, { headers: H });
+  const d = await r.json();
+  if (!r.ok) {
+    $("statusSub").textContent = "Error: " + (d.error || r.statusText);
+    return;
+  }
+  snap = d;
+  $("statusSub").textContent = `${d.platform} · dot: ${d.active_dot} · ~${d.total_est_tokens} tok (${d.total_chars} chars) · secrets redacted`;
+
+  const sel = $("dotSel");
+  sel.innerHTML = (d.dots || []).map(x => `<option value="${esc(x.id)}">${esc(x.name || x.id)}${x.builtin ? " (hub)" : ""}</option>`).join("");
+  if ((d.dots || []).some(x => x.id === curDot)) sel.value = curDot;
+
+  renderPrompt(d);
+  renderAgents(d);
+  renderDots(d);
+  renderMemory(d);
+  renderSkills(d);
+  renderSession(d);
+}
+
+function renderPrompt(d) {
+  const layers = (d.layers || []).slice();
+  const maxTok = Math.max(1, ...layers.map(l => l.est_tokens || 0));
+  const root = $("tab-prompt");
+  root.innerHTML = `
+    <div class="stats">
+      <div class="stat"><div class="v">~${d.total_est_tokens}</div><div class="k">Est. tokens</div></div>
+      <div class="stat"><div class="v">${layers.length}</div><div class="k">Layers</div></div>
+      <div class="stat"><div class="v">${(d.skills || []).filter(s => s.enabled).length}</div><div class="k">Skills on</div></div>
+      <div class="stat"><div class="v">${d.memory ? d.memory.count : 0}</div><div class="k">Memories</div></div>
+    </div>
+    <div class="card">
+      <div class="card-hdr"><div class="label">Effective Prompt Layers (injection order)</div><div class="sub">Live-only context excluded from CLI total</div></div>
+      ${layers.length ? layers.map((l, i) => `
+        <div class="item">
+          <div class="item-top">
+            <div class="row"><span class="name">${esc(l.label)}</span><span class="pill accent">${esc(l.tier)}</span><span class="pill">${esc(l.source)}</span></div>
+            <span class="sub">~${l.est_tokens} tok · ${l.chars} ch</span>
+          </div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${Math.max(4, Math.round((l.est_tokens / maxTok) * 100))}%"></div></div>
+          <div class="row" style="margin-top:8px"><button class="btn sm" data-toggle="layer-md-${i}">Show content</button></div>
+          <div class="md-box hidden" id="layer-md-${i}">${mdHtml(l.markdown)}</div>
+        </div>
+      `).join("") : '<div class="sub">No active context layers.</div>'}
+    </div>`;
+  root.querySelectorAll("button[data-toggle]").forEach(b => {
+    b.onclick = () => {
+      const box = $(b.dataset.toggle);
+      const hidden = box.classList.toggle("hidden");
+      b.textContent = hidden ? "Show content" : "Hide content";
+    };
+  });
+  bindCopy(root);
+}
+
+function renderAgents(d) {
+  const root = $("tab-agents");
+  root.innerHTML = `<div class="card"><div class="card-hdr"><div class="label">CLI Agents (allowlisted safe metadata)</div><div class="sub">Keys &amp; tokens never exposed</div></div>` +
+    (d.agents || []).map(a => `
+      <div class="item">
+        <div class="item-top">
+          <div class="row"><span class="name">${esc(a.id)}</span>${a.is_default ? '<span class="pill on">default</span>' : ''}<span class="pill ${a.installed ? "on" : ""}">${a.installed ? "installed" : "missing"}</span></div>
+          <span class="sub">${esc(a.model || "default model")}${a.effort ? " · " + esc(a.effort) : ""}${a.mode ? " · " + esc(a.mode) : ""}</span>
+        </div>
+      </div>`).join("") + `</div>`;
+}
+
+function renderDots(d) {
+  const root = $("tab-dots");
+  root.innerHTML = `<div class="card"><div class="card-hdr"><div class="label">Dots &amp; Firstmate (${(d.dots || []).length})</div></div>` +
+    (d.dots || []).map((dot, i) => `
+      <div class="item">
+        <div class="item-top">
+          <div class="row"><span class="name">${esc(dot.name || dot.id)}</span><span class="pill">${esc(dot.role)}</span>${dot.builtin ? '<span class="pill accent">coordinator</span>' : ''}<span class="pill">${esc(dot.default_agent || "default")}</span></div>
+          <span class="sub">${dot.mem_count || 0} memories</span>
+        </div>
+        <div class="sub" style="margin-top:4px">
+          Projects: ${esc((dot.projects || []).join(", ") || "none")} ·
+          Actuators: ${esc((dot.allowed_actuators || []).join(", ") || "default")}
+        </div>
+        ${dot.instructions ? `<div class="md-box">${mdHtml(dot.instructions)}</div>` : ""}
+        <div class="row" style="margin-top:8px"><button class="btn sm" data-pick-dot="${esc(dot.id)}">Inspect context for ${esc(dot.id)}</button></div>
+      </div>`).join("") + `</div>`;
+  root.querySelectorAll("button[data-pick-dot]").forEach(b => {
+    b.onclick = async () => { curDot = b.dataset.pickDot; await load(); };
+  });
+  bindCopy(root);
+}
+
+function renderMemory(d) {
+  const m = d.memory || { entries: [], summary: "", dot: curDot };
+  const root = $("tab-memory");
+  root.innerHTML = `
+    <div class="card">
+      <div class="card-hdr">
+        <div class="label">summary.md · ${esc(m.dot)}</div>
+        <a class="btn sm" href="/a/memory-studio${TPARAM}">Edit in Memory Studio</a>
+      </div>
+      <div class="md-box">${m.summary ? mdHtml(m.summary) : '<div class="sub">(empty — rebuild in Memory Studio)</div>'}</div>
+    </div>
+    <div class="card">
+      <div class="card-hdr"><div class="label">Active memory.jsonl entries (${(m.entries || []).length})</div></div>
+      ${(m.entries || []).length ? m.entries.map(r => `
+        <div class="item">
+          <div class="item-top"><div class="row">${r.pinned ? '<span class="pill pin">pinned</span>' : ''}<span class="pill accent">${esc(r.kind)}</span><span class="sub">${esc(r.source || "manual")}</span></div></div>
+          <div style="margin-top:5px">${mdHtml(r.text)}</div>
+        </div>`).join("") : '<div class="sub">No active memories for this Dot.</div>'}
+    </div>`;
+  bindCopy(root);
+}
+
+function renderSkills(d) {
+  const root = $("tab-skills");
+  root.innerHTML = `<div class="card"><div class="card-hdr"><div class="label">Managed Skills (${(d.skills || []).length})</div><div class="sub">Primary always injected; on-demand loads per prompt</div></div>` +
+    (d.skills || []).map((s, i) => `
+      <div class="item">
+        <div class="item-top">
+          <div class="row"><span class="name">${esc(s.name)}</span><span class="pill ${s.enabled ? "on" : ""}">${s.enabled ? "on" : "off"}</span><span class="pill accent">${esc(s.tier)}</span></div>
+          <span class="sub">~${s.est_tokens} tok${s.truncated ? " (clipped)" : ""}</span>
+        </div>
+        <div class="sub" style="margin-top:4px">${esc(s.description || "")}</div>
+        ${s.markdown ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-sk="sk-md-${i}">Show SKILL.md</button></div><div class="md-box hidden" id="sk-md-${i}">${mdHtml(s.markdown)}</div>` : ""}
+      </div>`).join("") + `</div>`;
+  root.querySelectorAll("button[data-sk]").forEach(b => {
+    b.onclick = () => {
+      const box = $(b.dataset.sk);
+      const hidden = box.classList.toggle("hidden");
+      b.textContent = hidden ? "Show SKILL.md" : "Hide SKILL.md";
+    };
+  });
+  bindCopy(root);
+}
+
+function renderSession(d) {
+  const s = d.session || {};
+  const live = d.live || {};
+  const root = $("tab-session");
+  root.innerHTML = `
+    <div class="card">
+      <div class="card-hdr"><div class="label">Active Session · ${esc(s.id || "")}</div><span class="sub">${s.turns || 0} turns</span></div>
+      <div class="name">${esc(s.title || "New chat")}</div>
+      ${s.summary ? `<div class="md-box">${mdHtml(s.summary)}</div>` : '<div class="sub" style="margin-top:6px">No session summary saved.</div>'}
+      ${(s.notes || []).length ? `<div class="label" style="margin-top:10px">Pinned notes</div><div class="md-box">${mdHtml(s.notes.map(n => "- " + n).join("\n"))}</div>` : ""}
+    </div>
+    <div class="card">
+      <div class="card-hdr"><div class="label">Projects (${(d.projects || []).length})</div></div>
+      ${(d.projects || []).length ? d.projects.map(p => `
+        <div class="item">
+          <div class="item-top"><span class="name">${esc(p.name)}</span><span class="sub">${esc(p.default_agent || "default")}</span></div>
+          <div class="sub">${esc(p.cwd || "")}</div>
+          ${p.instructions ? `<div class="md-box">${mdHtml(p.instructions)}</div>` : ""}
+        </div>`).join("") : '<div class="sub">No projects configured.</div>'}
+    </div>
+    <div class="card">
+      <div class="card-hdr">
+        <div class="label">Live-Only Context (isolated)</div>
+        <a class="btn sm" href="/a/live-agent-studio${TPARAM}">Edit in Live Studio</a>
+      </div>
+      <div class="sub">${live.running ? "Live session active" : "Live offline"} · ~${live.est_tokens || 0} tok (${live.chars || 0} chars)</div>
+      ${live.prompt ? `<div class="md-box">${mdHtml(live.prompt)}</div>` : ""}
+    </div>`;
+  bindCopy(root);
+}
+
+$("dotSel").onchange = () => { curDot = $("dotSel").value; load(); };
+$("refreshBtn").onclick = load;
+load();
+</script>
+</body>
+</html>

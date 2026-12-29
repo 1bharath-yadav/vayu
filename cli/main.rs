@@ -24,6 +24,7 @@ mod capture;
 mod catalog;
 mod commands;
 mod config_cmd;
+mod context_snapshot;
 mod daemon;
 mod daemon_auth;
 mod daemon_broker;

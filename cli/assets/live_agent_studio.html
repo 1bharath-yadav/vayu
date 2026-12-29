@@ -187,6 +187,10 @@
           <button class="btn sm mint" id="pvPushBtn">Push Live</button>
         </div>
       </div>
+      <div class="row" style="margin-bottom:8px;justify-content:flex-end">
+        <button class="btn sm" id="pvModeBtn">Formatted</button>
+      </div>
+      <div id="pvMd" class="hidden" style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg)"></div>
       <pre id="pvText">Loading…</pre>
     </div>
   </div>
@@ -301,12 +305,25 @@ $("edDelBtn").onclick = async () => {
   if (r.error) return toast(r.error);
   state.cur = null; switchTab("list"); loadList(); toast("Deleted pack");
 };
+let pvFormatted = false;
 async function loadPreview() {
   const r = await apiGet("/api/live-ctx/preview");
   state.previewText = r.prompt || "";
   $("pvText").textContent = state.previewText;
+  if (window.vayu && window.vayu.renderMarkdown) {
+    $("pvMd").innerHTML = window.vayu.renderMarkdown(state.previewText);
+    if (window.vayu.bindMarkdownCopy) window.vayu.bindMarkdownCopy($("pvMd"));
+  } else {
+    $("pvMd").textContent = state.previewText;
+  }
   $("pvMeta").textContent = `${r.platform} · ${r.window_count} windows · ${r.chars} chars · ~${r.tokens} tok`;
 }
+$("pvModeBtn").onclick = () => {
+  pvFormatted = !pvFormatted;
+  $("pvMd").classList.toggle("hidden", !pvFormatted);
+  $("pvText").classList.toggle("hidden", pvFormatted);
+  $("pvModeBtn").textContent = pvFormatted ? "Raw" : "Formatted";
+};
 async function pushNow() {
   const r = await apiPost("/api/live-ctx/push", {});
   toast(r.pushed ? `Pushed (~${r.tokens} tok) to Live` : "No active Live session (applies on next start)");

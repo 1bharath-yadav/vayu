@@ -121,6 +121,7 @@ use crate::artifact_media::{audio_cleaner, pocket_projects, yt_dlp_grab};
 
 pub fn builtin_artifacts() -> Vec<ArtifactManifest> {
     let mut list = vec![
+        context_engineering(),
         live_agent_studio(),
         memory_studio(),
         termux_home(),
@@ -135,10 +136,38 @@ pub fn builtin_artifacts() -> Vec<ArtifactManifest> {
 
 pub fn builtin_artifact_html(id: &str) -> Option<String> {
     match id.trim() {
+        "context-engineering" => Some(include_str!("assets/context_engineering.html").to_string()),
         "live-agent-studio" => Some(include_str!("assets/live_agent_studio.html").to_string()),
         "memory-studio" => Some(include_str!("assets/memory_studio.html").to_string()),
         "termux-home" => Some(include_str!("assets/termux_home.html").to_string()),
         _ => None,
+    }
+}
+
+fn context_engineering() -> ArtifactManifest {
+    ArtifactManifest {
+        id: "context-engineering".into(),
+        name: "Context Engineering".into(),
+        description: "Inspect agents, Dots, Firstmate, memory, skills, session notes, Live context, and estimated token budgets with formatted Markdown.".into(),
+        version: "1.0.0".into(),
+        category: "Agents".into(),
+        source: "builtin".into(),
+        origin: "vayu-core".into(),
+        platforms: vec!["linux".into(), "windows".into(), "android".into()],
+        requires: ArtifactRequires {
+            bins: vec!["vayu".into()],
+            ..Default::default()
+        },
+        scopes: ArtifactScopes {
+            projects: false,
+            roots: vec![],
+            network: "loopback".into(),
+        },
+        fields: vec![],
+        actions: vec![],
+        concepts: vec![],
+        share_accept: vec![],
+        has_html: true,
     }
 }
 

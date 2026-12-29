@@ -111,8 +111,12 @@
   <div class="card">
     <div class="row" style="margin-bottom:8px;justify-content:space-between">
       <div class="label" style="margin:0">summary.md</div>
-      <button class="btn sm" id="toggleSumBtn">Show</button>
+      <div class="row">
+        <button class="btn sm hidden" id="sumModeBtn">Raw</button>
+        <button class="btn sm" id="toggleSumBtn">Show</button>
+      </div>
     </div>
+    <div id="sumMd" class="hidden" style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg)"></div>
     <pre id="sumPre" class="hidden"></pre>
   </div>
 </div>
@@ -156,7 +160,14 @@ async function loadMemory() {
   const rows = d.entries || [];
   $("count").textContent = rows.length;
   $("statusSub").textContent = `${curDot} · ${rows.length} active`;
-  $("sumPre").textContent = d.summary || "(empty — click Rebuild summary)";
+  const sumRaw = d.summary || "(empty — click Rebuild summary)";
+  $("sumPre").textContent = sumRaw;
+  if (window.vayu && window.vayu.renderMarkdown) {
+    $("sumMd").innerHTML = window.vayu.renderMarkdown(sumRaw);
+    if (window.vayu.bindMarkdownCopy) window.vayu.bindMarkdownCopy($("sumMd"));
+  } else {
+    $("sumMd").textContent = sumRaw;
+  }
   $("list").innerHTML = rows.length ? rows.map(r => `
     <div class="item">
       <div class="meta">
@@ -184,9 +195,21 @@ async function loadMemory() {
 $("dotSel").onchange = async () => { curDot = $("dotSel").value; await loadMemory(); };
 $("refreshBtn").onclick = async () => { await loadDots(); await loadMemory(); toast("Refreshed"); };
 $("searchIn").oninput = () => { clearTimeout(searchIn._t); searchIn._t = setTimeout(loadMemory, 180); };
+let sumRawMode = false;
+function syncSumView(open) {
+  $("sumModeBtn").classList.toggle("hidden", !open);
+  $("sumMd").classList.toggle("hidden", !open || sumRawMode);
+  $("sumPre").classList.toggle("hidden", !open || !sumRawMode);
+  $("toggleSumBtn").textContent = open ? "Hide" : "Show";
+  $("sumModeBtn").textContent = sumRawMode ? "Formatted" : "Raw";
+}
 $("toggleSumBtn").onclick = () => {
-  const hidden = $("sumPre").classList.toggle("hidden");
-  $("toggleSumBtn").textContent = hidden ? "Show" : "Hide";
+  const isHidden = $("sumMd").classList.contains("hidden") && $("sumPre").classList.contains("hidden");
+  syncSumView(isHidden);
+};
+$("sumModeBtn").onclick = () => {
+  sumRawMode = !sumRawMode;
+  syncSumView(true);
 };
 $("addBtn").onclick = async () => {
   const text = $("addText").value.trim();

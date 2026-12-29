@@ -92,16 +92,18 @@ fn inject_bridge(raw_html: &str, artifact_id: &str, token: &str, network_any: bo
     let shim = format!(
         "<script>window.vayu=(function(){{const AID={aid_json},T={tok_json},Q='?t='+encodeURIComponent(T),H={{'Content-Type':'application/json','X-Vayu-Token':T}};const post=(p,b)=>fetch(p+Q,{{method:'POST',headers:H,body:JSON.stringify(b||{{}})}}).then(r=>r.json());const get=(p)=>fetch(p+Q).then(r=>r.json());const pendingPick={{}};window.__vayuPickDone=function(reqId,paths){{const fn=pendingPick[reqId];if(fn){{delete pendingPick[reqId];fn(paths||[]);}}}};return{{artifactId:AID,invoke:(a,p,o)=>post('/api/invoke',Object.assign({{artifact_id:AID,action_id:String(a),params:p||{{}}}},o||{{}})),preview:(a,p,o)=>post('/api/invoke',Object.assign({{artifact_id:AID,action_id:String(a),preview:true,params:p||{{}}}},o||{{}})),job:(id)=>get('/api/job/'+encodeURIComponent(id)),streamJob:(id,onEvt)=>{{if(!window.EventSource)return null;const es=new EventSource('/api/job/'+encodeURIComponent(id)+'/events'+Q);es.onmessage=(e)=>{{try{{const d=JSON.parse(e.data);onEvt(d);if(d.job&&d.job.status!=='running')es.close();}}catch{{}}}};es.onerror=()=>es.close();return es;}},cancel:(id)=>post('/api/cancel/'+encodeURIComponent(id)),artifact:()=>get('/api/artifact/'+encodeURIComponent(AID)),installDep:(bin)=>post('/api/install-dep',{{artifact_id:AID,bin:bin||null}}),savePreset:(cid,label,action,values,desc)=>post('/api/presets/save',{{artifact_id:AID,concept_id:cid,label:label,action:action,values:values||{{}},description:desc||''}}),deletePreset:(cid,pid)=>post('/api/presets/delete',{{artifact_id:AID,concept_id:cid,preset_id:pid}}),storage:()=>get('/api/storage'),cleanStorage:(shared)=>post('/api/storage/clean',{{include_shared:!!shared}}),openFile:(p)=>window.VayuHost&&window.VayuHost.openFile?window.VayuHost.openFile(String(p)):false,shareFile:(ps)=>window.VayuHost&&window.VayuHost.shareFile?window.VayuHost.shareFile(JSON.stringify(Array.isArray(ps)?ps:[ps])):false,pickFile:(accept,multi)=>new Promise((res)=>{{if(window.VayuHost&&window.VayuHost.pickFile){{const id='pk_'+Date.now()+'_'+Math.random().toString(36).slice(2);pendingPick[id]=res;window.VayuHost.pickFile(id,String(accept||'*/*'),!!multi);}}else res([]);}})}};}})();</script>"
     );
+    let md_js = format!("<script>{}</script>", include_str!("assets/vayu_markdown.js"));
     if let Some(pos) = raw_html.find("<head>") {
-        let mut out = String::with_capacity(raw_html.len() + csp.len() + shim.len() + 4);
+        let mut out = String::with_capacity(raw_html.len() + csp.len() + shim.len() + md_js.len() + 4);
         let at = pos + "<head>".len();
         out.push_str(&raw_html[..at]);
         out.push_str(&csp);
         out.push_str(&shim);
+        out.push_str(&md_js);
         out.push_str(&raw_html[at..]);
         out
     } else {
-        format!("<!doctype html><html><head><meta charset=\"utf-8\">{csp}{shim}</head><body>{raw_html}</body></html>")
+        format!("<!doctype html><html><head><meta charset=\"utf-8\">{csp}{shim}{md_js}</head><body>{raw_html}</body></html>")
     }
 }
 
@@ -376,6 +378,17 @@ async fn handle_conn(mut stream: TcpStream, state: Arc<Mutex<DaemonState>>) -> s
         return write_json(&mut stream, status, body).await;
     }
 
+    if method == "GET" && path == "/api/context/snapshot" {
+        let dot = query.get("dot").map(String::as_str);
+        let session = query.get("session").map(String::as_str);
+        let agent = query.get("agent").map(String::as_str);
+        let snap = {
+            let st = state.lock().await;
+            crate::context_snapshot::build_context_snapshot(&st, dot, session, agent)
+        };
+        return write_json(&mut stream, "200 OK", snap).await;
+    }
+
     if path.starts_with("/api/memory/") {
         let req: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
         let base = vayu_core::config::dots_dir();
@@ -595,6 +608,7 @@ mod tests {
         assert!(out.contains("streamJob"));
         assert!(out.contains("savePreset"));
         assert!(out.contains("pickFile"));
+        assert!(out.contains("renderMarkdown"));
         assert!(out.contains(&tok));
     }
 
