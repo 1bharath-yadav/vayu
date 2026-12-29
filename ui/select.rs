@@ -97,6 +97,8 @@ fn apply_select_value(st: &mut DesktopState, id: &str, val: &str) {
             if let Some(m) = st.live_config.as_object_mut() {
                 let prov = if val.starts_with("gemini-") || val.starts_with("models/gemini-") {
                     "gemini"
+                } else if val.starts_with("gpt-") {
+                    "openai"
                 } else if val.contains(':') {
                     "ollama"
                 } else {

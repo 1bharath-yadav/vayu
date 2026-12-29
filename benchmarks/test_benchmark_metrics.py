@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bench import _bench, _safe_meta, grounding_metrics
 from compare import _attempted, _payload_counts, _success_rate, _successful

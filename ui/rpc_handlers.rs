@@ -340,6 +340,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let model = r.get("model").and_then(Value::as_str).unwrap_or("");
                     let label = match prov {
                         "ollama" => "Ollama Live",
+                        "openai" => "OpenAI Realtime",
                         "gemini" => "Gemini Live",
                         _ => "Live",
                     };

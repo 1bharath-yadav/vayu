@@ -1669,10 +1669,12 @@ dependencies = [
 name = "vayu-live"
 version = "0.5.10"
 dependencies = [
+ "futures-util",
  "gemini-live",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "vayu-core",
 ]

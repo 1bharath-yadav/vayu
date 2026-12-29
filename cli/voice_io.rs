@@ -222,8 +222,11 @@ pub fn speak_text(
             .and_then(|bytes| std::fs::write(&wav, bytes).map_err(VayuError::Io)),
         "ollama" => ollama_speak_wav(&clean, model, voice.or(Some("default")), DEFAULT_OLLAMA_URL)
             .and_then(|bytes| std::fs::write(&wav, bytes).map_err(VayuError::Io)),
+        "neutts" => vayu_voice::neutts_speak_wav(&clean, &wav, voice).map(|_| ()),
         "sherpa-onnx" | "" => synthesize_with_sherpa_onnx_voice(&clean, &wav, voice).map(|_| ()),
-        other => Err(VayuError::Unsupported(format!("unknown TTS provider '{other}' (expected sherpa-onnx, ollama, or sarvam)"))),
+        other => Err(VayuError::Unsupported(format!(
+            "unknown TTS provider '{other}' (expected sherpa-onnx, neutts, ollama, or sarvam)"
+        ))),
     };
     if let Err(e) = synth {
         let _ = std::fs::remove_file(&wav);

@@ -357,12 +357,14 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     ("sarvam", tts_synthesize(&cleaned, &cfg.tts)?)
                 } else if tts_p == "ollama" {
                     ("ollama", vayu_voice::ollama_speak_wav(&cleaned, None, Some("default"), vayu_voice::DEFAULT_OLLAMA_URL)?)
+                } else if tts_p == "neutts" {
+                    ("neutts", vayu_voice::neutts_speak_wav(&cleaned, &out, Some(&cfg.tts.voice))?)
                 } else if tts_p == "sherpa-onnx" {
                     ("sherpa-onnx", synthesize_with_sherpa_onnx(&cleaned, &out)?)
                 } else {
                     ("openai-http", openai_speech_pcm(&cleaned, &cfg.tts, std::time::Duration::from_secs(15))?)
                 };
-                if used != "sherpa-onnx" {
+                if used != "sherpa-onnx" && used != "neutts" {
                     std::fs::write(&out, &bytes)?;
                 }
                 Ok((json!({ "provider": used, "bytes": bytes.len(), "saved": out.display().to_string() }), vec![]))

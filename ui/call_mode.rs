@@ -29,6 +29,8 @@ pub const LIVE_MODEL_PRESETS: &[(&str, &str, &str)] = &[
     ("qwen3-vl:4b-instruct", "qwen3-vl:4b", "Ollama · Qwen3-VL 4B Instruct (local)"),
     ("lfm3-omni:latest", "lfm3-omni", "Ollama · LFM3 Omni (local VLM + STT/TTS hooks)"),
     ("gemma4:e2b", "gemma4:e2b", "Ollama · Gemma 4 E2B (local VLM + STT/TTS hooks)"),
+    ("gpt-realtime-2.1", "gpt-rt-2.1", "OpenAI · GPT Realtime 2.1 (GA WS)"),
+    ("gpt-realtime-2.1-mini", "gpt-rt-mini", "OpenAI · GPT Realtime 2.1 Mini (GA WS)"),
 ];
 
 pub fn short_live_model(model: &str) -> String {

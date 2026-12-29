@@ -80,12 +80,21 @@ pub fn probe_readiness(_cfg: &Config) -> Value {
             ("wtype", "Wayland typing (wtype)", "wtype", "sudo pacman -S wtype"),
             ("tesseract", "OCR engine (tesseract)", "tesseract", "sudo pacman -S tesseract"),
             ("pipewire", "Audio capture (pw-record)", "pw-record", "Install pipewire"),
-            ("sherpa", "Local voice (sherpa-onnx)", "sherpa-onnx", "Install via Settings → Setup & Models"),
         ] {
             let ok = bin_exists(bin);
             let detail = if ok { format!("{bin} found in PATH") } else { format!("{bin} not installed") };
             checks.push(check_row(id, label, ok, detail, if ok { "" } else { hint }));
         }
+        let sherpa_ok = bin_exists("sherpa-onnx-offline")
+            || bin_exists("sherpa-onnx-offline-tts")
+            || vayu_core::env::venv_has_module("sherpa_onnx");
+        checks.push(check_row(
+            "sherpa",
+            "Local voice (sherpa-onnx)",
+            sherpa_ok,
+            if sherpa_ok { "sherpa-onnx runtime ready" } else { "sherpa-onnx not installed" },
+            if sherpa_ok { "" } else { "Install via Settings → Setup & Models" },
+        ));
         let ollama_ok = bin_exists("ollama")
             && run_probe_timeout("ollama", &["--version"], 500).is_some();
         checks.push(check_row(

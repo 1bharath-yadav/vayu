@@ -3,6 +3,7 @@
 
 pub mod gemini;
 pub mod ollama;
+pub mod openai;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -58,7 +59,7 @@ pub fn normalize_model_name(model: &str) -> String {
     }
 }
 
-/// Provider-agnostic bidirectional live voice/vision session (`gemini-4-live` / Ollama local models; OpenAI Realtime reserved).
+/// Provider-agnostic bidirectional live voice/vision session (`gemini-4-live`, `gpt-realtime-2.1`, or local Ollama).
 pub trait RealtimeSession: Send {
     fn send_audio<'a>(&'a self, pcm_16k_s16: &'a [u8]) -> LiveFut<'a, Result<()>>;
     fn send_frame<'a>(&'a self, jpeg: &'a [u8]) -> LiveFut<'a, Result<()>>;

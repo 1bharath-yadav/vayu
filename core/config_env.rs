@@ -138,6 +138,11 @@ pub fn resolve_live_api_key() -> Option<String> {
     resolve_api_key(&["VAYU_LIVE_API_KEY", "GEMINI_API_KEY"]).map(|(v, _)| v)
 }
 
+/// Resolve OpenAI Realtime API key from process env or `0600` `~/.config/vayu/env`.
+pub fn resolve_openai_api_key() -> Option<String> {
+    resolve_api_key(&["OPENAI_API_KEY"]).map(|(v, _)| v)
+}
+
 
 pub fn state_dir() -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME")

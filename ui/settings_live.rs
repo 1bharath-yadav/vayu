@@ -25,11 +25,16 @@ const OLLAMA_MODELS: &[&str] = &[
     "lfm3-omni:latest",
     "gemma4:e2b",
 ];
+const OPENAI_MODELS: &[&str] = &[
+    "gpt-realtime-2.1",
+    "gpt-realtime-2.1-mini",
+    "gpt-realtime-1.5",
+];
 const THINKING_LEVELS: &[&str] = &["minimal", "low", "medium", "high"];
 const API_KEYS: &[(&str, &str, &str)] = &[
     ("GEMINI_API_KEY", "Gemini Live (primary)", "Used by models/gemini-4-live & fallbacks"),
     ("VAYU_LIVE_API_KEY", "Live API key override", "Optional override taking priority over GEMINI_API_KEY"),
-    ("OPENAI_API_KEY", "OpenAI Realtime (reserved)", "Saved for future OpenAI Realtime adapter"),
+    ("OPENAI_API_KEY", "OpenAI Realtime", "Used by gpt-realtime-2.1 & gpt-realtime-2.1-mini"),
     ("SARVAM_API_KEY", "Sarvam Voice (STT/TTS)", "Used when Sarvam is selected in Voice"),
 ];
 
@@ -184,7 +189,7 @@ pub fn render_live(s: &DesktopState) -> El {
     let coord_grid = live_bool(s, "coordinate_grid", true);
 
     let prov_seg = segmented_groove(
-        [("gemini", "Gemini Live"), ("ollama", "Ollama"), ("openai", "OpenAI (soon)")]
+        [("gemini", "Gemini Live"), ("ollama", "Ollama"), ("openai", "OpenAI Realtime")]
             .into_iter()
             .map(|(id, label)| {
                 let v = id.to_string();
@@ -193,6 +198,8 @@ pub fn render_live(s: &DesktopState) -> El {
                     let cur_model = live_str(st, "model", "");
                     if v == "ollama" && !OLLAMA_MODELS.contains(&cur_model.as_str()) {
                         set_live(st, "model", Value::String(OLLAMA_MODELS[0].into()));
+                    } else if v == "openai" && !OPENAI_MODELS.contains(&cur_model.as_str()) {
+                        set_live(st, "model", Value::String(OPENAI_MODELS[0].into()));
                     } else if v == "gemini" && !GEMINI_MODELS.contains(&cur_model.as_str()) {
                         set_live(st, "model", Value::String(GEMINI_MODELS[0].into()));
                     }
@@ -225,12 +232,20 @@ pub fn render_live(s: &DesktopState) -> El {
             .collect(),
     );
 
-    let active_models = if provider == "ollama" { OLLAMA_MODELS } else { GEMINI_MODELS };
+    let active_models = match provider.as_str() {
+        "ollama" => OLLAMA_MODELS,
+        "openai" => OPENAI_MODELS,
+        _ => GEMINI_MODELS,
+    };
     let preset_seg = segmented_groove(
         active_models
             .iter()
             .map(|&m| {
-                let short = m.trim_start_matches("gemini-").trim_end_matches("-preview").trim_end_matches(":latest");
+                let short = m
+                    .trim_start_matches("gemini-")
+                    .trim_start_matches("gpt-realtime-")
+                    .trim_end_matches("-preview")
+                    .trim_end_matches(":latest");
                 let v = m.to_string();
                 segmented_item(format!("lv-mod-{m}"), short, model == m).on_press(move |st: &mut DesktopState| {
                     set_live(st, "model", Value::String(v.clone()));
@@ -267,15 +282,15 @@ pub fn render_live(s: &DesktopState) -> El {
                     let next = !live_bool(st, "enabled", false);
                     set_live(st, "enabled", Value::Bool(next));
                 }),
-                settings_row(None, None, "Provider", "Gemini Live WebSocket, local Ollama vision+voice, or OpenAI (soon)", muted(), prov_seg),
+                settings_row(None, None, "Provider", "Gemini Live WS, local Ollama vision+voice, or OpenAI Realtime GA WS", muted(), prov_seg),
                 settings_row(
                     None,
                     None,
                     "Model preset",
-                    if provider == "ollama" {
-                        "Local Ollama /api/chat with vision + tools and configured STT/TTS"
-                    } else {
-                        "models/gemini-4-live is verified with GoAway auto-resume"
+                    match provider.as_str() {
+                        "ollama" => "Local Ollama /api/chat with vision + tools and configured STT/TTS",
+                        "openai" => "OpenAI Realtime GA WebSocket (24 kHz PCM16, server VAD, tool calls)",
+                        _ => "models/gemini-4-live is verified with GoAway auto-resume",
                     },
                     muted(),
                     preset_seg,

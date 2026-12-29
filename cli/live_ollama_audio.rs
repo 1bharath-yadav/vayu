@@ -171,6 +171,10 @@ pub fn build_ollama_speech_hooks(cfg: &Config, platform: &str) -> OllamaSpeechHo
         }
         let wav_bytes = match tts_provider.as_str() {
             "ollama" => vayu_voice::ollama_speak_wav(&clean, None, Some("default"), &tts_url)?,
+            "neutts" => {
+                let wav = temp_wav_path("vayu-live-tts");
+                vayu_voice::neutts_speak_wav(&clean, &wav.0, Some(&tts_cfg.voice))?
+            }
             "sarvam" => vayu_voice::tts_synthesize(&clean, &tts_cfg)?,
             _ => {
                 let wav = temp_wav_path("vayu-live-tts");

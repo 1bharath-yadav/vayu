@@ -120,7 +120,11 @@ pub fn live_status_json(st: &DaemonState) -> Value {
         "proactive_video": st.cfg.live.proactive_video,
         "coordinate_grid": st.cfg.live.coordinate_grid,
         "duplex_mode": st.cfg.live.duplex_mode,
-        "api_key_set": vayu_core::config::resolve_live_api_key().is_some(),
+        "api_key_set": match st.cfg.live.provider.trim().to_ascii_lowercase().as_str() {
+            "ollama" => true,
+            "openai" => vayu_core::config::resolve_openai_api_key().is_some(),
+            _ => vayu_core::config::resolve_live_api_key().is_some(),
+        },
     })
 }
 
@@ -168,6 +172,7 @@ fn cached_or_probe_platform_ctx() -> (String, Vec<vayu_core::WindowInfo>, (u32, 
 enum LiveSession {
     Gemini(vayu_live::gemini::GeminiLiveSession),
     Ollama(vayu_live::ollama::OllamaLiveSession),
+    OpenAi(vayu_live::openai::OpenAiRealtimeSession),
 }
 
 #[cfg(feature = "live-ws")]
@@ -175,6 +180,7 @@ enum LiveSession {
 enum LiveTx {
     Gemini(vayu_live::gemini::GeminiTx),
     Ollama(vayu_live::ollama::OllamaTx),
+    OpenAi(vayu_live::openai::OpenAiTx),
 }
 
 #[cfg(feature = "live-ws")]
@@ -183,6 +189,7 @@ impl LiveSession {
         match self {
             Self::Gemini(s) => LiveTx::Gemini(s.tx_session()),
             Self::Ollama(s) => LiveTx::Ollama(s.tx_session()),
+            Self::OpenAi(s) => LiveTx::OpenAi(s.tx_session()),
         }
     }
 
@@ -191,6 +198,7 @@ impl LiveSession {
         match self {
             Self::Gemini(s) => s.send_frame(jpeg).await,
             Self::Ollama(s) => s.send_frame(jpeg).await,
+            Self::OpenAi(s) => s.send_frame(jpeg).await,
         }
     }
 
@@ -199,6 +207,7 @@ impl LiveSession {
         match self {
             Self::Gemini(s) => s.recv_event().await,
             Self::Ollama(s) => s.recv_event().await,
+            Self::OpenAi(s) => s.recv_event().await,
         }
     }
 }
@@ -209,6 +218,7 @@ impl LiveTx {
         match self {
             Self::Gemini(tx) => tx.send_audio(pcm_16k_s16).await,
             Self::Ollama(tx) => tx.send_audio(pcm_16k_s16).await,
+            Self::OpenAi(tx) => tx.send_audio(pcm_16k_s16).await,
         }
     }
 
@@ -216,6 +226,7 @@ impl LiveTx {
         match self {
             Self::Gemini(tx) => tx.send_frame(jpeg).await,
             Self::Ollama(tx) => tx.send_frame(jpeg).await,
+            Self::OpenAi(tx) => tx.send_frame(jpeg).await,
         }
     }
 
@@ -223,6 +234,7 @@ impl LiveTx {
         match self {
             Self::Gemini(tx) => tx.send_tool_response(id, name, payload).await,
             Self::Ollama(tx) => tx.send_tool_response(id, name, payload).await,
+            Self::OpenAi(tx) => tx.send_tool_response(id, name, payload).await,
         }
     }
 
@@ -230,6 +242,7 @@ impl LiveTx {
         match self {
             Self::Gemini(tx) => tx.send_context(text).await,
             Self::Ollama(tx) => tx.send_context(text).await,
+            Self::OpenAi(tx) => tx.send_context(text).await,
         }
     }
 }
@@ -238,6 +251,7 @@ impl LiveTx {
 pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value> {
     use vayu_live::gemini::GeminiLiveSession;
     use vayu_live::ollama::OllamaLiveSession;
+    use vayu_live::openai::OpenAiRealtimeSession;
     use vayu_live::{LiveEvent, LiveSessionConfig, LiveToolSpec};
 
     let t_start = Instant::now();
@@ -247,15 +261,29 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             return Ok(live_status_json(&st));
         }
         let provider = st.cfg.live.provider.trim().to_ascii_lowercase();
-        let api_key = if provider == "ollama" {
-            String::new()
-        } else {
-            let Some(k) = vayu_core::config::resolve_live_api_key() else {
-                return Err(VayuError::InvalidArgs(
-                    "missing GEMINI_API_KEY or VAYU_LIVE_API_KEY".into(),
-                ));
-            };
-            k
+        let api_key = match provider.as_str() {
+            "ollama" => String::new(),
+            "openai" => {
+                let Some(k) = vayu_core::config::resolve_openai_api_key() else {
+                    return Err(VayuError::InvalidArgs(
+                        "missing OPENAI_API_KEY for OpenAI Realtime".into(),
+                    ));
+                };
+                k
+            }
+            "gemini" | "" => {
+                let Some(k) = vayu_core::config::resolve_live_api_key() else {
+                    return Err(VayuError::InvalidArgs(
+                        "missing GEMINI_API_KEY or VAYU_LIVE_API_KEY".into(),
+                    ));
+                };
+                k
+            }
+            other => {
+                return Err(VayuError::InvalidArgs(format!(
+                    "live provider '{other}' is not implemented yet (use gemini, ollama, or openai)"
+                )));
+            }
         };
         let (tx, rx) = oneshot::channel();
         st.live_stop_tx = Some(tx);
@@ -323,9 +351,10 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             let hooks = crate::live_ollama_audio::build_ollama_speech_hooks(&cfg, &platform_name);
             OllamaLiveSession::connect(live_cfg, hooks).await.map(LiveSession::Ollama)
         }
+        "openai" => OpenAiRealtimeSession::connect(live_cfg).await.map(LiveSession::OpenAi),
         "gemini" | "" => GeminiLiveSession::connect(live_cfg).await.map(LiveSession::Gemini),
         other => Err(VayuError::InvalidArgs(format!(
-            "live provider '{other}' is not implemented yet (use gemini or ollama)"
+            "live provider '{other}' is not implemented yet (use gemini, ollama, or openai)"
         ))),
     };
     let session = match connect_res {

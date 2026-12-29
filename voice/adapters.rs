@@ -48,25 +48,31 @@ pub fn find_silero_vad_model() -> Option<PathBuf> {
 
 /// Probe which cross-platform voice adapters are currently installed and runnable.
 pub fn probe_voice_adapters() -> Vec<VoiceAdapterInfo> {
+    let roots = model_roots();
     let sherpa_bin = find_bin("sherpa-onnx-offline").is_some()
         || find_bin("sherpa-onnx-offline-tts").is_some()
         || venv_has("sherpa_onnx");
+    let sherpa_models = find_sherpa_transducer_dir_in(&roots).is_some()
+        || find_sherpa_whisper_dir_in(&roots).is_some()
+        || find_sherpa_kokoro_dir_in(&roots).is_some()
+        || find_sherpa_tts_dir_in(&roots).is_some();
     let silero = find_silero_vad_model();
     let moonshine = venv_has("moonshine_onnx");
     let whisper_bin = find_bin("whisper-cli");
-    let whisper_model = find_whisper_model_in(&model_roots());
+    let whisper_model = find_whisper_model_in(&roots);
     let sarvam = crate::sarvam::resolve_sarvam_api_key().is_some();
+    let neutts = crate::neutts::is_neutts_available();
     let audio_http = crate::ollama::is_ollama_reachable(crate::ollama::DEFAULT_OLLAMA_URL);
 
     vec![
         VoiceAdapterInfo {
             id: "sherpa-onnx".into(),
             role: "stt+tts+vad".into(),
-            available: sherpa_bin,
-            note: if sherpa_bin {
-                "Primary cross-platform runtime (Parakeet/Whisper int8 + Kokoro-82M/Piper te_IN)".into()
-            } else {
-                "Recommended: install sherpa-onnx (zero-daemon, Linux/Windows/Android)".into()
+            available: sherpa_bin && sherpa_models,
+            note: match (sherpa_bin, sherpa_models) {
+                (true, true) => "Primary cross-platform runtime (Parakeet/Whisper int8 + Kokoro-82M/Piper te_IN)".into(),
+                (true, false) => "Runtime found; download STT/TTS models into ~/.local/share/vayu/models/".into(),
+                _ => "Recommended: install sherpa-onnx (zero-daemon, Linux/Windows/Android)".into(),
             },
         },
         VoiceAdapterInfo {
@@ -115,6 +121,16 @@ pub fn probe_voice_adapters() -> Vec<VoiceAdapterInfo> {
                 "SARVAM_API_KEY configured (saaras:v4 / bulbul:v4-flash)".into()
             } else {
                 "Set SARVAM_API_KEY for cloud Telugu/Indic codemix".into()
+            },
+        },
+        VoiceAdapterInfo {
+            id: "neutts".into(),
+            role: "tts".into(),
+            available: neutts,
+            note: if neutts {
+                "Local CPU-only NeuTTS ready (Mini 1 / 2M / 2E / Air / Nano)".into()
+            } else {
+                "Optional CPU TTS: install `neutts` binary or `uv pip install neutts` (gated HF weights)".into()
             },
         },
     ]

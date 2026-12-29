@@ -46,12 +46,15 @@ fn models_for_provider(s: &DesktopState, provider: &str, role: &str) -> Vec<Sele
         let fallback = match (provider, role) {
             ("android", _) => vec![SelectOption::new("", "System default", "")],
             ("sarvam", "stt") => vec![
-                SelectOption::new("saarika:v2.5", "saarika:v2.5", ""),
+                SelectOption::new("saaras:v4", "saaras:v4", ""),
                 SelectOption::new("saaras:v3", "saaras:v3", ""),
             ],
             ("sarvam", "tts") => vec![
+                SelectOption::new("bulbul:v4-flash", "bulbul:v4-flash", ""),
                 SelectOption::new("bulbul:v3", "bulbul:v3", ""),
-                SelectOption::new("bulbul:v2", "bulbul:v2", ""),
+            ],
+            ("neutts", "tts") => vec![
+                SelectOption::new("neutts-mini-1", "NeuTTS Mini 1 (80 MB, 9 langs, CPU)", ""),
             ],
             ("ollama", _) => vec![SelectOption::new("lfm3-omni:latest", "LFM3 Omni (latest)", "")],
             ("sherpa-onnx", "stt") => vec![SelectOption::new("parakeet-tdt-0.6b-v3", "Parakeet TDT 0.6B v3", "")],
@@ -100,6 +103,7 @@ pub fn render_voice(s: &DesktopState, ctx: UiContext) -> El {
     }
     tts_opts.extend([
         SelectOption::new("sherpa-onnx", "Sherpa ONNX", ""),
+        SelectOption::new("neutts", "NeuTTS (local CPU)", ""),
         SelectOption::new("ollama", "Ollama", ""),
         SelectOption::new("sarvam", "Sarvam AI", ""),
     ]);

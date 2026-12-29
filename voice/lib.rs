@@ -3,6 +3,7 @@
 
 pub mod adapters;
 pub mod filter;
+pub mod neutts;
 pub mod ollama;
 pub mod providers;
 pub mod sarvam;
@@ -15,6 +16,10 @@ pub use adapters::{
 };
 
 pub use filter::{is_speakable_text, strip_markdown_for_tts, tokenize_unicode};
+pub use neutts::{
+    DEFAULT_NEUTTS_MODEL, NeuTtsPaths, NeuTtsRuntime, build_neutts_cli_args,
+    discover_neutts_paths, is_neutts_available, neutts_speak_wav, probe_neutts_runtime,
+};
 pub use ollama::{
     DEFAULT_OLLAMA_URL, OllamaVoiceModel, is_ollama_reachable, ollama_speak_wav, ollama_transcribe,
     probe_ollama_voice_models,

@@ -211,30 +211,52 @@ def _run_voice(vayu: str) -> list[dict[str, Any]]:
     return results
 
 
+def _load_daemon_token() -> str:
+    env_tok = os.environ.get("VAYU_AUTH_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    cfg_path = Path.home() / ".config/vayu/config.toml"
+    if not cfg_path.is_file():
+        return ""
+    try:
+        import tomllib
+        cfg = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        return str(cfg.get("daemon", {}).get("auth_token") or cfg.get("auth_token") or "").strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def _rpc(host: str, port: int, method: str) -> tuple[bool, dict[str, Any]]:
     try:
         with socket.create_connection((host, port), timeout=1.5) as sock:
             sock.settimeout(2.0)
-            payload = json.dumps({"id": "b1", "method": method, "params": {}}) + "\n"
-            sock.sendall(payload.encode("utf-8"))
+            req: dict[str, Any] = {"id": "b1", "method": method, "params": {}}
+            tok = _load_daemon_token()
+            if tok:
+                req["token"] = tok
+            sock.sendall((json.dumps(req) + "\n").encode("utf-8"))
             data = sock.recv(65536).decode("utf-8").strip()
             if not data:
                 return False, {"error": "empty reply"}
             parsed = json.loads(data)
-            return bool(parsed.get("ok")), {"turns": (parsed.get("result") or {}).get("turns")}
+            if not parsed.get("ok"):
+                err = parsed.get("error") or {}
+                return False, {"error": err.get("code") or err.get("message") or "rpc_error"}
+            return True, {"turns": (parsed.get("result") or {}).get("turns")}
     except (OSError, json.JSONDecodeError) as exc:
         return False, {"error": str(exc)}
 
 
 def _run_daemon(host: str, port: int, runs: int) -> list[dict[str, Any]]:
-    ok, _ = _rpc(host, port, "ping")
+    ok, meta = _rpc(host, port, "ping")
     if not ok:
+        reason = meta.get("error") or f"daemon offline at {host}:{port}"
         return [{
             "name": "daemon.tcp", "ok": False, "skipped": True,
             "attempted_count": 0, "successful_count": 0, "success_rate": 0.0,
             "runs": 0, "ok_count": 0, "sample_count": 0,
             "p50_ms": 0.0, "p95_ms": 0.0, "min_ms": 0.0, "max_ms": 0.0,
-            "meta": {"reason": f"daemon offline at {host}:{port}"},
+            "meta": {"reason": str(reason)},
             "meta_stable": {}, "run_metadata": [],
         }]
     return [

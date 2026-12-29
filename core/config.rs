@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::config_env::{
     api_key_status, dots_dir, ensure_server_token, env_file_path, read_env_file_key_at,
-    resolve_api_key, resolve_live_api_key, runtime_dir, runtime_dir_from, runtime_socket_path,
+    resolve_api_key, resolve_live_api_key, resolve_openai_api_key, runtime_dir, runtime_dir_from,
+    runtime_socket_path,
     scratch_dir, server_token_path, set_env_file_key_at, state_dir, user_core_path,
     writable_temp_dir,
 };
