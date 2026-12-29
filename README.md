@@ -26,7 +26,19 @@
 
 Vayu controls Linux, Windows, and Android screens from one Rust binary and daemon, paired with a shared [Rune](https://github.com/anomalyco/rune) UI on desktop (`vayu-ui`) and Android (`dev.vayu.bubble`). It captures screens, grounds UI elements via accessibility trees and OCR, drives mouse/keyboard input, runs coding agent swarms in Git worktrees, routes live agent approvals to the chat dock and floating HUD, and hosts offline voice or Gemini Live WebSocket sessions.
 
-CLI output defaults to compact TOON text (pass `--json` for JSON). Measured idle memory on Linux `x86_64`: ~10 MB RSS for `vayu` daemon and ~41 MB RSS for `vayu-ui`.
+CLI output defaults to compact TOON text (pass `--json` for JSON).
+
+## Quick start
+
+After [installing Vayu](#install), check readiness, inspect the current screen, and ask an installed coding agent a question:
+
+```bash
+vayu status
+vayu observe --ascii --limit 40
+vayu ask "Summarize this repository" --agent codex
+```
+
+See the [task guide map](#documentation) for platform setup, approvals, voice, swarms, and reference material.
 
 ## Install
 
@@ -142,17 +154,27 @@ cd site && npm ci && npm run build
 
 ## Security
 
-Desktop RPC uses `$XDG_RUNTIME_DIR/vayu.sock` (`0600`). TCP access (`--tcp 127.0.0.1:7878`) requires bearer auth (`VAYU_DAEMON_TOKEN` or `[daemon].auth_token`) and rejects desktop window/input calls with `forbidden_tcp`.
+The local Unix socket is permission-restricted (`0600` on Unix). TCP requests are authenticated and expose only the remote-safe RPC method set; desktop window and raw input methods are rejected. Requests require a bearer token, except `pair_exchange`, which requires a short-lived, single-use pairing code. Keep both credentials private and bind only to interfaces you intend to expose.
 
-Live `run_command` auto-runs only vetted read-only commands without shell expansion and blocks traversal and credential paths. Artifacts run actions only via parameterized `argv[]`.
+Live `run_command` auto-runs only vetted read-only commands without shell expansion and checks file reads against credential paths. Artifacts launch actions using parameterized `argv[]`.
+
+Read the [security reporting policy](SECURITY.md) and [privacy/data-flow notes](PRIVACY.md) before enabling cloud voice or live vision providers.
 
 ## Documentation
 
+- [Quick start](#quick-start): first readiness, screen, and agent commands.
+- [Android & Termux](site/src/content/docs/guides/android-termux.mdx): APK, bridge, Self-ADB, and permissions.
+- [Desktop app & HUD](site/src/content/docs/guides/desktop-app.mdx): Rune UI and overlay.
+- [Agents & live permissions](site/src/content/docs/guides/agents-permissions.mdx): approvals and saved rules.
+- [Voice & Live Reflex](site/src/content/docs/guides/voice-live.mdx): local speech, Sarvam, and Gemini Live data flows.
+- [Swarm & Dots](site/src/content/docs/guides/swarm-dots.mdx): isolated worker worktrees and memory.
+- [CLI reference](site/src/content/docs/reference/cli.mdx) · [Configuration](site/src/content/docs/reference/config.mdx) · [RPC](site/src/content/docs/reference/rpc.mdx)
 - [Architecture](docs/architecture.md)
 - [Platform support matrix](docs/platforms.md)
 - [Perception & coordinates](docs/perception-and-coordinates.md)
 - [Building artifacts](docs/artifacts.md)
 - [Agent bridge gap analysis](docs/agent-bridge.md)
+- [Security policy](SECURITY.md) · [Privacy and data flows](PRIVACY.md)
 - Companion agent skills: [SKILL.md](SKILL.md), [.agents/vayu-linux](.agents/vayu-linux/SKILL.md), [.agents/vayu-windows](.agents/vayu-windows/SKILL.md), [.agents/vayu-android](.agents/vayu-android/SKILL.md)
 
 ## Credits

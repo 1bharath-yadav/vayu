@@ -29,12 +29,14 @@ vayu daemon status
 
 On Linux with systemd, `vayu-bin` and `.deb` packages install `/usr/lib/systemd/user/vayu.service`. Use `systemctl --user status vayu.service` to check it.
 
-To connect a phone or remote client over TCP, start the daemon with `--tcp` and generate a single-use 6-digit pairing code:
+To connect a phone or remote client over TCP, start the daemon with `--tcp`. Startup creates and saves a private bearer token when one is not configured. Then run the remote pairing command from the client setup flow:
 
 ```bash
 vayu daemon start --tcp 127.0.0.1:7878
 vayu pair --remote
 ```
+
+TCP requests require the bearer token and are limited to remote-safe RPC methods. Keep the token private and do not bind the daemon to a public interface.
 
 ## 3. Observe the screen and click by text
 

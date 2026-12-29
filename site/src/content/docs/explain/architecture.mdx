@@ -12,7 +12,7 @@ Every tracked backend file sits at most three levels below the repo root (`crate
 | Path | Responsibility |
 | --- | --- |
 | `core/` | Config (`~/.config/vayu/config.toml`), TOON/JSON output, safety policy, voice FSM, RPC protocol, cursor geometry, secret scrubbing. |
-| `platform/` | Adapters for Linux (Hyprland IPC, Wayland, X11), Windows (`windows-sys`), and Android (ADB, Shizuku `rish`, `su`). |
+| `platform/` | Adapters for Linux (Hyprland IPC, Wayland, X11), Windows (`windows-sys`, GDI `BitBlt` capture), and Android (ADB, Shizuku `rish`, `su`). |
 | `perception/` | FNV-1a tile diffing, dHash, `A1..H8` ASCII layout maps, `0..1000` coordinate grid overlay, OCR/VLM adapters, AX fusion. |
 | `voice/` | `sherpa-onnx`, Ollama audio, Sarvam REST via `curl`, Unicode/Indic TTS text filtering. |
 | `live/` | Gemini Live WebSocket client behind `--features live-ws` (excluded from default workspace). |

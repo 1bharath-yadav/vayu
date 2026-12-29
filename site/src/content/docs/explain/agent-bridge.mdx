@@ -8,7 +8,7 @@ Vayu connects directly to coding agent CLIs over native stdio pipes (`codex app-
 ## Why native stdio over an external server
 
 - Zero extra Node/TS bridge process running alongside the Rust daemon.
-- Single auth boundary across Unix socket and TCP RPC (OpenCode-style bearer token).
+- Local Unix socket access follows OS file permissions; TCP RPC requires a bearer token and exposes only the remote-safe RPC method set.
 - Process-group cleanup (`kill(-pid, 9)`) and background `stderr` draining live once in `cli/agent_stream.rs`.
 - Reconnect replay uses the daemon's `event_ring` + `resume_from_seq`.
 

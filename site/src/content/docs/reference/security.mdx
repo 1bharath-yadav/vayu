@@ -1,0 +1,14 @@
+---
+title: Security and reporting
+description: Daemon access controls, credential handling, and private vulnerability reporting.
+---
+
+## Daemon boundaries
+
+Local Unix socket access is protected by operating-system file permissions on supported systems. TCP daemon RPC requires a bearer token on every request and permits only the remote-safe method set. Desktop window management and raw input methods are rejected over TCP. Android Fast AX and audio use a local abstract Unix socket whose server checks that the peer UID belongs to the `com.termux` package.
+
+Keep daemon tokens and provider credentials private. Review the [RPC reference](/vayu/reference/rpc/) before binding TCP to an interface reachable by other devices.
+
+## Report a vulnerability privately
+
+Do not open a public issue for an unpatched vulnerability. Use GitHub's private vulnerability reporting for this repository and include the affected version or commit, platform, impact, and a minimal reproduction. Redact keys, tokens, screenshots, recordings, and personal data. See the repository's [security policy](https://github.com/1bharath-yadav/vayu/blob/main/SECURITY.md) for scope and disclosure guidance.
