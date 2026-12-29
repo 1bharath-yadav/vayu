@@ -9,7 +9,7 @@ Cut a release in one step either from **GitHub → Actions → Release → Run w
 ./ops/vayu-release.sh patch   # or minor, major, or 0.6.0
 ```
 
-`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target with `--features live-ws`, publishes artifacts + `SHA256SUMS.txt` + `B2SUMS.txt`, pushes `vayu-bin` to AUR via `.github/workflows/aur.yml`, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
+`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target with `--features live-ws`, publishes artifacts + `SHA256SUMS.txt` + `B2SUMS.txt`, attaches `PKGBUILD`, `vayu-bin.install`, and `.SRCINFO` to the GitHub Release, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
 
 ## Release assets (`v0.5.10`)
 
@@ -22,6 +22,7 @@ Cut a release in one step either from **GitHub → Actions → Release → Run w
 | `vayu-0.5.10-aarch64-linux-android.tar.gz` | Termux bionic `arm64` | Standalone `vayu` CLI/daemon (API 26, no `glibc-runner`) |
 | `vayu-0.5.10-x86_64-pc-windows-msvc.zip` | Windows `x86_64` | `vayu.exe` CLI/daemon |
 | `vayu-0.5.10-android.apk` | Android `arm64-v8a` | Zero-Gradle Rune APK (`dev.vayu.bubble`, `< 15 MiB` gate) |
+| `PKGBUILD`, `vayu-bin.install`, `.SRCINFO` | Arch Linux | Updated Arch package metadata (`makepkg -si`) |
 | `SHA256SUMS.txt`, `B2SUMS.txt` | All | Checksums for all release assets |
 
 ## CI checks (`.github/workflows/ci.yml`)
@@ -43,7 +44,7 @@ Every push and PR to `main` runs three jobs:
 
 `vayu-bin.install` enables and restarts `vayu.service` on install/upgrade and disables it on removal when a user D-Bus socket is available.
 
-`.github/workflows/aur.yml` pushes `PKGBUILD`, `vayu-bin.install`, and a freshly generated `.SRCINFO` to `ssh://aur@aur.archlinux.org/vayu-bin.git` (`master`) inside `archlinux:base-devel` using a pinned `aur.archlinux.org` ed25519 host key. Required GitHub Actions secrets: `AUR_SSH_PRIVATE_KEY`, `AUR_USERNAME`, and `AUR_EMAIL`.
+Direct AUR publishing (`.github/workflows/aur.yml`) is opt-in and gated behind the repository variable `AUR_PUBLISH_ENABLED=true` while new AUR account registration is closed. When enabled, it pushes `PKGBUILD`, `vayu-bin.install`, and `.SRCINFO` to `ssh://aur@aur.archlinux.org/vayu-bin.git` (`master`) inside `archlinux:base-devel` using a pinned `aur.archlinux.org` ed25519 host key and the secrets `AUR_SSH_PRIVATE_KEY`, `AUR_USERNAME`, and `AUR_EMAIL`.
 
 ## GitHub Pages docs (`.github/workflows/docs.yml`)
 
