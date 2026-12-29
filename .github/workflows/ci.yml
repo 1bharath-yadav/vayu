@@ -42,10 +42,14 @@ jobs:
           ' ops/models.json > /dev/null
       - name: Run workspace unit tests
         run: cargo test --workspace
+      - name: Test standalone live crate
+        run: cargo test --manifest-path live/Cargo.toml
       - name: Install ALSA dev headers for live-ws (cpal)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+      - name: Test vayu-cli with live-ws enabled
+        run: cargo test -p vayu-cli --features live-ws
       - name: Check vayu-cli with live-ws enabled
         run: cargo check -p vayu-cli --features live-ws
       - name: Verify SKILL.md stays in sync with CLI
@@ -70,6 +74,28 @@ jobs:
             libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev
       - name: Check vayu-ui
         run: cargo check --manifest-path ui/Cargo.toml
+      - name: Test vayu-ui
+        run: cargo test --manifest-path ui/Cargo.toml
+
+  android-cli:
+    name: Android CLI cross-check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-34 ndk;27.2.12479018"
+      - name: Check CLI for Android ARM64
+        run: |
+          NDK_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
+          cargo check --all-targets -p vayu-cli --target aarch64-linux-android
 
   android-apk:
     name: Android APK build check (Rune, zero-Gradle)
