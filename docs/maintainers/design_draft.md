@@ -262,35 +262,35 @@ Consolidate overlay capture suppression so `Commands::Observe` and `cli/live_run
 
 ### Target Files to Create/Modify
 
-#### 1. [`core/protocol.rs`](core/protocol.rs) & [`core/lib.rs`](core/lib.rs) (Modify)
+#### 1. [`core/protocol.rs`](../../core/protocol.rs) & [`core/lib.rs`](../../core/lib.rs) (Modify)
 * **Scope:** Core frame contract shared across `platform`, `perception`, and `cli`.
 * **Changes:** Add `PixelFormat { Rgb8, Rgba8 }` (`bytes_per_pixel()`) and `CapturedFrame { format, pixels, physical_size, logical_size, origin, scale_factor }` with `width()`, `height()`, `expected_len()`, and `crop_region(x, y, w, h) -> Result<CapturedFrame>`. Keep `FrameRgba` removed in favor of `CapturedFrame` (or alias only if external tests need it; internal grep shows zero external callers). Re-export `CapturedFrame` and `PixelFormat` from `core/lib.rs`. Add unit tests for `crop_region()` bounds clamping, `origin` offset, `logical_size` scaling, and `Rgb8` vs `Rgba8` length checks.
 
-#### 2. [`platform/Cargo.toml`](platform/Cargo.toml) (Modify)
+#### 2. [`platform/Cargo.toml`](../../platform/Cargo.toml) (Modify)
 * **Scope:** Windows HiDPI feature flag.
 * **Changes:** Add `"Win32_UI_HiDpi"` to `windows-sys` `0.61` features (verified present in `windows-sys-0.61/Cargo.toml`).
 
-#### 3. [`platform/lib.rs`](platform/lib.rs) (Modify)
+#### 3. [`platform/lib.rs`](../../platform/lib.rs) (Modify)
 * **Scope:** `PlatformBackend` trait contract and `MockBackend` / `UnsupportedBackend`.
 * **Changes:** Update `capture_frame(&self, target: CaptureTarget) -> Result<CapturedFrame>` and add optional `fn capture_transport(&self) -> Option<&'static str> { None }`. Update `MockBackend` to return a `CapturedFrame` with explicit `Rgba8`, `logical_size`, `origin: (0, 0)`, `scale_factor: 1.0`.
 
-#### 4. [`platform/hyprland.rs`](platform/hyprland.rs) (Modify)
+#### 4. [`platform/hyprland.rs`](../../platform/hyprland.rs) (Modify)
 * **Scope:** Hyprland monitor metadata, DPI scaling, and rotation handling.
 * **Changes:** Extend `HyprMonitor` with `name`, `x`, `y`, and `transform` (default `0`). Add `HyprMonitorInfo` and `parse_focused_monitor_info(raw) -> Result<Option<HyprMonitorInfo>>` computing logical size by dividing physical dimensions by `scale.max(0.1)` and swapping `(logical_w, logical_h)` when `transform % 2 == 1` (`90°`/`270°`). Update `parse_focused_monitor_json()` to return logical `(w, h, scale)` from the same helper. Add unit tests for `scale = 1.25` (`1920x1080 → 1536x864`), `transform = 1` rotation swap, and multi-monitor focused selection.
 
-#### 5. [`platform/linux.rs`](platform/linux.rs) (Modify)
+#### 5. [`platform/linux.rs`](../../platform/linux.rs) (Modify)
 * **Scope:** Focused-monitor `grim -t ppm` raw RGB capture with PNG fallback.
 * **Changes:** Add `GrimFormat { Ppm, Png }`, update `build_grim_args(output: Option<&str>, region: Option<(i32, i32, u32, u32)>, format: GrimFormat)` to pass `-o <focused_output>` when capturing full screen, and add pure-Rust `parse_ppm_p6(bytes, logical_size, origin, scale) -> Result<CapturedFrame>` (skipping comments, requiring `maxval == 255`, exact `w*h*3` length). Fall back to `grim -l 0` PNG (`Rgba8`) if `-t ppm` fails. Populate `origin`, `logical_size`, and `scale_factor` from `hyprland::parse_focused_monitor_info()`. Update `capture_method()` to return `"grim-ppm"` / `"grim-png"` / `"scrot"`. Add unit tests for `parse_ppm_p6()` (including `#` comment lines, bad magic, truncated buffer) and `build_grim_args()`.
 
-#### 6. [`platform/android.rs`](platform/android.rs) (Modify)
+#### 6. [`platform/android.rs`](../../platform/android.rs) (Modify)
 * **Scope:** Guarded raw `screencap`, `Region`/`Window` cropping, and transport split.
 * **Changes:** Add `parse_raw_screencap(bytes) -> Result<(u32, u32, Vec<u8>)>` verifying `format == 1` (`RGBA_8888`) and `header_len ∈ {12, 16}` (falling back to `screencap -p` otherwise). Wire the existing `crop_frame()` helper (line 391, currently unused) into `capture_frame()` for `CaptureTarget::Region` and `CaptureTarget::Window` (resolving window bounds via `list_windows()`). Update `capture_method()` to report `"screencap-raw"` / `"screencap-png"` / `"unavailable"` and implement `capture_transport()` returning `Some("self-adb" | "shizuku-rish" | "root-su" | "direct-sh")`. Add unit tests for 12-byte header, 16-byte header, wrong pixel format, truncated payload, and `Region` cropping.
 
-#### 7. [`platform/windows.rs`](platform/windows.rs) (Modify)
+#### 7. [`platform/windows.rs`](../../platform/windows.rs) (Modify)
 * **Scope:** Per-monitor DPI awareness and active monitor bounds.
 * **Changes:** Initialize `SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` once via `std::sync::Once`. Use `MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST)` + `GetMonitorInfoW` (+ `GetDpiForMonitor` or `GetDpiForWindow` / `96.0`) to populate `CapturedFrame` `physical_size`, `logical_size`, `origin`, and `scale_factor` (`Rgba8`), falling back to `GetSystemMetrics`. Keep PowerShell UIA unchanged for this pass.
 
-#### 8. [`perception/diff.rs`](perception/diff.rs), [`perception/live_frame.rs`](perception/live_frame.rs), [`perception/ocr.rs`](perception/ocr.rs), [`perception/adapters.rs`](perception/adapters.rs), [`perception/lib.rs`](perception/lib.rs) (Modify)
+#### 8. [`perception/diff.rs`](../../perception/diff.rs), [`perception/live_frame.rs`](../../perception/live_frame.rs), [`perception/ocr.rs`](../../perception/ocr.rs), [`perception/adapters.rs`](../../perception/adapters.rs), [`perception/lib.rs`](../../perception/lib.rs) (Modify)
 * **Scope:** Stride-aware `Rgb8` / `Rgba8` diffing, PNG encoding, resizing, JPEG encoding, and stale comment cleanup.
 * **Changes:**
   * `diff.rs`: Update `tile_hashes()`, `compute_dhash()`, and `encode_png()` to accept `&CapturedFrame` using `frame.format.bytes_per_pixel()` (`3` for `Rgb8`, `4` for `Rgba8`). Update `decode_png()` to return `CapturedFrame` (`Rgba8`). Add `Rgb8` parity tests alongside existing `Rgba8` tests.
@@ -298,15 +298,15 @@ Consolidate overlay capture suppression so `Commands::Observe` and `cli/live_run
   * `ocr.rs`: Remove stale `oa` OpenVINO/OmniParser bridge reference on line 2.
   * `adapters.rs`: Replace `FrameRgba` mention on line 149 with `CapturedFrame`.
 
-#### 9. [`cli/capture.rs`](cli/capture.rs) (Create)
+#### 9. [`cli/capture.rs`](../../cli/capture.rs) (Create)
 * **Scope:** Single `CaptureCoordinator` shared by `Commands::Observe` and `cli/live_runner.rs`.
 * **Changes:** Implement `capture_with_daemon_state(state, target) -> Result<CapturedFrame>` (in-process `with_overlay_suspended()` on Linux, direct otherwise) and `capture_from_cli(backend, target, auth_token) -> Result<CapturedFrame>` (Linux checks `vayu.sock`, sends `suspend_overlay`, captures, unconditionally sends `resume_overlay` via a `Drop` guard when `suspended == true`; falls back to direct capture when daemon is offline). Include a small unit test for the `Drop` guard / offline fallback.
 
-#### 10. [`cli/main.rs`](cli/main.rs) & [`cli/live_runner.rs`](cli/live_runner.rs) (Modify)
+#### 10. [`cli/main.rs`](../../cli/main.rs) & [`cli/live_runner.rs`](../../cli/live_runner.rs) (Modify)
 * **Scope:** Route both perception tracks through `CaptureCoordinator` and expose additive `observe` metadata.
 * **Changes:** Register `mod capture;` in `cli/main.rs`. Update `Commands::Observe` to call `capture::capture_from_cli()` and emit `logical_width`, `logical_height`, `origin`, `scale_factor`, and optional `capture_transport` in JSON/TOON output (keeping `width`, `height`, `bytes`, `capture_method` intact). Update `cli/live_runner.rs::capture_live_frame()` to call `capture::capture_with_daemon_state()` and pass `&CapturedFrame` into `encoder.encode_if_dirty(&frame, force)`.
 
-#### 11. [`.agents/vayu-linux/SKILL.md`](.agents/vayu-linux/SKILL.md) & [`docs/platforms.md`](docs/platforms.md) (Modify)
+#### 11. [`.agents/vayu-linux/SKILL.md`](../../.agents/vayu-linux/SKILL.md) & [`docs/platforms.md`](../platforms.md) (Modify)
 * **Scope:** Document updated `grim -t ppm -o <focused_output>`, `CapturedFrame`, and `capture_method` vs `capture_transport` semantics after tests pass.
 
 ### Verification Plan
