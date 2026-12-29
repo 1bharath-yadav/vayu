@@ -8,6 +8,8 @@ use vayu_core::{EventEnvelope, HudEvent, NodeRegistration};
 
 use crate::sessions::now_ms;
 
+const MAX_CONFIRM_TICKETS: usize = 1024;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ConnectedNode {
     pub node_id: String,
@@ -38,7 +40,6 @@ pub struct ConfirmTicket {
     pub expires_at_ms: u64,
     pub tool: Option<String>,
     pub target: Option<String>,
-    pub resolved: Option<(bool, String, String)>, // (approved, decision, resolved_by_device)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub struct GraceEntry {
 
 pub struct DaemonBroker {
     next_seq: u64,
+    next_confirm_id: u64,
     ring_cap: usize,
     ring: VecDeque<EventEnvelope>,
     nodes: HashMap<String, ConnectedNode>,
@@ -77,6 +79,7 @@ impl DaemonBroker {
     pub fn new(ring_cap: usize) -> Self {
         Self {
             next_seq: 0,
+            next_confirm_id: 0,
             ring_cap: ring_cap.max(32),
             ring: VecDeque::new(),
             nodes: HashMap::new(),
@@ -155,17 +158,33 @@ impl DaemonBroker {
         target: Option<String>,
     ) -> ConfirmTicket {
         let now = now_ms();
-        let confirm_id = format!("cfm_{now}_{}", self.next_seq.saturating_add(1));
+        self.prune_confirms(now);
+        self.next_confirm_id = self.next_confirm_id.saturating_add(1);
+        let confirm_id = format!("cfm_{now}_{}", self.next_confirm_id);
         let ticket = ConfirmTicket {
             confirm_id: confirm_id.clone(),
             req_id: req_id.to_string(),
             expires_at_ms: now + ttl_sec.max(5) * 1000,
             tool,
             target,
-            resolved: None,
         };
+        // A caller that never resolves a prompt must not grow this map forever.
+        // Keep the nearest-expiring ticket set when the defensive cap is reached.
+        if self.confirms.len() >= MAX_CONFIRM_TICKETS {
+            if let Some(oldest) = self.confirms
+                .iter()
+                .min_by_key(|(_, t)| t.expires_at_ms)
+                .map(|(id, _)| id.clone())
+            {
+                self.confirms.remove(&oldest);
+            }
+        }
         self.confirms.insert(confirm_id, ticket.clone());
         ticket
+    }
+
+    fn prune_confirms(&mut self, now: u64) {
+        self.confirms.retain(|_, ticket| ticket.expires_at_ms > now);
     }
 
     /// Atomic first-writer-wins resolution keyed by `confirm_id` or legacy `req_id`.
@@ -196,18 +215,8 @@ impl DaemonBroker {
         };
         let Some(k) = key else { return ConfirmOutcome::NotFound; };
         let Some(ticket) = self.confirms.get_mut(&k) else { return ConfirmOutcome::NotFound; };
-        if let Some((prev_ok, prev_dec, prev_dev)) = &ticket.resolved {
-            return ConfirmOutcome::Resolved {
-                approved: *prev_ok,
-                decision: prev_dec.clone(),
-                resolved_by_device: prev_dev.clone(),
-                already_resolved: true,
-                tool: ticket.tool.clone(),
-                target: ticket.target.clone(),
-            };
-        }
         if now >= ticket.expires_at_ms {
-            ticket.resolved = Some((false, "deny".into(), "timeout".into()));
+            self.confirms.remove(&k);
             return ConfirmOutcome::Expired;
         }
         let dev = if device.trim().is_empty() { "unknown" } else { device.trim() };
@@ -216,15 +225,18 @@ impl DaemonBroker {
         } else {
             decision.trim()
         };
-        ticket.resolved = Some((approved, dec.to_string(), dev.to_string()));
-        ConfirmOutcome::Resolved {
+        let outcome = ConfirmOutcome::Resolved {
             approved,
             decision: dec.to_string(),
             resolved_by_device: dev.to_string(),
             already_resolved: false,
             tool: ticket.tool.clone(),
             target: ticket.target.clone(),
-        }
+        };
+        // Resolved prompts no longer need to remain in the broker. In particular,
+        // completed and timed-out tickets used to accumulate for the daemon lifetime.
+        self.confirms.remove(&k);
+        outcome
     }
 
     pub fn register_grace(&mut self, job_id: &str, target: &str, grace_ms: u64) -> GraceEntry {
@@ -278,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_broker_enforces_first_writer_wins_and_expiry() {
+    fn confirm_broker_removes_resolved_and_expired_tickets() {
         let mut b = DaemonBroker::new(32);
         let t = b.open_confirm("r1", 60);
         let first = b.resolve_confirm(&t.confirm_id, true, "android", t.expires_at_ms - 10);
@@ -293,23 +305,44 @@ mod tests {
                 target: None,
             }
         );
-        let second = b.resolve_confirm(&t.confirm_id, false, "desktop", t.expires_at_ms - 5);
+        assert_eq!(b.confirms.len(), 0);
         assert_eq!(
-            second,
-            ConfirmOutcome::Resolved {
-                approved: true,
-                decision: "allow_once".into(),
-                resolved_by_device: "android".into(),
-                already_resolved: true,
-                tool: None,
-                target: None,
-            }
+            b.resolve_confirm(&t.confirm_id, false, "desktop", t.expires_at_ms - 5),
+            ConfirmOutcome::NotFound
         );
         let t2 = b.open_confirm("r2", 10);
         assert_eq!(
             b.resolve_confirm(&t2.confirm_id, true, "desktop", t2.expires_at_ms + 1),
             ConfirmOutcome::Expired
         );
+        assert_eq!(b.confirms.len(), 0);
+    }
+
+    #[test]
+    fn confirm_broker_prunes_expired_tickets_and_enforces_capacity() {
+        let mut b = DaemonBroker::new(32);
+        let first_id = b.open_confirm("unique-1", 60).confirm_id;
+        let second_id = b.open_confirm("unique-2", 60).confirm_id;
+        assert_ne!(first_id, second_id);
+
+        b.confirms.insert(
+            "expired".into(),
+            ConfirmTicket {
+                confirm_id: "expired".into(),
+                req_id: "old".into(),
+                expires_at_ms: 1,
+                tool: None,
+                target: None,
+            },
+        );
+        let ticket = b.open_confirm("new", 60);
+        assert!(!b.confirms.contains_key("expired"));
+        assert!(b.confirms.contains_key(&ticket.confirm_id));
+
+        for i in 0..=MAX_CONFIRM_TICKETS {
+            b.open_confirm(&format!("bounded-{i}"), 300);
+        }
+        assert!(b.confirms.len() <= MAX_CONFIRM_TICKETS);
     }
 
     #[test]

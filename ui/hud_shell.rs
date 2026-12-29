@@ -398,7 +398,7 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
                 })
                 .child(text("Deny").color(rune::Color::WHITE)),
         );
-        col()
+        let mut card = col()
             .max_w(380.0)
             .gap(6.0)
             .padding(10.0)
@@ -406,8 +406,21 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
             .fill(hud::SURFACE_GLASS)
             .border(1.2, hud::ACCENT.alpha(0.75))
             .child(text(c.summary.clone()).color(hud::TEXT).wrap())
-            .child(text(c.reason.clone()).color(hud::MUTED).wrap())
-            .child(btns)
+            .child(text(c.reason.clone()).color(hud::MUTED).wrap());
+        if !is_question {
+            let (tool, target, target_missing) = confirmation_operation_details(
+                c.tool.as_deref(),
+                c.target.as_deref(),
+            );
+            let target_color = if target_missing { hud::RED } else { hud::TEXT };
+            card = card.child(
+                col()
+                    .gap(2.0)
+                    .child(text(tool).color(hud::TEXT).wrap())
+                    .child(text(target).color(target_color).wrap()),
+            );
+        }
+        card.child(btns)
     });
     let has_confirm = confirm_card.is_some();
     let has_pill = pill.is_some() || has_confirm;
@@ -492,6 +505,39 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
         stack = stack.child(el().grow(1.0));
     }
     stack
+}
+
+fn confirmation_operation_details(tool: Option<&str>, target: Option<&str>) -> (String, String, bool) {
+    let tool = tool.filter(|v| !v.trim().is_empty()).unwrap_or("Tool not provided");
+    let target_missing = target.is_none_or(|v| v.trim().is_empty());
+    let target = target.filter(|v| !v.trim().is_empty()).unwrap_or("Target not provided");
+    (
+        format!("Tool: {tool}"),
+        format!("Target: {target}"),
+        target_missing,
+    )
+}
+
+#[cfg(test)]
+mod confirm_details_tests {
+    use super::confirmation_operation_details;
+
+    #[test]
+    fn missing_operation_target_is_explicit() {
+        let (tool, target, missing) = confirmation_operation_details(Some("click"), None);
+        assert_eq!(tool, "Tool: click");
+        assert_eq!(target, "Target: Target not provided");
+        assert!(missing);
+    }
+
+    #[test]
+    fn complete_operation_details_are_preserved() {
+        let (tool, target, missing) =
+            confirmation_operation_details(Some("type"), Some("Editor: Search field"));
+        assert_eq!(tool, "Tool: type");
+        assert_eq!(target, "Target: Editor: Search field");
+        assert!(!missing);
+    }
 }
 
 pub fn hud_poll(state: &mut HudState, t: f64, tx: &mut Tx) -> bool {
