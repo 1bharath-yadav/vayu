@@ -25,8 +25,53 @@ fn socket_path() -> PathBuf {
 }
 
 #[cfg(all(unix, not(target_os = "android")))]
+fn read_config_auth_token(raw: &str) -> String {
+    let mut in_daemon = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_daemon = trimmed == "[daemon]";
+            continue;
+        }
+        if in_daemon
+            && let Some((k, v)) = trimmed.split_once('=')
+            && k.trim() == "auth_token"
+        {
+            return v.trim().trim_matches('"').trim_matches('\'').trim().to_string();
+        }
+    }
+    String::new()
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn resolve_hud_token() -> String {
+    let ui_tok = models::UiPrefs::load().token.trim().to_string();
+    if !ui_tok.is_empty() {
+        return ui_tok;
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let cfg_path = PathBuf::from(home).join(".config/vayu/config.toml");
+        if let Ok(raw) = std::fs::read_to_string(cfg_path) {
+            return read_config_auth_token(&raw);
+        }
+    }
+    String::new()
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+fn build_subscribe_payload(token: &str) -> Vec<u8> {
+    let mut req = serde_json::json!({ "id": "ui", "method": "subscribe", "params": {} });
+    if !token.trim().is_empty() {
+        req["token"] = serde_json::Value::String(token.trim().to_string());
+    }
+    let mut bytes = serde_json::to_vec(&req).unwrap_or_default();
+    bytes.push(b'\n');
+    bytes
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
 pub(super) fn send_daemon_fire_and_forget(method: &'static str, params: serde_json::Value, delay_ms: u64) {
-    let tok = models::UiPrefs::load().token;
+    let tok = resolve_hud_token();
     std::thread::spawn(move || {
         use std::os::unix::net::UnixStream;
         if delay_ms > 0 {
@@ -61,8 +106,9 @@ pub(super) fn spawn_hud_listener(
 ) {
     use std::os::unix::net::UnixStream;
     std::thread::spawn(move || loop {
+        let sub_payload = build_subscribe_payload(&resolve_hud_token());
         if let Ok(mut stream) = UnixStream::connect(socket_path())
-            && stream.write_all(b"{\"id\":\"ui\",\"method\":\"subscribe\",\"params\":{}}\n").is_ok()
+            && stream.write_all(&sub_payload).is_ok()
         {
             let _ = stream.flush();
             for line in BufReader::new(stream).lines().map_while(|r| r.ok()) {
@@ -285,6 +331,28 @@ enum IncomingEvent {
     },
     #[serde(other)]
     Other,
+}
+
+#[cfg(all(test, unix, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscribe_payload_includes_bearer_token_and_reads_config_toml() {
+        let with_tok: serde_json::Value =
+            serde_json::from_slice(&build_subscribe_payload("abc123")).unwrap();
+        assert_eq!(with_tok["method"], "subscribe");
+        assert_eq!(with_tok["token"], "abc123");
+
+        let without_tok: serde_json::Value =
+            serde_json::from_slice(&build_subscribe_payload("   ")).unwrap();
+        assert!(without_tok.get("token").is_none());
+
+        let parsed = read_config_auth_token(
+            "[live]\nprovider = \"gemini\"\n[daemon]\nauth_token = \"tok_xyz\"\n",
+        );
+        assert_eq!(parsed, "tok_xyz");
+    }
 }
 
 
