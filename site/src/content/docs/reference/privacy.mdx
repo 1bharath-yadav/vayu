@@ -1,0 +1,18 @@
+---
+title: Privacy and data flows
+description: Where screen, command, audio, and credential data go in Vayu.
+---
+
+Vayu is a local automation tool, but enabled providers and integrations can send data outside the device.
+
+## Screen and accessibility
+
+`observe` may capture an image, read accessibility labels, or run local OCR/perception adapters. `--save` writes an image to the path you choose. Android Fast AX sends the active window's accessibility tree to the local Termux process over a UID-checked abstract Unix socket. Session history and active observations may be retained locally to support interaction.
+
+## Commands, agents, and voice
+
+Commands run locally under Vayu's safety and confirmation policy. Prompts and selected screen context go to the coding agent you select. Local speech adapters process audio on-device; remote providers such as Sarvam or Gemini Live receive the audio or text needed for the feature you use. Provider credentials are kept in local configuration/secret storage.
+
+## Retention and deletion
+
+Session history, swarm metadata, jobs, saved screenshots, logs, and credentials may remain in local state/configuration directories or the output paths you selected until removed. Deleting local data does not remove data already sent to a third-party provider. Use that provider's account controls for its retention. Read the full repository [privacy policy](https://github.com/1bharath-yadav/vayu/blob/main/PRIVACY.md) for data-flow details.

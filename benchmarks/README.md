@@ -1,5 +1,7 @@
 # Benchmarks
 
+These runs measure Vayu commands on a specific device and configuration. They are not apples-to-apples performance rankings against other products: capture backends, models, hardware, and workloads differ. Compare only matching benchmark names and metadata, and inspect attempt/success counts as well as latency. Grounding accuracy is reported only when an explicit ground-truth input is supplied; timing data alone does not establish accuracy.
+
 Reproducible cross-platform performance benchmarks for `vayu`, mirroring the disciplined style of `omarchy-automation/benchmarks` using **pure Python stdlib** (runs identically on Linux, Windows, and Android/Termux with zero extra dependencies and keeps all files within the repo's `depth <= 3` rule).
 
 ## Tiers

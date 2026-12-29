@@ -5,12 +5,13 @@ description: Unix socket and TCP RPC methods, authentication, allowlists, and pr
 
 Desktop RPC listens on `$XDG_RUNTIME_DIR/vayu.sock` (`0600`) on Linux and `$TMPDIR/vayu.sock` on Termux.
 
-TCP RPC (`vayu daemon start --tcp 127.0.0.1:7878`) uses newline-delimited JSON with bearer authentication (`VAYU_DAEMON_TOKEN` or `[daemon].auth_token`). Calling `vayu pair --remote` prints a single-use 6-digit pairing code exchanged through `pair_exchange`.
+TCP RPC (`vayu daemon start --tcp 127.0.0.1:7878`) uses newline-delimited JSON and accepts only the remote-safe RPC method set. If no token is configured, daemon startup creates and stores a private token before binding. Calling `vayu pair --remote` prints a single-use 6-digit code for `pair_exchange`; that bootstrap request is authenticated by the code and rate limited. All other TCP requests require a bearer token.
 
 ## Security rules
 
+- Every TCP request is authenticated; `pair_exchange` uses a short-lived, single-use pairing code, and all other requests require a valid bearer token. There is no open TCP mode.
 - Window management and raw desktop input RPC calls reject TCP requests with `forbidden_tcp`.
-- `prompt` over TCP requires `--allow-prompt` or a valid bearer token.
+- `prompt` remains subject to the daemon's prompt policy in addition to bearer authentication.
 - `run_command` in Live Reflex sessions runs vetted read-only commands without shell expansion and blocks traversal and credential paths. Everything else prompts for confirmation.
 - Artifacts execute actions strictly via parameterized `argv[]` and validate `..` traversal.
 

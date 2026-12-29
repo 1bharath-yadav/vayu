@@ -1,14 +1,16 @@
-# Rune-Primary Android Migration & Thin Kotlin OS Bridge
+# Rune-Primary Android Migration & Thin Kotlin OS Bridge (design record)
 
 *   **Author:** 1bharath-yadav
-*   **Status:** Approved — Implementing Phase 1
+*   **Status:** Implemented; this file is retained as historical design rationale, not a live migration checklist.
 *   **Date:** 2026-12-27
 
 --------------------------------------------------------------------------------
 
+> **Current state:** The Android APK now uses the shared Rune UI from `ui/` with Kotlin services for Android framework integration. The implementation is in `mobile/`; build it with `bash mobile/build.sh --mode rune --abi arm64-v8a`. The phases and blockers below describe the original proposal and are not outstanding work items.
+
 ## Overview
 
-Vayu currently maintains two separate UI codebases for the same product: **11,597 lines of cross-platform Rust/Rune** in `ui/` and **16,009 lines of hand-written Kotlin UI, state, and RPC clients** in `mobile/src/dev/vayu/bubble/`. Every UI change (Dots, unified Agents/Swarm hub, OpenUI plugin, Markdown rendering, Swarm orbit bug fixes) has had to be written and debugged twice.
+At the time this proposal was written, Vayu maintained two separate UI codebases for the same product: **11,597 lines of cross-platform Rust/Rune** in `ui/` and **16,009 lines of hand-written Kotlin UI, state, and RPC clients** in `mobile/src/dev/vayu/bubble/`. The migration described here has since been implemented.
 
 Our pinned Rune checkout (`anomalyco/rune` rev `fe9b5cf`) ships a native Android host (`crates/rune/android/` + `crates/rune/src/platform/android/`) that renders Rune's GPU UI onto an Android `SurfaceView` via `ANativeWindow` and JNI. `cargo check --manifest-path ui/Cargo.toml --target aarch64-linux-android --offline` already passes with zero errors once `desktop-shell`, `dbus`, and `x11` are gated out.
 
@@ -18,7 +20,7 @@ This design migrates Vayu's Android app to **one Rune UI codebase (`ui/` compile
 
 1.  **Two divergent UI implementations:** Bugs fixed in one codebase recur in the other (e.g., Android's Swarm canvas mixing saved chat sessions while Rune showed only workers; Rune missing `project_capacity` and `+ Add dispatch rule` while Android had them).
 2.  **16,009 lines of redundant Kotlin:** Screens, navigation, JSON parsing, state management, Markdown/OpenUI renderers, and TCP RPC clients are duplicated in Kotlin even though Rune's Android host already provides rendering, IME text input, selection handles, clipboard, photo picker, share sheet, TalkBack, haptics, SAF document picking, and deep links.
-3.  **Unverified migration blockers on this host:**
+3.  **Migration blockers recorded at proposal time (historical):**
     *   **Free disk is critically low (`5.2 GB` free / 98% full on `/home`).** Installing the Android NDK (~2–3 GB unpacked) plus Rust `aarch64-linux-android` build artifacts (~1.5–2.5 GB) risks exhausting disk mid-build unless caches are cleaned first or an alternate build location is used.
     *   **Missing Android native toolchain:** No `ndk/` directory under `~/.local/share/android-sdk`, no `cargo-ndk`, and no `rune` CLI on `PATH` (only `aarch64-linux-android` `rust-std` is installed).
     *   **Desktop-only runtime assumptions in `ui/`:** `models.rs` reads `HOME`/`XDG_CONFIG_HOME`, `rpc.rs` and `hud_ipc.rs` assume `XDG_RUNTIME_DIR/vayu.sock`, `rpc.rs` calls Linux desktop file pickers/openers, and `main.rs` calls `rune::run_windows` instead of `rune::android_main!`.

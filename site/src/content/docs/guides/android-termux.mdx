@@ -7,7 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 Android combines two parts:
 
-1. **`dev.vayu.bubble` APK**: the Rune UI app (`libvayu_ui.so`), floating voice bubble, continuous `SpeechRecognizer` / `TextToSpeech` bridge, QR scanner, WebView artifact host, and in-process fast AccessibilityService (`127.0.0.1:7880`).
+1. **`dev.vayu.bubble` APK**: the Rune UI app (`libvayu_ui.so`), floating voice bubble, continuous `SpeechRecognizer` / `TextToSpeech` bridge, QR scanner, WebView artifact host, and in-process fast AccessibilityService. Its Fast AX and audio bridge uses an abstract local Unix socket and verifies that the peer UID belongs to the Termux package; it does not expose the bridge on TCP.
 2. **Termux bionic `vayu` CLI & daemon**: compiled directly for `aarch64-linux-android` API 26. No `glibc-runner` or `proot` needed.
 
 ## 1. Install Termux backend

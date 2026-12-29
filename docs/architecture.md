@@ -1,9 +1,11 @@
 # Vayu — Cross-Platform Desktop & Mobile Automation Architecture
 
+> **Status note (2026-12-29):** This document includes historical design rationale. For the current feature matrix, see [platforms.md](platforms.md); for security behavior, see the [RPC reference](../site/src/content/docs/reference/rpc.mdx) and [repository security policy](../SECURITY.md). Source code is authoritative where older design details below differ.
+
 *   **Status:** Approved (EGM design review findings applied)
 *   **License:** MIT
 *   **Primary Reference:** `~/projects/omarchy-automation` (unchanged, Omarchy-native)
-*   **Target Platforms:** Linux (Wayland + X11, optional Hyprland fast-path), Windows (Win32 + WGC), Android (floating bubble overlay tested on Waydroid `x86_64`, API 33)
+*   **Target Platforms:** Linux (Wayland + X11, optional Hyprland fast-path), Windows (Win32 + GDI `BitBlt` screen capture), Android (floating bubble overlay and Rune APK)
 
 ---
 
@@ -46,7 +48,7 @@
 | Duplicate `windows` (`0.61` vs `0.101`) / `ashpd` (`0.12` vs `0.14`) from `xcap` + `enigo` | Thin native adapters: `windows-sys` (`0.101`) on Windows, `ashpd` (`0.14`, `tokio`) + `grim`/`ydotool`/`wtype` or `zbus` on Linux. |
 | `aws-lc-rs` CMake/NASM build requirement in default HTTP crates | Zero C TLS crates: local Phonon TTS uses stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS REST/stream uses plain `curl` (no `ring`/`aws-lc-rs`/`mingw-w64-gcc` build dep). |
 | Hard-coded `omarchy-automation` paths & Python venv | XDG-standard `~/.config/vayu/config.toml` and `~/.local/share/vayu/` (with optional model lookup fallback to `~/.local/share/omarchy-automation/models/`). |
-| Separate `hud.sock` vs `omarchy-automation.sock` vs `voice.sock` fragmentation | Unified NDJSON RPC + pub/sub event bus over `$XDG_RUNTIME_DIR/vayu.sock` (`0600`). Optional TCP listener defaults to `127.0.0.1:7878` via `adb reverse tcp:7878 tcp:7878`, supports bearer token auth (`0600` file, constant-time verify), and restricts TCP strictly to an allowlisted bubble surface (`state`, `swarm`, `listen`, `stop`, `hide` — never desktop input injection). |
+| Separate `hud.sock` vs `omarchy-automation.sock` vs `voice.sock` fragmentation | Unified NDJSON RPC + pub/sub event bus over `$XDG_RUNTIME_DIR/vayu.sock` (`0600`). TCP requires a bearer token and restricts requests to the remote-safe method set; desktop window and raw input RPCs are unavailable over TCP. |
 
 ---
 
@@ -68,7 +70,7 @@ pub trait PlatformBackend: Send + Sync {
 }
 ```
 - **Linux (`platform/linux.rs` + `platform/hyprland.rs`):** Auto-detects `HYPRLAND_INSTANCE_SIGNATURE` → fast-path `UnixStream` IPC (`j/clients`, `dispatch focuswindow`, `dispatch workspace`, `grim` / `ydotool` / `wtype`); falls back cleanly to generic Wayland/X11 (`ashpd` / `wtype` / `xdotool` / `scrot`) and reports clear structured errors when tools are unavailable.
-- **Windows (`platform/windows.rs`):** Uses `windows-sys` (`0.101`) under `[target.'cfg(target_os = "windows")'.dependencies]` (`EnumWindows`, `SetForegroundWindow`, `SendInput`, `BitBlt` screen capture) behind `#[cfg(target_os = "windows")]`, while Linux-only deps live under `[target.'cfg(target_os = "linux")'.dependencies]` — passes `cargo check --target x86_64-pc-windows-gnu` cleanly on Linux without `windows 0.61` duplication.
+- **Windows (`platform/windows.rs`):** Uses `windows-sys` (`0.101`) for window enumeration, foregrounding, input, and GDI `BitBlt` screen capture behind `#[cfg(target_os = "windows")]`.
 - **Android (`platform/android.rs`):** Native Termux adapter routing capture/input through Termux Self-ADB (`127.0.0.1:5555`), Shizuku (`rish`), or `su -c` with zero `MediaProjection` permission layer.
 
 ### 3.2 Unified Config (`core/config.rs`) & TOON Output (`core/toon.rs`)
