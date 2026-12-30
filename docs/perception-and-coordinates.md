@@ -1,4 +1,4 @@
-# Vayu — Perception & Precise Coordinate Strategy
+# Vayu Perception & Coordinate Strategy
 
 *   **Status:** Implemented & verified (`vayu-bin 0.5.4-6`)
 *   **Related Docs:** [architecture.md](architecture.md) · [platforms.md](platforms.md) · [fast-reflex-live-overlay.md](designs/fast-reflex-live-overlay.md)
@@ -9,7 +9,7 @@ This document explains how Vayu captures screens across DPI scales, grounds UI t
 
 ## 1. Coordinate Spaces (Never Hardcode Scale)
 
-A desktop monitor can run at `scale = 1.0`, `1.25`, `1.5`, `2.0`, rotated (`90°`/`270°`), or with a non-zero multi-monitor origin at any time — and users can switch scales live mid-session. Vayu keeps every coordinate transformation strictly derived from live frame metadata (`CapturedFrame`):
+A desktop monitor can run at `scale = 1.0`, `1.25`, `1.5`, `2.0`, rotated (`90°`/`270°`), or with a non-zero multi-monitor origin at any time, and users can switch scales live mid-session. Vayu derives every coordinate transformation from live frame metadata (`CapturedFrame`):
 
 | Space | Units | Source | Used For |
 | --- | --- | --- | --- |
@@ -95,7 +95,7 @@ Every fix below corresponds to a real failure reproduced and verified on Linux (
 
 Built without `imageproc` or external font crates (`< 0.5 ms` overhead, ~90 KB JPEG at `1024×576`, `q=75`):
 
-- **Hairlines:** `1 px` cyan (`[0, 220, 255]`, `alpha = 0.28`) only at major steps — keeps 12 px text and small toggles unobstructed.
+- **Hairlines:** `1 px` cyan (`[0, 220, 255]`, `alpha = 0.28`) only at major steps so 12 px text and small toggles stay readable.
 - **Border ticks:** `4 px` half-step edge ticks (`alpha = 0.55`) strictly on the border; interior intersections carry **no text labels**.
 - **4-border pills:** `5×7` bitmap digits on dark pills (`[10, 14, 20]`, `alpha = 0.86`) along **top (`X`)**, **bottom (`X`)**, **left (`Y`)**, and **right (`Y`)** edges, plus a `Y/X` corner pill. All pill coordinates are clamped inside `[1..w-1, 1..h-1]` so edge-hugging zoom crops never clip digits off-canvas.
 - **Adaptive zoom step (`pick_grid_step`):**

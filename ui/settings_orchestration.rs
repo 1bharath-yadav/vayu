@@ -28,6 +28,7 @@ pub struct OrchestrationState {
     pub dot_new_role: TextEdit,
     pub dot_new_agent: String,
     pub dot_edits: BTreeMap<String, TextEdit>,
+    pub dot_edits_dirty: bool,
     pub route_config: Value,
     pub route_grace_in: TextEdit,
     pub sw_proj_name: TextEdit,
@@ -58,6 +59,7 @@ impl Default for OrchestrationState {
             dot_new_role: TextEdit::new("specialist"),
             dot_new_agent: "codex".into(),
             dot_edits: BTreeMap::new(),
+            dot_edits_dirty: false,
             route_config: json!({
                 "mic_stt_target": "firstmate",
                 "mic_grace_ms": 1800,
@@ -82,6 +84,7 @@ impl OrchestrationState {
     pub fn sync_dot_edits(&mut self) {
         let obj = self.dot_detail.as_object();
         self.dot_edits.clear();
+        self.dot_edits_dirty = false;
         for k in ["name", "role", "model", "effort", "instructions", "schedule", "default_agent"] {
             let v = obj.and_then(|m| m.get(k)).and_then(Value::as_str).unwrap_or("");
             self.dot_edits.insert(k.to_string(), TextEdit::new(v));

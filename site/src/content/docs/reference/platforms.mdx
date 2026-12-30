@@ -24,3 +24,24 @@ Vayu is standalone on every platform (zero external `oa` delegation).
 | Android APK (`dev.vayu.bubble`) | — | — | — | Yes | Yes |
 
 Windows releases currently bundle `vayu.exe` CLI/daemon (`vayu-0.5.10-x86_64-pc-windows-msvc.zip`). Linux `.tar.gz`, `.deb`, and AUR `vayu-bin` bundle both `vayu` and `vayu-ui`.
+
+## Platform setup guides
+
+Use the platform guide for installer flags, OS-level permissions, keybindings, and platform-specific settings:
+
+- **[Linux & Hyprland](/vayu/guides/linux-hyprland/)** — `vayu.conf` sourced from `hyprland.conf` (plus Hyprland 0.57+ Lua note), `systemd --user vayu.service`, Wayland/X11 dependencies, and `ui.json`.
+- **[Windows](/vayu/guides/windows/)** — `install-windows.ps1`, TCP daemon auth, Win32 GDI/UIA/`SendInput` backends, `%APPDATA%\vayu\config.toml`, and current gaps.
+- **[Android & Termux](/vayu/guides/android-termux/)** — bionic CLI, `dev.vayu.bubble` APK, `runit` daemon, Self-ADB wireless pairing, and Termux defaults.
+
+## Per-platform settings summary
+
+| Setting | Linux (Hyprland / Wayland / X11) | Windows | Android / Termux |
+| --- | --- | --- | --- |
+| **Config path** | `~/.config/vayu/config.toml` (`$XDG_CONFIG_HOME`) | `%APPDATA%\vayu\config.toml` | `~/.config/vayu/config.toml` |
+| **Daemon socket / bind** | `$XDG_RUNTIME_DIR/vayu.sock` (optional `--tcp`) | Loopback TCP (`daemon.tcp_bind`, bearer token) | `$TMPDIR/vayu.sock` (optional `--tcp`) |
+| **Daemon supervisor** | `systemd --user` (`vayu.service`) | Manual / Task Scheduler | `termux-services` (`runit` / `sv`) |
+| **Keybindings / WM config** | `~/.config/hypr/vayu.conf` (sourced from `hyprland.conf`) | — | — |
+| **Default voice agent backend** | `"omp"` | `"omp"` | `"codex"` |
+| **Voice / TTS runtime** | `sherpa-onnx` (default), `ollama`, `sarvam` | `sherpa-onnx` (default), `ollama`, `sarvam` | `sherpa-onnx` `v1.13.8` pin, `sarvam` |
+| **Screen & input route** | `grim` + `ydotool` / `wtype` (`scrot` + `xdotool` on X11) | Win32 GDI + `ax-win-uia` + `SendInput` | `self-adb` → `shizuku-rish` → `root-su` → `direct-sh` |
+| **UI state / HUD position** | `~/.config/vayu/ui.json` (`hud_x`, `hud_y`) | `%APPDATA%\vayu\ui.json` (source builds) | Android SharedPreferences (`dev.vayu.bubble`) |

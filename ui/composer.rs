@@ -6,8 +6,8 @@ use rune::{Color, El, Icon, Shape, Tx, col, el, icon, row, text_input};
 
 use crate::composer_cards::render_attachment_strip;
 use crate::icons::{
-    IC_CHECK, IC_CHEVRON_DOWN, IC_CLOSE, IC_MIC, IC_PLUS, IC_QUOTE, IC_SEND, IC_SHIELD,
-    IC_STOP, IC_WAVEFORM, agent_icon,
+    IC_CHECK, IC_CHEVRON_DOWN, IC_CLOSE, IC_MARKDOWN, IC_MIC, IC_OPENUI, IC_PLUS, IC_QUOTE,
+    IC_SEND, IC_SHIELD, IC_STOP, IC_WAVEFORM, agent_icon,
 };
 use crate::models::{ChatMessage, ComposerPopover};
 use crate::rpc::RpcCmd;
@@ -544,14 +544,21 @@ pub fn render_composer(s: &DesktopState, is_empty_chat: bool) -> El {
             })
     };
 
-    let is_openui = s.orch.ui_mode == "openui"
-        || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
-    let ui_chip = el().key("comp-ui-mode").role("button").px(8.0).py(4.5).radius(8.0)
+    let is_openui = s.orch.ui_mode == "openui";
+    let ui_chip = el().key("comp-ui-mode").role("button").w(28.0).h(26.0).radius(8.0).center()
         .fill(if is_openui { surface_alt() } else { surface().alpha(0.0) })
-        .child(lbl_b(if is_openui { "OpenUI" } else { "MD" }, 11.6, if is_openui { accent() } else { muted() }))
+        .label(if is_openui { "OpenUI enabled (switch to Markdown)" } else { "Markdown enabled (switch to OpenUI)" })
+        .child(
+            icon(if is_openui { &IC_OPENUI } else { &IC_MARKDOWN }, 15.5)
+                .color(if is_openui { accent() } else { muted() }),
+        )
         .on_press(|st: &mut DesktopState| {
-            st.orch.ui_mode = if st.orch.ui_mode == "openui" { "markdown".into() } else { "openui".into() };
-            st.show_toast(if st.orch.ui_mode == "openui" { "UI plugin: OpenUI enabled for chat" } else { "UI mode: pure Markdown" });
+            let next_openui = st.orch.ui_mode != "openui";
+            st.orch.ui_mode = if next_openui { "openui".into() } else { "markdown".into() };
+            if st.skills.iter().any(|sk| sk.id == "ui-openui") {
+                st.send_rpc(RpcCmd::ToggleSkill { id: "ui-openui".into(), enabled: next_openui });
+            }
+            st.show_toast(if next_openui { "Chat view: OpenUI" } else { "Chat view: Markdown" });
         });
 
     let selector_strip = row().w_full().flex_wrap().pt(8.0).px(2.0).center_y().gap(4.0)

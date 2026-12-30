@@ -1,28 +1,28 @@
-//! Speech-gated live voice/vision runner connecting `vayu-live` (`--features live-ws`),
+//! Speech-gated live voice/vision runner connecting `vayu-live`,
 //! `vayu-perception::LiveFrameEncoder`, `daemon::with_overlay_suspended`, `SafetyPolicy`,
 //! and non-blocking async `delegate_task` execution.
-
-#![cfg_attr(not(any(feature = "live-ws", test)), allow(dead_code))]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-#[cfg(feature = "live-ws")]
 use tokio::sync::oneshot;
-#[cfg(feature = "live-ws")]
 use vayu_core::protocol::{HudEvent, RpcRequest};
 use vayu_core::{Result, VayuError};
-#[cfg(any(feature = "live-ws", test))]
 use vayu_perception::LiveFrameEncoder;
 
 use crate::daemon::DaemonState;
-#[cfg(feature = "live-ws")]
 use crate::daemon::dispatch_rpc;
 
 pub const MAX_FPS_INTERVAL_MS: u64 = 1000;
 pub const CONFIRM_TIMEOUT_SEC: u64 = 30;
+const LOCAL_SPEECH_LEVEL_THRESHOLD: f32 = 0.52;
+const LOCAL_SPEECH_HOLD_MS: u64 = 2500;
+
+fn local_speech_is_active(now_ms: u64, last_speech_ms: u64) -> bool {
+    last_speech_ms > 0 && now_ms.saturating_sub(last_speech_ms) <= LOCAL_SPEECH_HOLD_MS
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ToolTier {
@@ -35,7 +35,7 @@ pub(super) enum ToolTier {
 pub fn classify_tool(name: &str) -> ToolTier {
     match name {
         "point_at" | "draw_annotation" | "clear_overlay" | "inspect_screen" | "inspect_camera" | "zoom_region"
-        | "delegate_task" | "open_app" | "focus_window" | "switch_workspace" => ToolTier::AutoAllow,
+        | "delegate_task" | "open_app" | "focus_window" | "switch_workspace" | "clipboard_set" => ToolTier::AutoAllow,
         _ => ToolTier::SafetyGated,
     }
 }
@@ -105,23 +105,23 @@ impl SpeechFrameGate {
 /// Shared tool declarations sent in `BidiGenerateContentSetup`.
 #[cfg(test)]
 pub use crate::live_tools::dispatch_live_tool;
-#[cfg(feature = "live-ws")]
 pub use crate::live_tools::{capture_live_frame, dispatch_live_tool_harnessed};
 
 pub fn live_status_json(st: &DaemonState) -> Value {
     json!({
         "enabled": st.cfg.live.enabled,
-        "feature_live_ws": cfg!(feature = "live-ws"),
+        "feature_live_ws": true,
         "running": st.live_running,
         "camera_on": st.live_camera_on,
         "provider": st.cfg.live.provider,
         "model": st.cfg.live.model,
+        "agent": st.cfg.live.agent,
         "thinking_level": st.cfg.live.thinking_level,
         "proactive_video": st.cfg.live.proactive_video,
         "coordinate_grid": st.cfg.live.coordinate_grid,
         "duplex_mode": st.cfg.live.duplex_mode,
         "api_key_set": match st.cfg.live.provider.trim().to_ascii_lowercase().as_str() {
-            "ollama" => true,
+            "ollama" | "agent" => true,
             "openai" => vayu_core::config::resolve_openai_api_key().is_some(),
             _ => vayu_core::config::resolve_live_api_key().is_some(),
         },
@@ -138,17 +138,8 @@ pub fn stop_live_session(st: &mut DaemonState) -> Value {
     json!({ "ok": true, "was_running": was_running, "running": false })
 }
 
-#[cfg(not(feature = "live-ws"))]
-pub async fn start_live_session(_state: &Arc<Mutex<DaemonState>>) -> Result<Value> {
-    Err(VayuError::Unsupported(
-        "live-ws feature not enabled; rebuild with `cargo build -p vayu-cli --features live-ws`".into(),
-    ))
-}
-
-#[cfg(feature = "live-ws")]
 static CACHED_DISP_SIZE: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
-#[cfg(feature = "live-ws")]
 fn cached_or_probe_platform_ctx() -> (String, Vec<vayu_core::WindowInfo>, (u32, u32), bool) {
     let be = vayu_platform::default_backend();
     let platform_name = be.name().to_string();
@@ -168,28 +159,28 @@ fn cached_or_probe_platform_ctx() -> (String, Vec<vayu_core::WindowInfo>, (u32, 
     (platform_name, init_windows, sz, false)
 }
 
-#[cfg(feature = "live-ws")]
 enum LiveSession {
     Gemini(vayu_live::gemini::GeminiLiveSession),
     Ollama(vayu_live::ollama::OllamaLiveSession),
     OpenAi(vayu_live::openai::OpenAiRealtimeSession),
+    Agent(crate::live_agent::AgentLiveSession),
 }
 
-#[cfg(feature = "live-ws")]
 #[derive(Clone)]
 enum LiveTx {
     Gemini(vayu_live::gemini::GeminiTx),
     Ollama(vayu_live::ollama::OllamaTx),
     OpenAi(vayu_live::openai::OpenAiTx),
+    Agent(crate::live_agent::AgentLiveTx),
 }
 
-#[cfg(feature = "live-ws")]
 impl LiveSession {
     fn tx_session(&self) -> LiveTx {
         match self {
             Self::Gemini(s) => LiveTx::Gemini(s.tx_session()),
             Self::Ollama(s) => LiveTx::Ollama(s.tx_session()),
             Self::OpenAi(s) => LiveTx::OpenAi(s.tx_session()),
+            Self::Agent(s) => LiveTx::Agent(s.tx_session()),
         }
     }
 
@@ -199,6 +190,7 @@ impl LiveSession {
             Self::Gemini(s) => s.send_frame(jpeg).await,
             Self::Ollama(s) => s.send_frame(jpeg).await,
             Self::OpenAi(s) => s.send_frame(jpeg).await,
+            Self::Agent(s) => s.send_frame(jpeg).await,
         }
     }
 
@@ -208,17 +200,18 @@ impl LiveSession {
             Self::Gemini(s) => s.recv_event().await,
             Self::Ollama(s) => s.recv_event().await,
             Self::OpenAi(s) => s.recv_event().await,
+            Self::Agent(s) => s.recv_event().await,
         }
     }
 }
 
-#[cfg(feature = "live-ws")]
 impl LiveTx {
     async fn send_audio(&self, pcm_16k_s16: &[u8]) -> Result<()> {
         match self {
             Self::Gemini(tx) => tx.send_audio(pcm_16k_s16).await,
             Self::Ollama(tx) => tx.send_audio(pcm_16k_s16).await,
             Self::OpenAi(tx) => tx.send_audio(pcm_16k_s16).await,
+            Self::Agent(tx) => tx.send_audio(pcm_16k_s16).await,
         }
     }
 
@@ -227,6 +220,7 @@ impl LiveTx {
             Self::Gemini(tx) => tx.send_frame(jpeg).await,
             Self::Ollama(tx) => tx.send_frame(jpeg).await,
             Self::OpenAi(tx) => tx.send_frame(jpeg).await,
+            Self::Agent(tx) => tx.send_frame(jpeg).await,
         }
     }
 
@@ -235,6 +229,7 @@ impl LiveTx {
             Self::Gemini(tx) => tx.send_tool_response(id, name, payload).await,
             Self::Ollama(tx) => tx.send_tool_response(id, name, payload).await,
             Self::OpenAi(tx) => tx.send_tool_response(id, name, payload).await,
+            Self::Agent(tx) => tx.send_tool_response(id, name, payload).await,
         }
     }
 
@@ -243,18 +238,19 @@ impl LiveTx {
             Self::Gemini(tx) => tx.send_context(text).await,
             Self::Ollama(tx) => tx.send_context(text).await,
             Self::OpenAi(tx) => tx.send_context(text).await,
+            Self::Agent(tx) => tx.send_context(text).await,
         }
     }
 
     async fn cancel_response(&self) -> Result<()> {
         match self {
             Self::OpenAi(tx) => tx.cancel_response().await,
+            Self::Agent(tx) => tx.cancel_response().await,
             Self::Gemini(_) | Self::Ollama(_) => Ok(()),
         }
     }
 }
 
-#[cfg(feature = "live-ws")]
 pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value> {
     use vayu_live::gemini::GeminiLiveSession;
     use vayu_live::ollama::OllamaLiveSession;
@@ -269,7 +265,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         }
         let provider = st.cfg.live.provider.trim().to_ascii_lowercase();
         let api_key = match provider.as_str() {
-            "ollama" => String::new(),
+            "ollama" | "agent" => String::new(),
             "openai" => {
                 let Some(k) = vayu_core::config::resolve_openai_api_key() else {
                     return Err(VayuError::InvalidArgs(
@@ -288,7 +284,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             }
             other => {
                 return Err(VayuError::InvalidArgs(format!(
-                    "live provider '{other}' is not implemented yet (use gemini, ollama, or openai)"
+                    "live provider '{other}' is not implemented yet (use gemini, ollama, openai, or agent)"
                 )));
             }
         };
@@ -358,10 +354,21 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             let hooks = crate::live_ollama_audio::build_ollama_speech_hooks(&cfg, &platform_name);
             OllamaLiveSession::connect(live_cfg, hooks).await.map(LiveSession::Ollama)
         }
+        "agent" => {
+            let hooks = crate::live_ollama_audio::build_ollama_speech_hooks(&cfg, &platform_name);
+            crate::live_agent::AgentLiveSession::connect(
+                cfg.clone(),
+                platform_name.clone(),
+                live_cfg.system_instruction.clone(),
+                full_duplex,
+                hooks,
+            )
+            .map(LiveSession::Agent)
+        }
         "openai" => OpenAiRealtimeSession::connect(live_cfg).await.map(LiveSession::OpenAi),
         "gemini" | "" => GeminiLiveSession::connect(live_cfg).await.map(LiveSession::Gemini),
         other => Err(VayuError::InvalidArgs(format!(
-            "live provider '{other}' is not implemented yet (use gemini, ollama, or openai)"
+            "live provider '{other}' is not implemented yet (use gemini, ollama, openai, or agent)"
         ))),
     };
     let session = match connect_res {
@@ -385,8 +392,11 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             (Box::new(crate::live_audio::NoopLiveAudio::default()) as Box<dyn crate::live_audio::LiveAudioDuplex>, false, 0)
         }
     };
-    // Drop any pre-connect buffered chunks so Gemini starts from live speech.
+    // Drop any pre-connect buffered chunks so Live starts from real-time speech.
     while audio_rx.try_recv().is_ok() {}
+    if audio_connected {
+        let _ = audio.enqueue_playback(&crate::live_audio::ready_chime_pcm24k());
+    }
     tracing::info!(
         disp_ms,
         disp_cached,
@@ -437,11 +447,21 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
     )));
     let proactive = cfg.live.proactive_video;
 
+    // Track local mic speech energy so dirty-gated frames stream while the user speaks
+    // even when server-side automatic VAD omits `ActivityStart` and `proactive_video = false`.
+    let session_epoch = Instant::now();
+    let last_speech_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let last_speech_mic = last_speech_ms.clone();
+
     let tx_audio = tx_session.clone();
     let st_audio = state.clone();
     let mic_task = tokio::spawn(async move {
         let mut last_level_emit = Instant::now() - Duration::from_millis(100);
         while let Some(chunk) = audio_rx.recv().await {
+            if chunk.level >= LOCAL_SPEECH_LEVEL_THRESHOLD {
+                let ms = session_epoch.elapsed().as_millis() as u64;
+                last_speech_mic.store(ms.max(1), std::sync::atomic::Ordering::Relaxed);
+            }
             if last_level_emit.elapsed() >= Duration::from_millis(32) {
                 last_level_emit = Instant::now();
                 let tx = st_audio.lock().await.tx.clone();
@@ -456,6 +476,8 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
 
     let reflex_platform = platform_name.clone();
     let is_ollama = provider == "ollama";
+    let is_local_agent = provider == "agent";
+    let is_local_reflex_exec = is_ollama || is_local_agent;
     tokio::spawn(async move {
         let mut session = session;
         let mut stop_rx = stop_rx;
@@ -466,7 +488,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
             st.fsm.turn_id = st.fsm.turn_id.saturating_add(1);
             let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(vayu_core::VoicePhase::Listening), "Live listening");
             st.last_text = if audio_connected {
-                "Live ready".into()
+                String::new()
             } else {
                 "Live connected (no audio bridge on :7880)".into()
             };
@@ -476,21 +498,35 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         let mut user_buf = String::new();
         let mut model_buf = String::new();
         let mut turn_frame_sent = false;
+        let mut turn_had_audio = false;
+        let mut turn_had_tool = false;
+        let mut turn_had_reflex = false;
+        let mut turn_had_error = false;
+        let mut empty_turn_retried = false;
         let mut last_cam_at = Instant::now() - Duration::from_secs(2);
         let mut last_spk_level = Instant::now() - Duration::from_millis(100);
         let action_lock = Arc::new(Mutex::new(()));
         let harness = Arc::new(Mutex::new(crate::live_harness::HarnessTracker::default()));
 
-        // Capture and send initial frame concurrently so slow screencap never blocks
-        // incoming audio, transcripts, tool calls, or stop signals on connect.
-        gate.mark_sent(Instant::now());
+        // Capture and send initial frame concurrently for all live providers (including CLI agents).
         {
+            gate.mark_sent(Instant::now());
             let st_init = st_loop.clone();
             let enc_init = encoder.clone();
             let tx_init = tx_session.clone();
             tokio::spawn(async move {
-                if let Ok(Some(frame)) = capture_live_frame(&st_init, &enc_init, true).await {
-                    let _ = tx_init.send_frame(&frame.jpeg).await;
+                match capture_live_frame(&st_init, &enc_init, true).await {
+                    Ok(Some(frame)) => {
+                        let bytes = frame.jpeg.len();
+                        let size = frame.encoded_size;
+                        if let Err(e) = tx_init.send_frame(&frame.jpeg).await {
+                            tracing::warn!(error = %e, bytes, "initial live frame send failed");
+                        } else {
+                            tracing::debug!(bytes, w = size.0, h = size.1, "initial live frame sent");
+                        }
+                    }
+                    Ok(None) => tracing::debug!("initial live frame skipped"),
+                    Err(e) => tracing::warn!(error = %e, "initial live frame capture failed"),
                 }
             });
         }
@@ -500,20 +536,30 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                 _ = &mut stop_rx => break,
                 _ = ticker.tick() => {
                     let cam_on = st_loop.lock().await.live_camera_on;
+                    let local_speaking = local_speech_is_active(
+                        session_epoch.elapsed().as_millis() as u64,
+                        last_speech_ms.load(std::sync::atomic::Ordering::Relaxed),
+                    );
                     if cam_on && last_cam_at.elapsed() >= Duration::from_millis(1000) {
                         match tokio::task::spawn_blocking(|| crate::live_camera::capture_camera_jpeg(None)).await {
                             Ok(Ok(jpeg)) => {
-                                let _ = session.send_frame(&jpeg).await;
+                                if let Err(e) = session.send_frame(&jpeg).await {
+                                    tracing::warn!(error = %e, "live camera frame send failed");
+                                }
                             }
                             Ok(Err(e)) => tracing::warn!(error = %e, "live camera capture failed"),
                             Err(e) => tracing::warn!(error = %e, "live camera task failed"),
                         }
                         last_cam_at = Instant::now();
-                    } else if let Some(force) = gate.should_poll_frame(Instant::now(), proactive)
-                        && let Ok(Some(frame)) = capture_live_frame(&st_loop, &encoder, force).await
-                        && session.send_frame(&frame.jpeg).await.is_ok()
-                    {
-                        gate.mark_sent(Instant::now());
+                    } else if let Some(force) = gate.should_poll_frame(Instant::now(), proactive || local_speaking) {
+                        match capture_live_frame(&st_loop, &encoder, force).await {
+                            Ok(Some(frame)) => match session.send_frame(&frame.jpeg).await {
+                                Ok(()) => gate.mark_sent(Instant::now()),
+                                Err(e) => tracing::warn!(error = %e, "live poll frame send failed"),
+                            },
+                            Ok(None) => gate.mark_sent(Instant::now()),
+                            Err(e) => tracing::warn!(error = %e, "live poll frame capture failed"),
+                        }
                     }
                 }
                 maybe_ev = session.recv_event() => {
@@ -521,10 +567,13 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                     match ev {
                         LiveEvent::ActivityStart => {
                             let force = gate.on_activity_start();
-                            if let Ok(Some(frame)) = capture_live_frame(&st_loop, &encoder, force).await
-                                && session.send_frame(&frame.jpeg).await.is_ok()
-                            {
-                                gate.mark_sent(Instant::now());
+                            match capture_live_frame(&st_loop, &encoder, force).await {
+                                Ok(Some(frame)) => match session.send_frame(&frame.jpeg).await {
+                                    Ok(()) => gate.mark_sent(Instant::now()),
+                                    Err(e) => tracing::warn!(error = %e, "live activity_start frame send failed"),
+                                },
+                                Ok(None) => {}
+                                Err(e) => tracing::warn!(error = %e, "live activity_start frame capture failed"),
                             }
                             let mut st = st_loop.lock().await;
                             let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(vayu_core::VoicePhase::Listening), "Listening");
@@ -532,6 +581,8 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                         }
                         LiveEvent::ActivityEnd => gate.on_activity_end(),
                         LiveEvent::AudioOut(pcm24k) => {
+                            turn_had_audio = true;
+                            empty_turn_retried = false;
                             let _ = audio.enqueue_playback(&pcm24k);
                             let emit_lvl = last_spk_level.elapsed() >= Duration::from_millis(32);
                             let lvl = if emit_lvl {
@@ -551,6 +602,11 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                         }
                         LiveEvent::Interrupted => {
                             turn_frame_sent = false;
+                            turn_had_audio = false;
+                            turn_had_tool = false;
+                            turn_had_reflex = false;
+                            turn_had_error = false;
+                            empty_turn_retried = false;
                             // Immediately clears playback ring + 200 ms echo-tail cooldown.
                             audio.flush_playback();
                             if !user_buf.trim().is_empty() || !model_buf.trim().is_empty() {
@@ -581,14 +637,18 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                         }
                         LiveEvent::Transcript { text, is_user, finished } => {
                             if is_user && !text.is_empty() {
+                                empty_turn_retried = false;
                                 user_buf.push_str(&text);
                                 // Replace dead ActivityStart with a fresh frame on first user speech per turn.
                                 if !turn_frame_sent {
                                     turn_frame_sent = true;
-                                    if let Ok(Some(frame)) = capture_live_frame(&st_loop, &encoder, true).await
-                                        && session.send_frame(&frame.jpeg).await.is_ok()
-                                    {
-                                        gate.mark_sent(Instant::now());
+                                    match capture_live_frame(&st_loop, &encoder, true).await {
+                                        Ok(Some(frame)) => match session.send_frame(&frame.jpeg).await {
+                                            Ok(()) => gate.mark_sent(Instant::now()),
+                                            Err(e) => tracing::warn!(error = %e, "live transcript frame send failed"),
+                                        },
+                                        Ok(None) => {}
+                                        Err(e) => tracing::warn!(error = %e, "live transcript frame capture failed"),
                                     }
                                 }
                             } else if !is_user && !text.is_empty() {
@@ -600,6 +660,15 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                             if is_user && finished && !user_buf.trim().is_empty()
                                 && let Some(act) = crate::reflex::match_reflex_for_platform(&user_buf, &reflex_platform)
                             {
+                                let executed_locally = match &act {
+                                    crate::reflex::ReflexAction::OpenApp { .. }
+                                    | crate::reflex::ReflexAction::SwitchWorkspace { .. } => is_local_reflex_exec,
+                                    crate::reflex::ReflexAction::ClickId { .. } => false,
+                                    _ => true,
+                                };
+                                if executed_locally {
+                                    turn_had_reflex = true;
+                                }
                                 match act {
                                     crate::reflex::ReflexAction::Stop => {
                                         let _ = tx_session.cancel_response().await;
@@ -621,14 +690,14 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                         st.hud_hidden = false;
                                         let _ = st.tx.send(HudEvent::HudHidden { hide: false });
                                     }
-                                    crate::reflex::ReflexAction::OpenApp { target } if is_ollama => {
+                                    crate::reflex::ReflexAction::OpenApp { target } if is_local_reflex_exec => {
                                         let (st_t, enc_t, har, act_lock) = (st_loop.clone(), encoder.clone(), harness.clone(), action_lock.clone());
                                         tokio::spawn(async move {
                                             let _guard = act_lock.lock().await;
                                             let _ = dispatch_live_tool_harnessed(st_t, enc_t, har, "rfx:open_app", "open_app", json!({ "target": target }), |_| {}).await;
                                         });
                                     }
-                                    crate::reflex::ReflexAction::SwitchWorkspace { target } if is_ollama => {
+                                    crate::reflex::ReflexAction::SwitchWorkspace { target } if is_local_reflex_exec => {
                                         let (st_t, enc_t, har, act_lock) = (st_loop.clone(), encoder.clone(), harness.clone(), action_lock.clone());
                                         tokio::spawn(async move {
                                             let _guard = act_lock.lock().await;
@@ -699,6 +768,22 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                             turn_frame_sent = false;
                             let u = user_buf.trim().to_string();
                             let m = model_buf.trim().to_string();
+                            let was_empty = !is_local_agent
+                                && !turn_had_audio
+                                && !turn_had_tool
+                                && !turn_had_reflex
+                                && !turn_had_error
+                                && m.is_empty()
+                                && !u.is_empty();
+                            turn_had_audio = false;
+                            turn_had_tool = false;
+                            turn_had_reflex = false;
+                            turn_had_error = false;
+                            if was_empty && !empty_turn_retried {
+                                empty_turn_retried = true;
+                                tracing::warn!(user = %u, "live empty TurnComplete; sending one-shot recovery nudge");
+                                let _ = tx_session.send_context("Please reply briefly to the user or call the needed tool.").await;
+                            }
                             let mut st = st_loop.lock().await;
                             if !u.is_empty() {
                                 let _ = st.tx.send(HudEvent::LiveTranscript {
@@ -710,6 +795,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                 });
                             }
                             if !m.is_empty() {
+                                empty_turn_retried = false;
                                 let _ = st.tx.send(HudEvent::LiveTranscript {
                                     session: st.session.clone(),
                                     turn_id,
@@ -725,10 +811,12 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                 turn_id = turn_id.saturating_add(1);
                                 st.fsm.turn_id = turn_id;
                             }
-                            let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(vayu_core::VoicePhase::Idle), "Live ready");
+                            // Stay Listening while the Live session remains active so the HUD orb never goes dull/off between turns.
+                            let _ = st.fsm.transition(vayu_core::VoiceState::Listening, Some(vayu_core::VoicePhase::Listening), "Listening");
                             st.emit_state();
                         }
                         LiveEvent::ToolCall { id, name, args } => {
+                            turn_had_tool = true;
                             let st_t = st_loop.clone();
                             let enc_t = encoder.clone();
                             let tx_t = tx_session.clone();
@@ -766,22 +854,34 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                         obj.insert("harness_hint".into(), json!(hint));
                                     }
                                 }
-                                if let Some(frame) = verify_frame {
-                                    let _ = tx_t.send_frame(&frame.jpeg).await;
+                                if let Some(frame) = verify_frame
+                                    && let Err(e) = tx_t.send_frame(&frame.jpeg).await
+                                {
+                                    tracing::warn!(error = %e, tool = %name, "live tool verify frame send failed");
                                 }
                                 let _ = tx_t.send_tool_response(&id, &name, payload).await;
                             });
                         }
                         LiveEvent::Error(err) => {
+                            turn_had_error = true;
                             tracing::warn!(error = %err, "live session error");
                             let mut st = st_loop.lock().await;
                             st.last_text = format!("Live error: {err}");
                             st.emit_state();
                         }
-                        LiveEvent::GoAway { .. } => {
+                        LiveEvent::GoAway { time_left_ms } => {
+                            tracing::warn!(time_left_ms = ?time_left_ms, "live GoAway received; resetting frame encoder");
                             encoder.lock().await.reset();
                         }
-                        LiveEvent::Closed { .. } => break,
+                        LiveEvent::Closed { reason } => {
+                            tracing::warn!(reason = %reason, "live session closed by server");
+                            if !reason.trim().is_empty() {
+                                let mut st = st_loop.lock().await;
+                                st.last_text = format!("Live closed: {reason}");
+                                st.emit_state();
+                            }
+                            break;
+                        }
                         _ => {}
                     }
                 }
@@ -812,6 +912,14 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
 mod tests {
     use super::*;
     use vayu_core::Config;
+
+    #[test]
+    fn local_speech_hold_window_respects_unset_and_expiry() {
+        assert!(!local_speech_is_active(1000, 0));
+        assert!(local_speech_is_active(2000, 1000));
+        assert!(local_speech_is_active(3500, 1000));
+        assert!(!local_speech_is_active(3501, 1000));
+    }
 
     #[test]
     fn speech_frame_gate_enforces_onset_and_1fps_cap() {

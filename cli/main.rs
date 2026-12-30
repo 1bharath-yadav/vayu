@@ -43,12 +43,10 @@ mod extras;
 mod jobs;
 mod live_audio;
 mod live_camera;
-#[cfg(any(feature = "live-ws", test))]
 mod live_context;
 mod live_context_store;
-#[cfg(any(feature = "live-ws", test))]
 mod live_harness;
-#[cfg(any(feature = "live-ws", test))]
+mod live_agent;
 mod live_ollama_audio;
 mod live_runner;
 mod mcp;
@@ -75,9 +73,7 @@ use vayu_platform::default_backend;
 mod cli_args;
 mod cli_args_ext;
 mod cli_cmd_ops;
-#[cfg(any(feature = "live-ws", test))]
 mod live_tool_defs;
-#[cfg(any(feature = "live-ws", test))]
 mod live_tools;
 use cli_args::*;
 
@@ -499,7 +495,7 @@ fn main() {
                 "audit" => "valid subcommands: tail, compile",
                 "safety" => "valid subcommands: status, rules, check",
                 "hud" => "valid subcommands: status, show, hide, toggle, listen, stop",
-                "live" => "valid subcommands: start, stop, status (rebuild with `--features live-ws` to connect)",
+                "live" => "valid subcommands: start, stop, status",
                 "draw" => "usage: vayu draw [box|circle|arrow|underline|text|badge|pointer] --x 100 --y 100 [--w 200 --h 80 --label \"...\"] [--ttl-ms 5000|0] | vayu draw --clear [--id <id>]",
                 "setup" => "valid flags: --claude, --codex, --opencode, --systemd, --hypr, --models, --check (or `hooks`)",
                 _ => "Run `vayu <subcommand> --help` for valid flags and usage.",

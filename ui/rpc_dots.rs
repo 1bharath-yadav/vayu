@@ -39,7 +39,6 @@ pub(super) fn handle_dot_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<Ui
             match rpc_call(ep, tok, "update_dot", patch) {
                 Ok(r) => {
                     if let Some(d) = r.get("dot").cloned() { let _ = ev_tx.send(UiEvent::DotDetail(d)); }
-                    let _ = ev_tx.send(UiEvent::Toast("Saved Dot profile".into()));
                     let _ = handle_dot_cmd(ep, tok, RpcCmd::ListDots, ev_tx);
                 }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save Dot error: {e}"))); }
@@ -118,7 +117,6 @@ pub(super) fn handle_dot_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<Ui
             })) {
                 Ok(r) => {
                     let _ = ev_tx.send(UiEvent::RouteConfig(r));
-                    let _ = ev_tx.send(UiEvent::Toast("Saved voice routing config".into()));
                 }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save route error: {e}"))); }
             }

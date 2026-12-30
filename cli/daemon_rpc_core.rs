@@ -390,6 +390,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             RpcResponse::ok(&req.id, json!({ "agent": agent, "models": models, "count": models.len() }))
         }
         "get_agent_config" => {
+            crate::agent_pool::sync_pinned_and_warm(&state.cfg);
             let installed: Vec<&str> = crate::agent::SUPPORTED_AGENTS
                 .iter()
                 .copied()
@@ -419,6 +420,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 ));
             }
             state.cfg = next;
+            crate::agent_pool::sync_pinned_and_warm(&state.cfg);
             RpcResponse::ok(
                 &req.id,
                 json!({

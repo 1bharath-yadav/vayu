@@ -110,15 +110,24 @@ pub fn build_agent_args(cfg: &Config, agent: &str, prompt: &str) -> Result<Vec<S
             args.push("--skip-git-repo-check".into());
             if c.ephemeral { args.push("--ephemeral".into()); }
             push_flag(&mut args, "--model", &c.model);
-            push_flag(&mut args, "--effort", &c.effort);
+            // gpt-6-luna rejects `--effort minimal` with HTTP 400; map it to `low`.
+            let codex_effort = if c.effort.trim().eq_ignore_ascii_case("minimal") {
+                "low"
+            } else {
+                c.effort.as_str()
+            };
+            push_flag(&mut args, "--effort", codex_effort);
             push_flag(&mut args, "--service-tier", &c.service_tier);
             push_flag(&mut args, "--sandbox", &c.sandbox);
             push_flag(&mut args, "--web-search", &c.web_search);
             push_flag(&mut args, "--reasoning-summary", &c.reasoning_summary);
             push_flag(&mut args, "--verbosity", &c.verbosity);
             push_flag(&mut args, "--profile", &c.profile);
-            if c.approve_for_me { args.push("--approve-for-me".into()); }
-            if c.bypass_approvals_and_sandbox { args.push("--dangerously-bypass-approvals-and-sandbox".into()); }
+            if c.bypass_approvals_and_sandbox {
+                args.push("--dangerously-bypass-approvals-and-sandbox".into());
+            } else if c.approve_for_me {
+                args.push("--approve-for-me".into());
+            }
             if c.no_read_memories { args.push("--no-read-memories".into()); }
             if c.no_subagents { args.push("--no-subagents".into()); }
             if c.oss { args.push("--oss".into()); }
@@ -403,17 +412,65 @@ pub fn run_agent_prompt_with_bridge(
     on_event: Option<crate::agent_stream::EventSink>,
     on_approval: Option<crate::agent_permissions::ApprovalHandler>,
 ) -> Result<(String, String)> {
-    let agent = resolve_agent(cfg, agent_override)?;
-    if let Some(warm_res) = crate::agent_pool::try_run_warm_turn(
+    run_agent_prompt_inner(
         cfg,
-        &agent,
+        agent_override,
         prompt,
         timeout_sec,
         cancel,
         cwd,
-        on_event.as_ref(),
-        on_approval.as_ref(),
-    ) {
+        scratch_dir,
+        dot_id,
+        dot_workspace,
+        session_id,
+        on_event,
+        on_approval,
+        false,
+    )
+}
+
+/// Run a cold headless agent turn bypassing the warm pool so per-live-session overrides
+/// (`model`, `effort`/`thinking`, `fast`, `extra_args`) always take effect without leaking into chat.
+pub fn run_agent_prompt_cold_events(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    on_event: Option<crate::agent_stream::EventSink>,
+) -> Result<(String, String)> {
+    run_agent_prompt_inner(cfg, agent_override, prompt, timeout_sec, cancel, None, None, None, None, None, on_event, None, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_agent_prompt_inner(
+    cfg: &Config,
+    agent_override: Option<&str>,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&std::path::Path>,
+    scratch_dir: Option<&std::path::Path>,
+    dot_id: Option<&str>,
+    dot_workspace: Option<&std::path::Path>,
+    session_id: Option<&str>,
+    on_event: Option<crate::agent_stream::EventSink>,
+    on_approval: Option<crate::agent_permissions::ApprovalHandler>,
+    bypass_pool: bool,
+) -> Result<(String, String)> {
+    let agent = resolve_agent(cfg, agent_override)?;
+    if !bypass_pool
+        && let Some(warm_res) = crate::agent_pool::try_run_warm_turn(
+            cfg,
+            &agent,
+            prompt,
+            timeout_sec,
+            cancel,
+            cwd,
+            on_event.as_ref(),
+            on_approval.as_ref(),
+        )
+    {
         return warm_res;
     }
     let on_chunk = on_event.map(|sink| {
@@ -639,6 +696,13 @@ mod tests {
         );
 
         assert!(build_agent_args(&cfg, "codex", "   ").is_err());
+
+        // Codex gpt-6-luna rejects `--effort minimal` (HTTP 400); verify it maps to `low`.
+        let mut min_cfg = Config::default();
+        min_cfg.agents.codex.effort = "minimal".into();
+        let min_args = build_agent_args(&min_cfg, "codex", "hi").unwrap();
+        assert!(!min_args.iter().any(|a| a == "minimal"));
+        assert!(min_args.windows(2).any(|w| w == ["--effort", "low"]));
     }
 
     #[test]

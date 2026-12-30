@@ -11,6 +11,7 @@ FORCE_UPDATE=0
 METHOD="auto"   # auto | tarball | deb | mise
 INSTALL_DEPS=1
 INSTALL_SERVICE=1
+INSTALL_HYPRLAND=1
 
 usage() {
   cat <<'EOF'
@@ -28,6 +29,7 @@ Options:
   --bin-dir <dir>                 Install dir for tarball method (default: ~/.local/bin)
   --no-deps                       Skip automatic search-tool checks (fzf, rg, fd, jq)
   --no-service                    Do not enable/start the vayu user daemon
+  --no-hyprland                   Do not write/source ~/.config/hypr/vayu.conf
   -h, --help                      Show this help
 EOF
 }
@@ -44,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
     --no-deps) INSTALL_DEPS=0; shift ;;
     --no-service) INSTALL_SERVICE=0; shift ;;
+    --no-hyprland) INSTALL_HYPRLAND=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
   esac
@@ -254,6 +257,51 @@ install_platform_skills() {
   echo "skills: vayu, vayu-linux (${skills_dir})"
 }
 
+install_hyprland_config() {
+  [[ "$INSTALL_HYPRLAND" -eq 1 ]] || return 0
+  local cfg_root="${XDG_CONFIG_HOME:-$HOME/.config}"
+  local hypr_dir="${cfg_root}/hypr"
+  local hypr_conf="${hypr_dir}/hyprland.conf"
+  local hypr_lua="${hypr_dir}/hyprland.lua"
+  local vayu_conf="${hypr_dir}/vayu.conf"
+  local source_ref="~/.config/hypr/vayu.conf"
+  if [[ -n "${XDG_CONFIG_HOME:-}" && "$XDG_CONFIG_HOME" != "$HOME/.config" ]]; then
+    source_ref="${vayu_conf}"
+  fi
+
+  if [[ -f "$hypr_conf" ]]; then
+    if [[ ! -f "$vayu_conf" ]]; then
+      cat > "$vayu_conf" <<'EOF'
+# Vayu keybindings and Hyprland overlay settings.
+# Loaded from hyprland.conf via: source = ~/.config/hypr/vayu.conf
+# Edit freely — the installer will not overwrite an existing vayu.conf.
+
+bind = SUPER, H, exec, vayu hud toggle
+bind = SUPER SHIFT, H, exec, vayu hud toggle
+bind = SUPER ALT, H, exec, sh -c 'vayu hud status | grep -q "voice: LISTENING" && vayu hud stop || vayu hud listen'
+bind = SUPER SHIFT, Escape, exec, vayu daemon abort
+
+# Optional: launch the floating HUD overlay at login (or rely on tray/autostart).
+# exec-once = vayu-ui --hud-only
+
+# Optional: disable animations on Vayu overlays (Hyprland >= 0.53 match:namespace syntax;
+# older versions use: layerrule = noanim, vayu-annotate).
+# layerrule = no_anim on, match:namespace ^(Vayu HUD|vayu-annotate)$
+EOF
+      echo "hyprland: wrote ${vayu_conf}"
+    fi
+    if ! grep -Eq '^[[:space:]]*source[[:space:]]*=.*vayu\.conf' "$hypr_conf"; then
+      printf '\n# Vayu keybindings and overlay settings\nsource = %s\n' "$source_ref" >> "$hypr_conf"
+      echo "hyprland: added 'source = ${source_ref}' to ${hypr_conf}"
+    else
+      echo "hyprland: already sourced in ${hypr_conf}"
+    fi
+  elif [[ -f "$hypr_lua" ]]; then
+    echo "hyprland: detected Lua config (${hypr_lua}); skipped hyprland.conf."
+    echo "hyprland: see https://1bharath-yadav.github.io/vayu/guides/linux-hyprland/ for Lua require(\"hypr.vayu\") setup."
+  fi
+}
+
 start_user_service() {
   [[ "$INSTALL_SERVICE" -eq 1 ]] || return 0
   local bin_path
@@ -268,10 +316,12 @@ start_user_service() {
 [Unit]
 Description=Vayu Cross-Platform Automation Daemon
 After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
 Wants=pipewire.service
 
 [Service]
 Type=simple
+PassEnvironment=WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE
 ExecStart=${bin_path} daemon start
 Restart=on-failure
 RestartSec=2
@@ -282,6 +332,7 @@ EOF
   fi
 
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE HYPRLAND_INSTANCE_SIGNATURE >/dev/null 2>&1 || true
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     systemctl --user enable --now vayu.service >/dev/null 2>&1 || true
     systemctl --user try-restart vayu.service >/dev/null 2>&1 || true
@@ -298,6 +349,7 @@ if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
   echo "vayu ${VER} is already installed (use --update to reinstall)."
   install_search_tools
   install_platform_skills
+  install_hyprland_config
   start_user_service
   exit 0
 fi
@@ -327,6 +379,7 @@ esac
 
 install_search_tools
 install_platform_skills
+install_hyprland_config
 start_user_service
 
 FINAL="$(installed_version || echo "$VER")"

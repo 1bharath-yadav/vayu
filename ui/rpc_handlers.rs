@@ -302,7 +302,6 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                         camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
                     });
-                    let _ = ev_tx.send(UiEvent::Toast("Saved live provider config".into()));
                 }
                 Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save live failed: {e}"))); }
             }
@@ -338,16 +337,19 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let audio_ok = r.get("audio_connected").and_then(Value::as_bool).unwrap_or(true);
                     let prov = r.get("provider").and_then(Value::as_str).unwrap_or("gemini");
                     let model = r.get("model").and_then(Value::as_str).unwrap_or("");
+                    let agent = r.get("agent").and_then(Value::as_str).unwrap_or("codex");
                     let label = match prov {
                         "ollama" => "Ollama Live",
                         "openai" => "OpenAI Realtime",
+                        "agent" => "Live Agent",
                         "gemini" => "Gemini Live",
                         _ => "Live",
                     };
+                    let detail = if prov == "agent" { agent } else { model };
                     let msg = if !audio_ok {
                         format!("{label} connected — audio bridge (:7880) unavailable")
-                    } else if !model.is_empty() {
-                        format!("{label} active ({model})")
+                    } else if !detail.is_empty() {
+                        format!("{label} active ({detail})")
                     } else {
                         format!("{label} active")
                     };
@@ -515,15 +517,13 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
             }
         }
         RpcCmd::SaveAgentConfig { default_backend, agents } => {
-            match rpc_call(ep, tok, "set_agent_config", json!({ "default_backend": default_backend, "agents": agents })) {
-                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Agent config saved".into())); }
-                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}"))); }
+            if let Err(e) = rpc_call(ep, tok, "set_agent_config", json!({ "default_backend": default_backend, "agents": agents })) {
+                let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}")));
             }
         }
         RpcCmd::SaveSwarmConfig(cfg) => {
-            match rpc_call(ep, tok, "set_swarm_config", json!({ "swarm": cfg })) {
-                Ok(_) => { let _ = ev_tx.send(UiEvent::Toast("Swarm config saved".into())); }
-                Err(e) => { let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}"))); }
+            if let Err(e) = rpc_call(ep, tok, "set_swarm_config", json!({ "swarm": cfg })) {
+                let _ = ev_tx.send(UiEvent::Toast(format!("Save failed: {e}")));
             }
         }
         RpcCmd::OpenSwarmWorker { id } => {

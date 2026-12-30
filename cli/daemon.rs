@@ -300,7 +300,6 @@ impl DaemonState {
 
 pub use crate::daemon_config::*;
 pub use crate::daemon_runtime::{call_daemon, run_daemon, stop_daemon};
-#[cfg(any(feature = "live-ws", test))]
 pub use crate::daemon_server::with_overlay_suspended;
 
 pub fn dispatch_rpc(state: &mut DaemonState, req: &RpcRequest, is_tcp: bool) -> RpcResponse {

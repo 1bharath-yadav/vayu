@@ -9,7 +9,7 @@ Cut a release in one step either from **GitHub → Actions → Release → Run w
 ./ops/vayu-release.sh patch   # or minor, major, or 0.6.0
 ```
 
-`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target with `--features live-ws`, publishes artifacts + `SHA256SUMS.txt` + `B2SUMS.txt`, attaches `PKGBUILD` and `vayu-bin.install` to the GitHub Release, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
+`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target, publishes artifacts with `SHA256SUMS.txt` and `B2SUMS.txt`, attaches `PKGBUILD` and `vayu-bin.install` to the GitHub Release, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
 
 ## Release assets (`v0.5.10`)
 
@@ -29,7 +29,7 @@ Cut a release in one step either from **GitHub → Actions → Release → Run w
 
 Every push and PR to `main` runs three jobs:
 
-1. **Backend tests & Windows cross-check**: enforces max file depth `<= 3` (excluding `mobile/` and `site/`), runs `bash -n ops/*.sh mobile/build.sh`, validates `ops/models.json` with `jq`, executes `cargo test --workspace`, checks `--features live-ws`, runs `vayu skill --check SKILL.md`, and cross-checks `x86_64-pc-windows-gnu`.
+1. **Backend tests & Windows cross-check**: enforces max file depth `<= 3` (excluding `mobile/` and `site/`), runs `bash -n ops/*.sh mobile/build.sh`, validates `ops/models.json` with `jq`, installs `libasound2-dev` and `gcc-mingw-w64-x86-64`, runs `cargo test --workspace` and `live/` tests, runs `vayu skill --check SKILL.md`, and cross-checks `x86_64-pc-windows-gnu`.
 2. **Rune UI overlay check (Linux)**: `cargo check --manifest-path ui/Cargo.toml`.
 3. **Android APK build check**: builds `mobile/build.sh --mode rune --abi arm64-v8a`, verifies APK size is under `15 MiB`, confirms `libvayu_ui.so` uses `ZIP_DEFLATED`, and verifies `extractNativeLibs=true`.
 

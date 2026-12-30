@@ -48,6 +48,14 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     let shared = Arc::new(Mutex::new(init_state));
     crate::artifact_http::spawn_artifact_http_server(shared.clone());
     crate::agent_pool::prewarm_configured(prewarm_cfg);
+    let warm_sweeper = tokio::spawn(async {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+        tick.tick().await; // skip immediate first tick
+        loop {
+            tick.tick().await;
+            let _ = crate::agent_pool::evict_idle();
+        }
+    });
     let my_pid = std::process::id().to_string();
 
     let sdir = state_dir();
@@ -147,6 +155,7 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
     if let Some(t) = tcp_task {
         t.abort();
     }
+    warm_sweeper.abort();
     let recorded = std::fs::read_to_string(pid_file_path()).unwrap_or_default();
     if recorded.trim() == my_pid {
         let _ = std::fs::remove_file(pid_file_path());

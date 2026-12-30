@@ -461,6 +461,34 @@ pub fn synthesize_with_sherpa_onnx_voice(text: &str, out_wav: &Path, voice: Opti
     std::fs::read(out_wav).map_err(VayuError::Io)
 }
 
+/// Filter a 16 kHz mono WAV through `sherpa-onnx-vad` (`silero_vad.onnx`).
+/// Returns `Ok(true)` when speech was written to `output_wav`, `Ok(false)` when pure silence/noise
+/// (44-byte header only), or `Err` when `sherpa-onnx-vad` or `silero_vad.onnx` is unavailable.
+pub fn silero_vad_filter_wav(input_wav: &Path, output_wav: &Path) -> Result<bool> {
+    let bin = find_bin("sherpa-onnx-vad")
+        .ok_or_else(|| VayuError::NotFound("sherpa-onnx-vad not found on PATH".into()))?;
+    let model = find_silero_vad_model()
+        .ok_or_else(|| VayuError::NotFound("silero_vad.onnx not found".into()))?;
+    let out = Command::new(bin)
+        .arg(format!("--silero-vad-model={}", model.display()))
+        .arg("--silero-vad-threshold=0.45")
+        .arg("--silero-vad-min-silence-duration=0.45")
+        .arg("--silero-vad-min-speech-duration=0.2")
+        .arg("--print-args=false")
+        .arg(input_wav)
+        .arg(output_wav)
+        .output()
+        .map_err(|e| VayuError::Runtime(format!("sherpa-onnx-vad spawn failed: {e}")))?;
+    if !out.status.success() {
+        return Err(VayuError::Runtime(format!(
+            "sherpa-onnx-vad failed: {}",
+            short_stderr(&out.stderr)
+        )));
+    }
+    let size = std::fs::metadata(output_wav).map(|m| m.len()).unwrap_or(0);
+    Ok(size > 44)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -351,13 +351,19 @@ pub fn render_call_mode(s: &DesktopState) -> El {
     let energy = live_energy(&s.mic_levels);
     let speaking = s.voice_state.eq_ignore_ascii_case("SPEAKING");
     let (cur_model, model_opts) = live_model_options(s);
-    let model_lbl = short_live_model(&cur_model);
+    let prov = s.live_config.get("provider").and_then(Value::as_str).unwrap_or("gemini");
+    let model_lbl = if prov == "agent" {
+        let ag = s.live_config.get("agent").and_then(Value::as_str).unwrap_or("codex");
+        format!("agent: {ag}")
+    } else {
+        short_live_model(&cur_model)
+    };
 
     let connecting = s.voice_state.eq_ignore_ascii_case("CONNECTING");
     let status_el = if connecting {
         activity_shimmer("Connecting", s.now)
     } else if s.online && !s.live_feature_ws {
-        lbl("Live WS unavailable — rebuild daemon with --features live-ws", 12.2, muted())
+        lbl("Live unavailable — update daemon", 12.2, muted())
     } else if s.live_running && speaking {
         activity_shimmer("Speaking", s.now)
     } else if s.live_running {

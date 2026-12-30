@@ -40,18 +40,14 @@ jobs:
             (.models | all(.id and .runtime and .kind and .label and .size and .match and ((.platforms | type == "array" and length > 0)) and (((.install_cmds | type == "object" and length > 0)) or (.install_cmd | type == "string" and length > 0)))) and
             ((.runtimes | map(.id)) as $rt | .models | all(.runtime as $r | $rt | index($r) != null))
           ' ops/models.json > /dev/null
+      - name: Install ALSA and MinGW dev headers (cpal + ring)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev gcc-mingw-w64-x86-64
       - name: Run workspace unit tests
         run: cargo test --workspace
       - name: Test standalone live crate
         run: cargo test --manifest-path live/Cargo.toml
-      - name: Install ALSA dev headers for live-ws (cpal)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
-      - name: Test vayu-cli with live-ws enabled
-        run: cargo test -p vayu-cli --features live-ws
-      - name: Check vayu-cli with live-ws enabled
-        run: cargo check -p vayu-cli --features live-ws
       - name: Verify SKILL.md stays in sync with CLI
         run: cargo run -q -p vayu-cli -- skill --check SKILL.md
       - name: Cross-check Windows target

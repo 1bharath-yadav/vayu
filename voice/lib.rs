@@ -10,7 +10,8 @@ pub mod sarvam;
 
 pub use adapters::{
     VoiceAdapterInfo, find_sherpa_tts_dir_in, find_sherpa_whisper_dir_in, find_silero_vad_model,
-    find_whisper_model_in, parse_voice_sid, probe_voice_adapters, synthesize_with_sherpa_onnx,
+    find_whisper_model_in, parse_voice_sid, probe_voice_adapters, silero_vad_filter_wav,
+    synthesize_with_sherpa_onnx,
     synthesize_with_sherpa_onnx_voice, transcribe_with_sherpa_onnx,
     transcribe_with_sherpa_onnx_model, transcribe_with_whisper_cli,
 };

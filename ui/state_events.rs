@@ -223,14 +223,21 @@ impl DesktopState {
                         self.installed_agents = installed_agents;
                     }
                     self.agent_configs = agents;
-                    self.sync_agent_edits();
+                    if !self.autosave_at.contains_key("agent") {
+                        self.sync_agent_edits();
+                    }
                 }
                 UiEvent::SwarmConfig(v) => {
                     self.swarm_config = v;
-                    self.sync_swarm_edits();
+                    if !self.autosave_at.contains_key("swarm") {
+                        self.sync_swarm_edits();
+                    }
                 }
                 UiEvent::LiveConfig { live, keys, running, camera_on, feature_live_ws } => {
-                    self.live_config = live;
+                    // Preserve unsaved live form edits across background SyncAll / LiveStart / LiveCamera refreshes.
+                    if !self.live_edits_dirty {
+                        self.live_config = live;
+                    }
                     self.live_keys = keys;
                     self.live_running = running;
                     if self.voice_state.eq_ignore_ascii_case("CONNECTING") {
@@ -248,7 +255,9 @@ impl DesktopState {
                     #[cfg(target_os = "android")]
                     let _ = camera_on;
                     self.live_feature_ws = feature_live_ws;
-                    self.sync_live_edits();
+                    if !self.live_edits_dirty || self.live_edits.is_empty() {
+                        self.sync_live_edits();
+                    }
                 }
                 UiEvent::LiveTranscript { turn_id, role, text, is_final } => {
                     self.apply_live_transcript(turn_id, &role, &text, is_final);
@@ -258,18 +267,25 @@ impl DesktopState {
                     self.dots = dots;
                 }
                 UiEvent::DotDetail(d) => {
+                    let same_id = self.orch.dot_detail.get("id") == d.get("id");
                     if let Some(id) = d.get("id").and_then(Value::as_str) {
                         self.orch.selected_dot_id = id.to_string();
                     }
                     self.orch.dot_detail = d;
-                    self.orch.sync_dot_edits();
+                    if !same_id || (!self.orch.dot_edits_dirty && !self.autosave_at.contains_key("dot")) {
+                        self.orch.sync_dot_edits();
+                    }
                 }
                 UiEvent::DotMemList(rows) => {
                     self.orch.dot_mem = rows;
                 }
                 UiEvent::RouteConfig(v) => {
+                    let incoming_g = v.get("mic_grace_ms").and_then(Value::as_u64).unwrap_or(1800);
+                    let cur_matches = self.orch.route_grace_in.text.trim().parse::<u64>().ok() == Some(incoming_g);
                     self.orch.route_config = v;
-                    self.orch.sync_route_edits();
+                    if !self.autosave_at.contains_key("route") && !cur_matches {
+                        self.orch.sync_route_edits();
+                    }
                 }
                 UiEvent::ServerStatus(v) => {
                     self.server_status = v;

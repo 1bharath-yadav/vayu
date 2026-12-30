@@ -43,7 +43,7 @@
         assert!(full.should_gate_mic(1100));
     }
 
-    #[cfg(all(feature = "live-ws", not(target_os = "android")))]
+    #[cfg(not(target_os = "android"))]
     #[test]
     #[ignore = "opens real host audio devices via cpal/ALSA-PipeWire"]
     fn cpal_arch_duplex_smoke() {

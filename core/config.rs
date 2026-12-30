@@ -497,12 +497,30 @@ fn default_true() -> bool {
     true
 }
 
+fn default_live_agent() -> String {
+    "codex".into()
+}
+
+/// Per-agent overrides applied only during Live Speech (`provider = "agent"`) turns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveAgentProfile {
+    pub model: String,
+    pub effort: String,
+    pub fast: bool,
+    pub extra_args: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LiveConfig {
     pub enabled: bool,
     pub provider: String,
     pub model: String,
+    #[serde(default = "default_live_agent")]
+    pub agent: String,
+    #[serde(default)]
+    pub agent_profiles: BTreeMap<String, LiveAgentProfile>,
     pub thinking_level: String,
     pub max_frame_edge: u32,
     pub jpeg_quality: u8,
@@ -520,6 +538,8 @@ impl Default for LiveConfig {
             enabled: false,
             provider: "gemini".into(),
             model: "gemini-4-live".into(),
+            agent: default_live_agent(),
+            agent_profiles: BTreeMap::new(),
             thinking_level: "minimal".into(),
             max_frame_edge: 1024,
             jpeg_quality: 75,

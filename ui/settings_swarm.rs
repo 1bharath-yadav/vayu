@@ -27,17 +27,22 @@ fn set_field(st: &mut DesktopState, key: &str, val: Value) {
     if let Some(m) = st.swarm_config.as_object_mut() {
         m.insert(key.to_string(), val);
     }
+    st.autosave_at.remove("swarm");
+    st.apply_swarm_edits();
+    st.send_rpc(RpcCmd::SaveSwarmConfig(st.swarm_config.clone()));
 }
 
 fn sw_input_row(s: &DesktopState, key: &str, title: &str, sub: &str, placeholder: &str, w: f32) -> El {
     let k = key.to_string();
     let input = if let Some(ed) = s.swarm_edits.get(key) {
         input_box(ed, format!("sw-in-{key}"), title, placeholder).on_edit(move |st: &mut DesktopState| {
+            st.schedule_autosave("swarm");
             st.swarm_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new(""))
         })
     } else {
         let tmp = rune::TextEdit::new("");
         input_box(&tmp, format!("sw-in-{key}"), title, placeholder).on_edit(move |st: &mut DesktopState| {
+            st.schedule_autosave("swarm");
             st.swarm_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new(""))
         })
     };
@@ -128,10 +133,9 @@ pub fn render_swarm(s: &DesktopState) -> El {
             "Swarm",
             None,
             vec![
-                secondary_pill("sw-refresh", "Reload", text_col()).on_press(|st: &mut DesktopState| st.send_rpc(RpcCmd::SyncAll)),
-                primary_pill("sw-save", "Save").on_press(|st: &mut DesktopState| {
-                    st.apply_swarm_edits();
-                    st.send_rpc(RpcCmd::SaveSwarmConfig(st.swarm_config.clone()));
+                secondary_pill("sw-refresh", "Reload", text_col()).on_press(|st: &mut DesktopState| {
+                    st.autosave_at.remove("swarm");
+                    st.send_rpc(RpcCmd::SyncAll);
                 }),
             ],
         ))
@@ -194,6 +198,9 @@ fn render_project_caps(s: &DesktopState) -> El {
                     {
                         pc.remove(&k_rm);
                     }
+                    st.autosave_at.remove("swarm");
+                    st.apply_swarm_edits();
+                    st.send_rpc(RpcCmd::SaveSwarmConfig(st.swarm_config.clone()));
                 }),
             ));
         }
@@ -213,6 +220,9 @@ fn render_project_caps(s: &DesktopState) -> El {
                     if let Some(pm) = pc.as_object_mut() { pm.insert(name, json!(cap)); }
                 }
                 st.orch.sw_proj_name.clear();
+                st.autosave_at.remove("swarm");
+                st.apply_swarm_edits();
+                st.send_rpc(RpcCmd::SaveSwarmConfig(st.swarm_config.clone()));
             })),
     ));
     settings_group(rows)
@@ -247,7 +257,7 @@ fn render_add_rule_section(s: &DesktopState) -> El {
             el().w(220.0).child(input_box(&s.orch.sw_rule_model, "sw-nr-model", "Model", "optional").on_edit(|st: &mut DesktopState| &mut st.orch.sw_rule_model))),
         settings_row(None, None, "Rationale", "Optional note for Firstmate", muted(),
             el().w(260.0).child(input_box(&s.orch.sw_rule_why, "sw-nr-why", "Why", "Fast low-cost execution").on_edit(|st: &mut DesktopState| &mut st.orch.sw_rule_why))),
-        settings_row(None, None, "Save rule", "Remember to click Save at top to persist", muted(),
+        settings_row(None, None, "Add rule", "Saved to your swarm config automatically", muted(),
             row().gap(8.0)
                 .child(secondary_pill("sw-nr-cancel", "Cancel", text_col()).on_press(|st: &mut DesktopState| { st.orch.sw_rule_open = false; }))
                 .child(primary_pill("sw-nr-add", "Add rule").on_press(|st: &mut DesktopState| {

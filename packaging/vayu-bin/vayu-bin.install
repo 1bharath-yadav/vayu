@@ -26,6 +26,12 @@ post_install() {
       systemctl --user enable --now vayu.service
 EOF
   fi
+  cat <<'EOF'
+==> Hyprland users: keep Vayu keybindings and overlay rules in ~/.config/hypr/vayu.conf
+    and load it from ~/.config/hypr/hyprland.conf with:
+      source = ~/.config/hypr/vayu.conf
+    (Or run ops/install-linux.sh --no-service to configure it automatically.)
+EOF
 }
 
 post_upgrade() {

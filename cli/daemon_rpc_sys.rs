@@ -371,6 +371,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save config.toml: {e}"), None));
             }
             state.cfg = next;
+            crate::agent_pool::sync_pinned_and_warm(&state.cfg);
             let mut out = live_config_snapshot_json(state);
             out["saved"] = json!(true);
             RpcResponse::ok(&req.id, out)

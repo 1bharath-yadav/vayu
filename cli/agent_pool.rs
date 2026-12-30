@@ -1,12 +1,14 @@
-//! Warm session pool keyed by `(agent, cwd)` honoring `[warm]` policy.
+//! Warm session pool keyed by `(agent, cwd)` honoring `[warm]` policy,
+//! keeping currently selected chat/live agents pinned warm through the daemon and
+//! cooling down all other idle agents after 10 minutes of inactivity.
 //! Supports native ACP v1 (`omp`, `agy`, `opencode`) and `codex app-server`.
 //! Falls back transparently to cold one-shot execution in `cli/agent.rs` if unavailable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vayu_core::config::{Config, WarmMode};
 use vayu_core::env::find_binary;
@@ -17,9 +19,23 @@ use crate::agent_codex::WarmCodexSession;
 use crate::agent_permissions::ApprovalHandler;
 use crate::agent_stream::EventSink;
 
+/// Idle duration before an unpinned warm agent subprocess is cooled down and terminated.
+pub const WARM_IDLE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+
 enum WarmClient {
     Acp(WarmAcpSession),
     Codex(WarmCodexSession),
+}
+
+struct WarmEntry {
+    client: WarmClient,
+    last_used: Instant,
+}
+
+#[derive(Default)]
+struct PoolState {
+    clients: HashMap<(String, String), WarmEntry>,
+    pinned: HashSet<String>,
 }
 
 impl WarmClient {
@@ -45,9 +61,65 @@ impl WarmClient {
     }
 }
 
-fn pool() -> &'static Mutex<HashMap<(String, String), WarmClient>> {
-    static POOL: OnceLock<Mutex<HashMap<(String, String), WarmClient>>> = OnceLock::new();
-    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+fn pool() -> &'static Mutex<PoolState> {
+    static POOL: OnceLock<Mutex<PoolState>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(PoolState::default()))
+}
+
+fn base_agent_name(key_agent: &str) -> &str {
+    key_agent.split('#').next().unwrap_or(key_agent)
+}
+
+fn is_warmable(agent: &str) -> bool {
+    matches!(agent, "omp" | "agy" | "opencode" | "codex")
+}
+
+fn compute_pinned_agents(cfg: &Config) -> HashSet<String> {
+    let mut set = HashSet::new();
+    let def = cfg.voice.default_backend.trim().to_ascii_lowercase();
+    if is_warmable(&def) {
+        set.insert(def);
+    }
+    if cfg.live.provider.trim().eq_ignore_ascii_case("agent") {
+        let la = cfg.live.agent.trim().to_ascii_lowercase();
+        if is_warmable(&la) {
+            set.insert(la);
+        }
+    }
+    set
+}
+
+fn should_evict_entry(key_agent: &str, last_used: Instant, now: Instant, pinned: &HashSet<String>) -> bool {
+    !pinned.contains(base_agent_name(key_agent)) && now.saturating_duration_since(last_used) >= WARM_IDLE_COOLDOWN
+}
+
+fn drain_expired_locked(state: &mut PoolState, now: Instant) -> Vec<((String, String), WarmClient)> {
+    let expired_keys: Vec<(String, String)> = state
+        .clients
+        .iter()
+        .filter(|(k, e)| should_evict_entry(&k.0, e.last_used, now, &state.pinned))
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut dropped = Vec::with_capacity(expired_keys.len());
+    for k in expired_keys {
+        if let Some(entry) = state.clients.remove(&k) {
+            let idle_sec = now.saturating_duration_since(entry.last_used).as_secs();
+            tracing::info!(agent = %k.0, idle_sec, "cooled down idle warm agent");
+            dropped.push((k, entry.client));
+        }
+    }
+    dropped
+}
+
+/// Cool down and terminate any unpinned warm agent idle for >= 10 minutes.
+pub fn evict_idle() -> usize {
+    let dropped = match pool().lock() {
+        Ok(mut state) => drain_expired_locked(&mut state, Instant::now()),
+        Err(_) => return 0,
+    };
+    let count = dropped.len();
+    drop(dropped);
+    count
 }
 
 fn warm_enabled(cfg: &Config, agent: &str) -> bool {
@@ -71,6 +143,14 @@ fn spawn_client(cfg: &Config, agent: &str, cwd: &Path) -> Option<WarmClient> {
     }
 }
 
+fn pool_key(agent: &str, pool_tag: Option<&str>, cwd: &Path) -> (String, String) {
+    let name = match pool_tag.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(tag) => format!("{agent}#{tag}"),
+        None => agent.to_string(),
+    };
+    (name, cwd.to_string_lossy().into_owned())
+}
+
 /// Returns `Some(Ok((agent, reply)))` when a warm session handled the turn cleanly,
 /// or `None` when the caller should fall back to the cold one-shot subprocess path.
 pub fn try_run_warm_turn(
@@ -83,7 +163,25 @@ pub fn try_run_warm_turn(
     on_event: Option<&EventSink>,
     on_approval: Option<&ApprovalHandler>,
 ) -> Option<Result<(String, String)>> {
-    if !matches!(agent, "omp" | "agy" | "opencode" | "codex") || !warm_enabled(cfg, agent) {
+    try_run_warm_turn_tagged(cfg, agent, None, false, prompt, timeout_sec, cancel, cwd, on_event, on_approval)
+}
+
+/// Like `try_run_warm_turn`, with an optional `pool_tag` so Live Agent turns stay warm without
+/// leaking conflicting model overrides into chat sessions, and `force_warm` for latency-critical live mode.
+#[allow(clippy::too_many_arguments)]
+pub fn try_run_warm_turn_tagged(
+    cfg: &Config,
+    agent: &str,
+    pool_tag: Option<&str>,
+    force_warm: bool,
+    prompt: &str,
+    timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
+    cwd: Option<&Path>,
+    on_event: Option<&EventSink>,
+    on_approval: Option<&ApprovalHandler>,
+) -> Option<Result<(String, String)>> {
+    if !matches!(agent, "omp" | "agy" | "opencode" | "codex") || (!force_warm && !warm_enabled(cfg, agent)) {
         return None;
     }
     let work_dir: PathBuf = cwd
@@ -91,15 +189,16 @@ pub fn try_run_warm_turn(
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let key = (agent.to_string(), work_dir.to_string_lossy().into_owned());
+    let key = pool_key(agent, pool_tag, &work_dir);
     let timeout = Duration::from_secs(timeout_sec.clamp(5, 300));
 
+    evict_idle();
     // Take ownership out of the map so concurrent turns on different agents never block each other.
     let mut client = {
-        let mut map = pool().lock().ok()?;
-        match map.remove(&key) {
-            Some(mut c) => {
-                if c.is_alive() { c } else { spawn_client(cfg, agent, &work_dir)? }
+        let mut state = pool().lock().ok()?;
+        match state.clients.remove(&key) {
+            Some(mut entry) => {
+                if entry.client.is_alive() { entry.client } else { spawn_client(cfg, agent, &work_dir)? }
             }
             None => spawn_client(cfg, agent, &work_dir)?,
         }
@@ -109,9 +208,9 @@ pub fn try_run_warm_turn(
     match res {
         Ok(reply) if !reply.is_empty() => {
             if client.is_alive()
-                && let Ok(mut map) = pool().lock()
+                && let Ok(mut state) = pool().lock()
             {
-                map.insert(key, client);
+                state.clients.insert(key, WarmEntry { client, last_used: Instant::now() });
             }
             Some(Ok((agent.to_string(), crate::agent::clean_reply(&reply, crate::agent::MAX_REPLY_CHARS))))
         }
@@ -123,9 +222,9 @@ pub fn try_run_warm_turn(
             let msg = e.to_string();
             if msg.contains("aborted by user") {
                 if client.is_alive()
-                    && let Ok(mut map) = pool().lock()
+                    && let Ok(mut state) = pool().lock()
                 {
-                    map.insert(key, client);
+                    state.clients.insert(key, WarmEntry { client, last_used: Instant::now() });
                 }
                 return Some(Err(e));
             }
@@ -135,8 +234,49 @@ pub fn try_run_warm_turn(
     }
 }
 
-/// Best-effort background pre-warming for agents set to `"warm"` in `[warm]`.
+fn spawn_warm_bg(cfg: Config, agent: String, pool_tag: Option<String>, cwd: PathBuf, label: &'static str) {
+    let key = pool_key(&agent, pool_tag.as_deref(), &cwd);
+    let already = pool().lock().ok().is_some_and(|s| s.clients.contains_key(&key));
+    if already {
+        return;
+    }
+    std::thread::spawn(move || {
+        let t0 = Instant::now();
+        if let Some(client) = spawn_client(&cfg, &agent, &cwd)
+            && let Ok(mut state) = pool().lock()
+        {
+            tracing::info!(
+                agent = %agent,
+                tag = pool_tag.as_deref().unwrap_or("shared"),
+                elapsed_ms = t0.elapsed().as_millis() as u64,
+                "{label}"
+            );
+            state.clients.entry(key).or_insert(WarmEntry { client, last_used: Instant::now() });
+        }
+    });
+}
+
+/// Pin currently selected chat/live agents so they stay warm in the daemon without cooling down,
+/// immediately pre-warm them in the background, and evict any unpinned agents idle >= 10 minutes.
+pub fn sync_pinned_and_warm(cfg: &Config) {
+    let pinned = compute_pinned_agents(cfg);
+    let dropped = if let Ok(mut state) = pool().lock() {
+        state.pinned = pinned.clone();
+        drain_expired_locked(&mut state, Instant::now())
+    } else {
+        Vec::new()
+    };
+    drop(dropped);
+
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    for agent in pinned {
+        spawn_warm_bg(cfg.clone(), agent, None, cwd.clone(), "selected agent pre-warmed");
+    }
+}
+
+/// Best-effort background pre-warming on daemon startup for pinned selected agents and `[warm] = warm`.
 pub fn prewarm_configured(cfg: Config) {
+    sync_pinned_and_warm(&cfg);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     for (agent, mode) in [
         ("omp", cfg.warm.omp),
@@ -146,19 +286,49 @@ pub fn prewarm_configured(cfg: Config) {
         if mode != WarmMode::Warm {
             continue;
         }
-        let key = (agent.to_string(), cwd.to_string_lossy().into_owned());
-        let already = pool().lock().ok().is_some_and(|m| m.contains_key(&key));
-        if already {
-            continue;
-        }
-        let cwd_c = cwd.clone();
-        let cfg_c = cfg.clone();
-        std::thread::spawn(move || {
-            if let Some(client) = spawn_client(&cfg_c, agent, &cwd_c)
-                && let Ok(mut map) = pool().lock()
-            {
-                map.entry(key).or_insert(client);
-            }
-        });
+        spawn_warm_bg(cfg.clone(), agent.to_string(), None, cwd.clone(), "agent pre-warmed");
+    }
+}
+
+/// Pre-warm the selected Live Agent in the background when a Live session starts.
+/// Shares the chat session's `(agent, cwd)` pool slot when `pool_tag` is `None`.
+pub fn prewarm_live_agent(cfg: Config, agent: String, pool_tag: Option<String>) {
+    if !is_warmable(&agent) {
+        return;
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    spawn_warm_bg(cfg, agent, pool_tag, cwd, "live agent pre-warmed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_selected_chat_and_live_agents_and_enforces_10m_cooldown() {
+        let mut cfg = Config::default();
+        cfg.voice.default_backend = "codex".into();
+        cfg.live.provider = "agent".into();
+        cfg.live.agent = "agy".into();
+        let pinned = compute_pinned_agents(&cfg);
+        assert!(pinned.contains("codex"));
+        assert!(pinned.contains("agy"));
+        assert!(!pinned.contains("omp"));
+
+        let now = Instant::now();
+        let stale = now - WARM_IDLE_COOLDOWN - Duration::from_secs(1);
+        let fresh = now - Duration::from_secs(60);
+        // Pinned agents (even with #live tag) never cool down.
+        assert!(!should_evict_entry("codex", stale, now, &pinned));
+        assert!(!should_evict_entry("agy#live:fast", stale, now, &pinned));
+        // Unpinned agents stay warm under 10 min and cool down after 10 min.
+        assert!(!should_evict_entry("omp", fresh, now, &pinned));
+        assert!(should_evict_entry("omp", stale, now, &pinned));
+
+        // Non-agent live provider pins only the chat default agent.
+        cfg.live.provider = "gemini".into();
+        let pinned_chat = compute_pinned_agents(&cfg);
+        assert!(pinned_chat.contains("codex"));
+        assert!(!pinned_chat.contains("agy"));
     }
 }

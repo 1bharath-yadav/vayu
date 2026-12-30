@@ -156,6 +156,37 @@ where
                 );
                 (resp.result.unwrap_or_else(|| json!({ "ok": resp.ok })), None)
             }
+            "clipboard_set" => {
+                let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                if text.is_empty() {
+                    return (json!({ "ok": false, "error": "text is required" }), None);
+                }
+                let cfg = state.lock().await.cfg.clone();
+                let (action, reason) = evaluate_input_gate(&cfg, name, "");
+                match action {
+                    GateAction::Deny => return (json!({ "ok": false, "denied": true, "reason": reason }), None),
+                    GateAction::Ask => {
+                        let ok = request_confirmation(
+                            &state,
+                            "Copy text to clipboard?".into(),
+                            reason,
+                            Duration::from_secs(CONFIRM_TIMEOUT_SEC),
+                        )
+                        .await;
+                        if !ok {
+                            return (json!({ "ok": false, "denied": true, "reason": "user denied or timed out" }), None);
+                        }
+                    }
+                    GateAction::Allow => {}
+                }
+                let res = tokio::task::spawn_blocking(move || crate::extras::clipboard_set(&text)).await;
+                let out = match res {
+                    Ok(Ok(v)) => v,
+                    Ok(Err(e)) => json!({ "ok": false, "error": e.to_string() }),
+                    Err(e) => json!({ "ok": false, "error": e.to_string() }),
+                };
+                (out, None)
+            }
             "clear_overlay" => {
                 let mut st = state.lock().await;
                 let resp = dispatch_rpc(
@@ -360,24 +391,34 @@ where
                 if raw_cmd.is_empty() {
                     return (json!({ "ok": false, "error": "cmd is required" }), None);
                 }
+                let cfg = state.lock().await.cfg.clone();
+                let (gate_action, gate_reason) = evaluate_input_gate(&cfg, "run_command", "");
+                if gate_action == GateAction::Deny {
+                    return (json!({ "ok": false, "denied": true, "reason": gate_reason }), None);
+                }
                 let parsed = crate::live_context::split_argv_no_shell(&raw_cmd).ok();
-                let safe_ro = parsed.as_deref().is_some_and(|argv| {
-                    crate::live_context::is_safe_readonly_argv_at(argv, cwd.as_deref())
+                let risky_reason = crate::live_context::is_destructive_command(&raw_cmd, cwd.as_deref());
+                let prompt_reason = risky_reason.map(|r| format!("High-risk command: {r}")).or_else(|| {
+                    (gate_action == GateAction::Ask).then_some(gate_reason)
                 });
-                if !safe_ro {
+                if let Some(reason) = prompt_reason {
                     let ok = request_confirmation(
                         &state,
-                        format!("Run shell command: {raw_cmd}"),
-                        "Not in strict read-only allowlist".into(),
+                        format!("Run command: {raw_cmd}"),
+                        reason.clone(),
                         Duration::from_secs(CONFIRM_TIMEOUT_SEC),
                     )
                     .await;
                     if !ok {
-                        return (json!({ "ok": false, "denied": true, "reason": "user denied or timed out" }), None);
+                        return (json!({ "ok": false, "denied": true, "reason": format!("denied ({reason})") }), None);
                     }
                 }
+                let use_argv = risky_reason.is_none()
+                    && parsed.as_deref().is_some_and(|argv| {
+                        crate::live_context::is_safe_readonly_argv_at(argv, cwd.as_deref())
+                    });
                 let out = tokio::task::spawn_blocking(move || {
-                    if safe_ro && let Some(argv) = parsed {
+                    if use_argv && let Some(argv) = parsed {
                         crate::live_context::run_command_bounded(&argv, None, cwd.as_deref(), timeout_sec)
                     } else {
                         crate::live_context::run_command_bounded(&[], Some(&raw_cmd), cwd.as_deref(), timeout_sec)
@@ -397,7 +438,14 @@ where
                 .or_else(|| args.get("key"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let (action, reason) = evaluate_input_gate(&cfg, name, arg_text);
+            // Do not match ordinary typed prose/comments against command risk patterns like
+            // "send" or "delete"; deny_apps/deny_titles/allow_apps/manual remain enforced.
+            let gate_text = if matches!(name, "type_text" | "click_text" | "scroll" | "click" | "drag" | "draw_canvas") {
+                ""
+            } else {
+                arg_text
+            };
+            let (action, reason) = evaluate_input_gate(&cfg, name, gate_text);
             match action {
                 GateAction::Deny => return (json!({ "ok": false, "denied": true, "reason": reason }), None),
                 GateAction::Ask => {
@@ -577,6 +625,14 @@ where
                     }
                     "type_text" => {
                         let t = args_clone.get("text").and_then(Value::as_str).unwrap_or("");
+                        if !t.is_ascii() {
+                            match crate::extras::clipboard_paste(backend.as_ref(), t) {
+                                Ok(v) => return Ok((v, None, None)),
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "unicode clipboard_paste failed, falling back to type_text");
+                                }
+                            }
+                        }
                         backend.type_text(t)?;
                         Ok((json!({ "ok": true, "chars": t.chars().count() }), None, None))
                     }

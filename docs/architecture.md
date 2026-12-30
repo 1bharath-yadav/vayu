@@ -1,4 +1,4 @@
-# Vayu — Cross-Platform Desktop & Mobile Automation Architecture
+# Vayu Cross-Platform Architecture
 
 > **Status note (2026-12-29):** This document includes historical design rationale. For the current feature matrix, see [platforms.md](platforms.md); for security behavior, see the [RPC reference](../site/src/content/docs/reference/rpc.mdx) and [repository security policy](../SECURITY.md). Source code is authoritative where older design details below differ.
 
@@ -11,7 +11,7 @@
 
 ## 1. Goals & Hard Constraints
 
-1. **Single unified Rust backend** with thin, compile-time-gated platform adapters (`PlatformBackend` trait) — no Python runtime, no duplicate `windows` or `ashpd` dependency trees, pure MIT/Apache-2.0 crates.
+1. **One Rust backend** with compile-time-gated platform adapters (`PlatformBackend` trait), no Python runtime, no duplicate `windows` or `ashpd` dependency trees, MIT/Apache-2.0 crates.
 2. **Different UI per surface:**
    - **Desktop (Linux / Windows):** GPU-rendered overlay via `anomalyco/rune` (pinned `dev` rev `fe9b5cfd5409a32d66958d3ecad4645197ae2c75`), transparent click-through always-on-top surface (`wlr-layer-shell` on Wayland, override-redirect on X11, `WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT` on Windows), headless `--snap` PNG verification.
    - **Android:** Shared Rune UI (`libvayu_ui.so` via `rune::android_main!` in `dev.rune.RuneActivity`) paired with thin Kotlin OS services (`VayuAndroidBridge.kt`, `BubbleService.kt`, `VoiceEngine.kt`, `QrScannerActivity.kt`, `WebViewActivity.kt`) connecting to the `vayu` daemon over fail-closed bearer-auth TCP/JSON-lines and optional Termux Self-ADB (`127.0.0.1:5555`).
@@ -34,7 +34,7 @@
 4. **Disk discipline (~18 GB free on host):**
    - `[profile.dev]` and `[profile.test]`: `debug = "line-tables-only"`, `incremental = false`. `[profile.release]`: `lto = "thin"`, `strip = true`, `opt-level = "z"`.
    - Keep `ui/` outside root `Cargo.toml` workspace members so backend builds/tests stay fast and lean.
-   - Cherry-pick `tokio` features (`rt`, `rt-multi-thread`, `net`, `io-util`, `time`, `process`, `macros`, `sync`, `signal`) — never `"full"`.
+   - Cherry-pick `tokio` features (`rt`, `rt-multi-thread`, `net`, `io-util`, `time`, `process`, `macros`, `sync`, `signal`), never `"full"`.
    - Disable heavy `rune` default features and drop `desktop-shell`; use `["full-runtime", "text-full", "icons", "svg", "x11", "headless", "cpu-boot", "retained-paint", "png", "embedded-fonts"]` plus `tooling` for `--snap`.
 
 ---
@@ -46,7 +46,7 @@
 | Python + C + QML split runtime with ad-hoc `scripts/` naming | Single Rust workspace with named domain crates (`core`, `platform`, `perception`, `voice`, `swarm`, `cli`, `ui`). |
 | GPL `hyprland` crate risk if ported | Pure `UnixStream` + `serde_json` Hyprland IPC (~60 LOC), keeping MIT/Apache-2.0. |
 | Duplicate `windows` (`0.61` vs `0.101`) / `ashpd` (`0.12` vs `0.14`) from `xcap` + `enigo` | Thin native adapters: `windows-sys` (`0.101`) on Windows, `ashpd` (`0.14`, `tokio`) + `grim`/`ydotool`/`wtype` or `zbus` on Linux. |
-| `aws-lc-rs` CMake/NASM build requirement in default HTTP crates | Zero C TLS crates: local Phonon TTS uses stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS REST/stream uses plain `curl` (no `ring`/`aws-lc-rs`/`mingw-w64-gcc` build dep). |
+| `aws-lc-rs` CMake/NASM build requirement in default HTTP crates | Local audio endpoints use stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS REST/stream uses plain `curl`. Live WebSocket (`vayu-live`) uses `rustls` (`ring`), so Linux cross-checks to `x86_64-pc-windows-gnu` install `gcc-mingw-w64-x86-64`. |
 | Hard-coded `omarchy-automation` paths & Python venv | XDG-standard `~/.config/vayu/config.toml` and `~/.local/share/vayu/` (with optional model lookup fallback to `~/.local/share/omarchy-automation/models/`). |
 | Separate `hud.sock` vs `omarchy-automation.sock` vs `voice.sock` fragmentation | Unified NDJSON RPC + pub/sub event bus over `$XDG_RUNTIME_DIR/vayu.sock` (`0600`). TCP requires a bearer token and restricts requests to the remote-safe method set; desktop window and raw input RPCs are unavailable over TCP. |
 

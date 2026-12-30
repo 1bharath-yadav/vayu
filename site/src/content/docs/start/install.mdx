@@ -5,7 +5,7 @@ description: Install Vayu from prebuilt releases, AUR, mise, Termux bionic, or s
 
 import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
-Vayu ships prebuilt binaries for Linux (`x86_64`, `aarch64`), Termux/Android bionic (`aarch64-linux-android`, no `glibc-runner` needed), Windows (`x86_64` CLI), and the Android Rune APK (`dev.vayu.bubble`). Every release binary is compiled with `--features live-ws` and published with `SHA256SUMS.txt` and `B2SUMS.txt`.
+Vayu ships prebuilt binaries for Linux (`x86_64`, `aarch64`), Termux/Android bionic (`aarch64-linux-android`, no `glibc-runner` needed), Windows (`x86_64` CLI), and the Android Rune APK (`dev.vayu.bubble`). Every release binary includes live voice/vision support and is published with `SHA256SUMS.txt` and `B2SUMS.txt`.
 
 ## Recommended installer
 
@@ -52,6 +52,9 @@ The wrapper script detects Termux, Linux, or Windows Git Bash and calls the matc
 | `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
 | `--no-deps` | Skip installing search tools (`fzf`, `rg`, `fd`, `jq`). |
 | `--no-service` | Skip enabling `vayu.service`. |
+| `--no-hyprland` | Skip creating `~/.config/hypr/vayu.conf` and adding `source = ~/.config/hypr/vayu.conf` to `hyprland.conf`. |
+
+When `~/.config/hypr/hyprland.conf` exists, `ops/install-linux.sh` creates `~/.config/hypr/vayu.conf` with default Vayu keybindings (if missing) and appends `source = ~/.config/hypr/vayu.conf` idempotently. See [Linux & Hyprland](/vayu/guides/linux-hyprland/) for Lua configs (`hyprland.lua`) and Linux-specific settings.
 
 **`ops/install-termux.sh`**
 
@@ -113,8 +116,8 @@ See [Android & Termux](/vayu/guides/android-termux/) for Self-ADB pairing, `runi
 cargo test --workspace
 cargo test --manifest-path ui/Cargo.toml
 
-# Build CLI and daemon (add --features live-ws for Gemini Live WebSocket sessions)
-cargo build --release -p vayu-cli --features live-ws
+# Build CLI and daemon (live voice/vision is built in)
+cargo build --release -p vayu-cli
 
 # Build desktop app and floating overlay HUD (Linux)
 cargo build --release --manifest-path ui/Cargo.toml
@@ -125,7 +128,7 @@ cargo check --workspace --target x86_64-pc-windows-gnu
 
 ### Linux desktop build dependencies
 
-On Ubuntu/Debian, install these before building `ui/` or `--features live-ws`:
+On Ubuntu/Debian, install these before building `vayu-cli` (ALSA for `cpal`) or `ui/`:
 
 ```bash
 sudo apt-get install -y \

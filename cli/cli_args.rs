@@ -122,7 +122,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: HudCmd,
     },
-    /// Control the bidirectional Live Reflex voice/vision session (`--features live-ws`)
+    /// Control the bidirectional Live Reflex voice/vision session
     Live {
         #[command(subcommand)]
         action: LiveCmd,
@@ -576,7 +576,7 @@ pub enum HudCmd {
 
 #[derive(Subcommand)]
 pub enum LiveCmd {
-    /// Start the speech-gated live WebSocket session (requires `--features live-ws` + GEMINI_API_KEY)
+    /// Start the live voice/vision session
     Start,
     /// Stop the active live WebSocket session
     Stop,

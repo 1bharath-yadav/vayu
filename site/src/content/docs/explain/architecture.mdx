@@ -15,7 +15,7 @@ Every tracked backend file sits at most three levels below the repo root (`crate
 | `platform/` | Adapters for Linux (Hyprland IPC, Wayland, X11), Windows (`windows-sys`, GDI `BitBlt` capture), and Android (ADB, Shizuku `rish`, `su`). |
 | `perception/` | FNV-1a tile diffing, dHash, `A1..H8` ASCII layout maps, `0..1000` coordinate grid overlay, OCR/VLM adapters, AX fusion. |
 | `voice/` | `sherpa-onnx`, Ollama audio, Sarvam REST via `curl`, Unicode/Indic TTS text filtering. |
-| `live/` | Gemini Live WebSocket client behind `--features live-ws` (excluded from default workspace). |
+| `live/` | Live voice/vision clients for Gemini Live, OpenAI Realtime, and Ollama (compiled into `vayu-cli`, excluded from default root test runs). |
 | `swarm/` | Atomic `swarm.json` registry, `herdr` (protocol 22) and `tmux` backends, Git/`treehouse` worktrees. |
 | `cli/` | `vayu` binary, unified daemon hub, `ConfirmBroker`, `agent_permissions.rs`, `agent_models.rs`, Dots memory, artifact HTTP+SSE server. |
 | `ui/` | Shared `anomalyco/rune` UI compiled as desktop `vayu-ui` (with `StatusNotifierItem` tray) and Android `libvayu_ui.so`. |
@@ -26,7 +26,7 @@ Every tracked backend file sits at most three levels below the repo root (`crate
 
 ## Build & dependency choices
 
-- **Zero C TLS crates:** Local audio endpoints use stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS requests invoke `curl`.
+- **Zero C TLS in `voice/`:** Local audio endpoints use stdlib `TcpStream` HTTP/1.1; Sarvam HTTPS requests invoke `curl`. `live/` uses `rustls` (`ring`) for WebSockets.
 - **Lean Tokio features:** Cherry-picked (`rt`, `rt-multi-thread`, `net`, `io-util`, `time`, `process`, `macros`, `sync`, `signal`) instead of `full`.
 - **Pure Rust Hyprland IPC:** Uses `UnixStream` + `serde_json` (~60 LOC), keeping the entire codebase MIT-licensed.
 - **Separated `ui/` crate:** Excluded from the root workspace so `cargo test --workspace` finishes in seconds without Wayland/Vulkan headers.

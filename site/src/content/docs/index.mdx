@@ -45,7 +45,7 @@ import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/comp
     </TabItem>
     <TabItem label="From source">
       ```bash
-      cargo build --release -p vayu-cli --features live-ws
+      cargo build --release -p vayu-cli
       cargo build --release --manifest-path ui/Cargo.toml
       ```
     </TabItem>
@@ -74,7 +74,7 @@ import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/comp
     Spawns coding agent workers in isolated Git worktrees via `herdr` or `tmux`. Tracks stall states, emits HUD lightning pulses, and stores scrubbed memories per Dot.
   </Card>
   <Card title="Voice & Live Reflex" icon="microphone">
-    Runs offline STT/TTS/VAD through `sherpa-onnx`, native Ollama audio discovery, or Sarvam AI cloud Indic speech. Supports bidirectional Gemini Live WebSocket sessions (`--features live-ws`).
+    Runs offline STT/TTS/VAD through `sherpa-onnx` and `silero-vad`, Ollama audio, or Sarvam AI cloud speech. Live mode supports Gemini Live, OpenAI Realtime, Ollama local vision, and CLI agents (`codex`, `claude`, `opencode`, `omp`, `agy`) directly in `vayu`.
   </Card>
 </CardGrid>
 

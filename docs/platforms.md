@@ -84,6 +84,35 @@ Every daemon shares the local RPC surface over a permission-restricted Unix sock
 
 ---
 
+## Per-Platform Setup & Settings
+
+Full Starlight guides live under `site/src/content/docs/guides/`:
+- `linux-hyprland.mdx` — Linux, Hyprland `vayu.conf`, `systemd --user`, and `ui.json`
+- `windows.mdx` — Windows `install-windows.ps1`, TCP daemon auth, Win32 backends, and `%APPDATA%\vayu\config.toml`
+- `android-termux.mdx` — Termux bionic CLI, `dev.vayu.bubble` APK, `runit`, and Self-ADB
+
+### Linux / Hyprland Setup & Settings
+
+When `~/.config/hypr/hyprland.conf` exists, `ops/install-linux.sh` creates `~/.config/hypr/vayu.conf` (if missing) and appends `source = ~/.config/hypr/vayu.conf` idempotently. Pass `--no-hyprland` to skip.
+
+- **Keybindings & overlay rules:** live in `~/.config/hypr/vayu.conf` (`SUPER+H` / `SUPER+SHIFT+H` toggle HUD, `SUPER+ALT+H` toggle live listening, `SUPER+SHIFT+Escape` abort). Clicking the **Vayu HUD** orb toggles Live Speech; dragging `>= 6 px` moves it and saves `(hud_x, hud_y)` in `~/.config/vayu/ui.json`.
+- **Hyprland 0.57+ / Omarchy Lua (`hyprland.lua`):** if only `hyprland.lua` exists, the installer skips `hyprland.conf`; put Lua `hl.bind(...)` / `hl.layer_rule(...)` rules in `~/.config/hypr/vayu.lua` and add `require("hypr.vayu")` to `hyprland.lua`.
+- **Config / socket / env:** `~/.config/vayu/config.toml` (`$XDG_CONFIG_HOME`), `$XDG_RUNTIME_DIR/vayu.sock`, optional `~/.config/vayu/env` for API keys, `systemd --user vayu.service`.
+- **Input / capture:** `grim` + `ydotool` / `wtype` + `wl-copy` on Wayland (`scrot` + `xdotool` + `xclip` + `wmctrl` on X11); AT-SPI is intentionally omitted.
+
+### Windows Setup & Settings
+
+- **Install:** `irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex` (CLI/daemon zip `vayu-*-x86_64-pc-windows-msvc.zip`).
+- **Config / daemon:** `%APPDATA%\vayu\config.toml`; run `vayu daemon start --tcp 127.0.0.1:7878` with bearer token (`daemon.auth_token` / `VAYU_DAEMON_TOKEN`; `daemon.allow_tcp_prompt = false` by default).
+- **Backends:** Win32 GDI (`PER_MONITOR_AWARE_V2`), `ax-win-uia` + `tesseract` hybrid, `SendInput`, PowerShell pickers.
+
+### Android / Termux Key Settings
+
+- **Config / socket:** `~/.config/vayu/config.toml`, `$TMPDIR/vayu.sock`, `runit` (`sv status vayu`).
+- **Defaults:** `[voice].default_backend = "codex"`, `sherpa-onnx` pinned at `v1.13.8` (or `sarvam`), `allow-external-apps=true` in `~/.termux/termux.properties`.
+
+---
+
 ## Android / Termux Setup Links
 
 ### 1. Termux & Termux:API

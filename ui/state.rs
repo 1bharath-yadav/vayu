@@ -162,7 +162,9 @@ pub struct DesktopState {
     pub live_camera_on: bool,
     pub live_feature_ws: bool,
     pub live_edits: BTreeMap<String, TextEdit>,
+    pub live_edits_dirty: bool,
     pub live_key_in: BTreeMap<String, TextEdit>,
+    pub autosave_at: BTreeMap<&'static str, f64>,
     pub cfg_endpoint: TextEdit,
     pub cfg_token: TextEdit,
     pub cfg_outdir: TextEdit,
@@ -321,6 +323,8 @@ impl DesktopState {
                 "enabled": false,
                 "provider": "gemini",
                 "model": "gemini-4-live",
+                "agent": "codex",
+                "agent_profiles": {},
                 "thinking_level": "minimal",
                 "max_frame_edge": 1024,
                 "jpeg_quality": 75,
@@ -335,7 +339,9 @@ impl DesktopState {
             live_camera_on: false,
             live_feature_ws: false,
             live_edits: BTreeMap::new(),
+            live_edits_dirty: false,
             live_key_in: BTreeMap::new(),
+            autosave_at: BTreeMap::new(),
             cfg_endpoint: TextEdit::new(&ep),
             cfg_token: TextEdit::new(&tok).secure(),
             cfg_outdir: TextEdit::new(&output_dir),
@@ -434,6 +440,18 @@ impl DesktopState {
         self.live_edits.insert("jpeg_quality".into(), TextEdit::new(&num_k("jpeg_quality", 75)));
         self.live_edits.insert("default_ttl_ms".into(), TextEdit::new(&num_k("default_ttl_ms", 5000)));
         self.live_edits.insert("post_action_delay_ms".into(), TextEdit::new(&num_k("post_action_delay_ms", 200)));
+        let profiles = m.and_then(|o| o.get("agent_profiles")).and_then(Value::as_object);
+        for agent in ["codex", "claude", "opencode", "omp", "agy"] {
+            let p = profiles.and_then(|pm| pm.get(agent)).and_then(Value::as_object);
+            let pm = p.and_then(|o| o.get("model")).and_then(Value::as_str).unwrap_or("");
+            let pe = p
+                .and_then(|o| o.get("extra_args"))
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+                .unwrap_or_default();
+            self.live_edits.insert(format!("agent_model_{agent}"), TextEdit::new(pm));
+            self.live_edits.insert(format!("agent_extra_{agent}"), TextEdit::new(&pe));
+        }
     }
 
     pub fn sync_swarm_edits(&mut self) {
@@ -462,6 +480,12 @@ impl DesktopState {
         if let Some(m) = entry.as_object_mut() {
             m.insert(key.to_string(), val);
         }
+        self.autosave_at.remove("agent");
+        self.apply_agent_edits();
+        self.send_rpc(RpcCmd::SaveAgentConfig {
+            default_backend: self.prefs.default_agent.clone(),
+            agents: self.agent_configs.clone(),
+        });
     }
 
     pub fn apply_agent_edits(&mut self) {

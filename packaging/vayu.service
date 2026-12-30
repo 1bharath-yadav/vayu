@@ -1,10 +1,12 @@
 [Unit]
 Description=Vayu Cross-Platform Automation Daemon
 After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
 Wants=pipewire.service
 
 [Service]
 Type=simple
+PassEnvironment=WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE
 ExecStart=/usr/bin/vayu daemon start
 Restart=on-failure
 RestartSec=2

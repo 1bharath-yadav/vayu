@@ -25,7 +25,7 @@ Three concrete gaps (verified in source):
 ## 3. Lessons Adopted from `omarchy-automation/SKILL.md`
 1. **Fast native routes before pixels:** focus/launch apps directly (`omarchy hyprland focus app <app>`, `Super+x` launcher on Omarchy; `am start`/`monkey` on Android; `Start-Process`/Win32 focus on Windows) instead of hunting desktop icons.
 2. **Keyboard shortcuts before GUI clicks:** inject a compact universal table (`Ctrl+t`, `Ctrl+l`, `Ctrl+w`, `Ctrl+r`, `Ctrl+f`, `Ctrl+c/v/z/s`, `Alt+Tab`, `Super+x` on Linux, `home/back/recents` on Android).
-3. **Tiny token budget + progressive disclosure:** keep the always-on Live prompt `< ~350 tokens`; expose deterministic high-leverage tools instead of dumping giant CLI manuals into the WebSocket setup message.
+3. **Tiny token budget + progressive disclosure:** keep the always-on Live prompt `< ~350 tokens`; expose deterministic tools instead of dumping giant CLI manuals into the WebSocket setup message.
 4. **Autonomous execution, gate only risky ops:** explore and execute benign actions (open app, switch workspace, open URL, read-only shell checks) immediately; gate destructive shell/input actions through `SafetyPolicy` + HUD `confirm_reply`.
 
 ---

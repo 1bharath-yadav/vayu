@@ -3,8 +3,6 @@
 //! framed PCM16 loopback backend, and half-duplex echo-tail cooldown that resets immediately
 //! on explicit barge-in flush.
 
-#![cfg_attr(not(feature = "live-ws"), allow(dead_code))]
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,6 +39,25 @@ pub trait LiveAudioDuplex: Send {
     #[allow(dead_code)]
     fn set_mic_muted(&mut self, muted: bool);
     fn stop(&mut self);
+}
+
+/// Synthesize a soft 140 ms dual-harmonic "warmed up & ready" chime (24 kHz mono s16 LE PCM).
+/// Zero external audio files, zero dependencies — works across Linux, Windows, and Android.
+pub fn ready_chime_pcm24k() -> Vec<u8> {
+    let total_samples = (LIVE_OUTPUT_RATE as usize * 140) / 1000;
+    let half = total_samples / 2;
+    let mut pcm = Vec::with_capacity(total_samples * 2);
+    for i in 0..total_samples {
+        let freq = if i < half { 523.25_f32 } else { 783.99_f32 }; // C5 -> G5
+        let local = if i < half { i } else { i - half } as f32;
+        let seg_len = if i < half { half } else { total_samples - half } as f32;
+        let env = (local / (LIVE_OUTPUT_RATE as f32 * 0.008)).min(1.0)
+            * ((seg_len - local) / (LIVE_OUTPUT_RATE as f32 * 0.025)).clamp(0.0, 1.0);
+        let t = i as f32 / LIVE_OUTPUT_RATE as f32;
+        let sample = ((2.0 * std::f32::consts::PI * freq * t).sin() * 0.14 * env * 32767.0) as i16;
+        pcm.extend_from_slice(&sample.to_le_bytes());
+    }
+    pcm
 }
 
 #[inline]
@@ -338,7 +355,7 @@ impl Drop for AndroidLiveAudio {
     }
 }
 
-/// No-op backend used when no hardware/loopback audio device is available or `live-ws` is disabled.
+/// No-op backend used when no hardware/loopback audio device is available.
 #[derive(Default)]
 pub struct NoopLiveAudio {
     pub gate: DuplexGate,
@@ -363,7 +380,7 @@ impl LiveAudioDuplex for NoopLiveAudio {
     }
 }
 
-#[cfg(all(feature = "live-ws", not(target_os = "android")))]
+#[cfg(not(target_os = "android"))]
 pub struct CpalLiveAudio {
     pub gate: DuplexGate,
     in_stream: Option<cpal::Stream>,
@@ -372,7 +389,7 @@ pub struct CpalLiveAudio {
     out_rate: u32,
 }
 
-#[cfg(all(feature = "live-ws", not(target_os = "android")))]
+#[cfg(not(target_os = "android"))]
 impl CpalLiveAudio {
     pub fn open(full_duplex: bool) -> Result<Self> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -445,7 +462,7 @@ impl CpalLiveAudio {
     }
 }
 
-#[cfg(all(feature = "live-ws", not(target_os = "android")))]
+#[cfg(not(target_os = "android"))]
 impl LiveAudioDuplex for CpalLiveAudio {
     fn start_capture(&mut self, tx: mpsc::Sender<AudioChunk>) -> Result<()> {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -566,7 +583,7 @@ pub fn create_live_audio(full_duplex: bool) -> Box<dyn LiveAudioDuplex> {
             Err(e) => tracing::warn!(error = %e, "Android audio loopback unavailable; falling back to NoopLiveAudio"),
         }
     }
-    #[cfg(all(feature = "live-ws", not(target_os = "android")))]
+    #[cfg(not(target_os = "android"))]
     {
         match CpalLiveAudio::open(full_duplex) {
             Ok(dev) => return Box::new(dev),

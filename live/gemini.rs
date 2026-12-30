@@ -5,9 +5,10 @@ use std::collections::VecDeque;
 use gemini_live::session::{ReconnectPolicy, Session, SessionConfig};
 use gemini_live::transport::{Auth, TransportConfig};
 use gemini_live::types::{
-    AudioTranscriptionConfig, Content, FunctionDeclaration, FunctionResponse, GenerationConfig,
-    MediaResolution, Modality, Part, ServerEvent, SessionResumptionConfig, SetupConfig,
-    ThinkingConfig, ThinkingLevel, Tool,
+    ActivityHandling, AudioTranscriptionConfig, Content, ContextWindowCompressionConfig,
+    FunctionDeclaration, FunctionResponse, GenerationConfig, MediaResolution, Modality, Part,
+    RealtimeInputConfig, ServerEvent, SessionResumptionConfig, SetupConfig, SlidingWindow,
+    ThinkingConfig, ThinkingLevel, Tool, TurnCoverage,
 };
 use serde_json::Value;
 use vayu_core::{Result, VayuError};
@@ -72,6 +73,17 @@ impl GeminiLiveSession {
             }),
             system_instruction,
             tools,
+            // Prevent hard ~2 min audio+video drops at the 128k-token ceiling; system_instruction stays pinned.
+            context_window_compression: Some(ContextWindowCompressionConfig {
+                trigger_tokens: Some(64_000),
+                sliding_window: Some(SlidingWindow { target_tokens: Some(32_000) }),
+            }),
+            // Include video frames sent between speech bursts so post-tool frames are never dropped.
+            realtime_input_config: Some(RealtimeInputConfig {
+                activity_handling: Some(ActivityHandling::StartOfActivityInterrupts),
+                turn_coverage: Some(TurnCoverage::TurnIncludesAllInput),
+                ..Default::default()
+            }),
             session_resumption: Some(SessionResumptionConfig::default()),
             input_audio_transcription: Some(AudioTranscriptionConfig::default()),
             output_audio_transcription: Some(AudioTranscriptionConfig::default()),
@@ -160,7 +172,7 @@ fn map_server_event(ev: ServerEvent, out: &mut VecDeque<LiveEvent>) {
         }
         ServerEvent::ToolCallCancellation(ids) => out.push_back(LiveEvent::ToolCallCancelled(ids)),
         ServerEvent::Interrupted => out.push_back(LiveEvent::Interrupted),
-        ServerEvent::TurnComplete | ServerEvent::GenerationComplete => {
+        ServerEvent::TurnComplete => {
             out.push_back(LiveEvent::TurnComplete);
         }
         ServerEvent::GoAway { time_left } => out.push_back(LiveEvent::GoAway {

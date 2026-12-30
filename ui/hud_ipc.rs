@@ -92,6 +92,54 @@ pub(super) fn send_daemon_fire_and_forget(method: &'static str, params: serde_js
     });
 }
 
+#[cfg(all(unix, not(target_os = "android")))]
+pub(super) fn send_daemon_live_toggle(shared: Arc<Mutex<SharedHud>>, method: &'static str) {
+    let tok = resolve_hud_token();
+    std::thread::spawn(move || {
+        use std::os::unix::net::UnixStream;
+        let err_msg = match UnixStream::connect(socket_path()) {
+            Ok(mut stream) => {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                let mut req = serde_json::json!({ "id": "hud-live", "method": method, "params": {} });
+                if !tok.is_empty() {
+                    req["token"] = serde_json::Value::String(tok);
+                }
+                match serde_json::to_vec(&req) {
+                    Ok(mut bytes) => {
+                        bytes.push(b'\n');
+                        if let Err(e) = stream.write_all(&bytes).and_then(|()| stream.flush()) {
+                            Some(format!("Live request failed: {e}"))
+                        } else {
+                            let mut line = String::new();
+                            if BufReader::new(stream).read_line(&mut line).is_ok()
+                                && let Ok(resp) = serde_json::from_str::<serde_json::Value>(line.trim())
+                                && resp.get("ok").and_then(serde_json::Value::as_bool) == Some(false)
+                            {
+                                resp.pointer("/error/message")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(|m| m.to_string())
+                            } else {
+                                None
+                            }
+                        }
+                    }
+                    Err(e) => Some(format!("Live request encode failed: {e}")),
+                }
+            }
+            Err(e) => Some(format!("Daemon offline: {e}")),
+        };
+        if let Some(msg) = err_msg
+            && let Ok(mut st) = shared.lock()
+        {
+            st.reply_text = msg;
+        }
+    });
+}
+
+#[cfg(any(not(unix), target_os = "android"))]
+pub(super) fn send_daemon_live_toggle(_shared: Arc<Mutex<SharedHud>>, _method: &'static str) {}
+
 #[cfg(any(not(unix), target_os = "android"))]
 pub(super) fn send_daemon_fire_and_forget(_method: &'static str, _params: serde_json::Value, _delay_ms: u64) {}
 

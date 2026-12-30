@@ -2,21 +2,15 @@
 //! Bridges `vayu-voice` STT/TTS providers (`sherpa-onnx` default, `ollama`, `sarvam`) into
 //! 16 kHz input / 24 kHz output PCM16 mono streams.
 
-#![cfg_attr(not(feature = "live-ws"), allow(dead_code))]
-
 use std::path::PathBuf;
-#[cfg(feature = "live-ws")]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(feature = "live-ws")]
 use vayu_core::config::Config;
 use vayu_core::config::writable_temp_dir;
 use vayu_core::{Result, VayuError};
-#[cfg(feature = "live-ws")]
 use vayu_live::ollama::OllamaSpeechHooks;
 
-#[cfg(feature = "live-ws")]
 use crate::live_audio::LIVE_INPUT_RATE;
 use crate::live_audio::{LIVE_OUTPUT_RATE, f32_to_pcm16_le, resample_mono_f32};
 
@@ -113,7 +107,6 @@ pub fn decode_wav_to_pcm24k(wav: &[u8]) -> Result<Vec<u8>> {
 
 /// Compact (~120-token) live system prompt for local Ollama VLMs so prompt + 13 tools + 1024px
 /// frame stay around ~2.3k tokens inside Ollama's 4096 default context window.
-#[cfg(feature = "live-ws")]
 pub fn build_compact_ollama_prompt(
     platform: &str,
     windows: &[vayu_core::WindowInfo],
@@ -144,20 +137,40 @@ pub fn build_compact_ollama_prompt(
 
 /// Build STT/TTS hooks honoring `[voice]`/`[tts]` config (`sherpa-onnx` default for non-audio VLMs
 /// such as `qwen3-vl:4b-instruct`, or `ollama` / `sarvam` when explicitly selected).
-#[cfg(feature = "live-ws")]
 pub fn build_ollama_speech_hooks(cfg: &Config, platform: &str) -> OllamaSpeechHooks {
     let ollama_url = vayu_live::ollama::resolve_ollama_url("");
     let stt_provider = cfg.voice.stt_provider.trim().to_ascii_lowercase();
+    let vad_mode = cfg.voice.vad.trim().to_ascii_lowercase();
+    let use_silero_vad = !matches!(vad_mode.as_str(), "off" | "energy" | "none");
     let voice_cfg = cfg.voice.clone();
     let stt_url = ollama_url.clone();
     let stt = Arc::new(move |pcm16k: &[u8]| -> Result<String> {
         let wav = temp_wav_path("vayu-live-stt");
         std::fs::write(&wav.0, encode_pcm16_wav(pcm16k, LIVE_INPUT_RATE)).map_err(VayuError::Io)?;
+        let vad_wav = temp_wav_path("vayu-live-vad");
+        let stt_path = if use_silero_vad {
+            match vayu_voice::silero_vad_filter_wav(&wav.0, &vad_wav.0) {
+                Ok(true) => {
+                    tracing::debug!(raw_bytes = pcm16k.len(), "silero-vad kept speech segment");
+                    &vad_wav.0
+                }
+                Ok(false) => {
+                    tracing::debug!(raw_bytes = pcm16k.len(), "silero-vad dropped non-speech chunk");
+                    return Ok(String::new());
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "silero-vad unavailable; using raw energy-gated WAV");
+                    &wav.0
+                }
+            }
+        } else {
+            &wav.0
+        };
         match stt_provider.as_str() {
-            "ollama" => vayu_voice::ollama_transcribe(&wav.0, None, &stt_url),
-            "sarvam" => vayu_voice::stt_transcribe_file(&wav.0, &voice_cfg),
-            "whisper-cli" | "whisper-cpp" => vayu_voice::transcribe_with_whisper_cli(&wav.0, None),
-            _ => vayu_voice::transcribe_with_sherpa_onnx_model(&wav.0, None),
+            "ollama" => vayu_voice::ollama_transcribe(stt_path, None, &stt_url),
+            "sarvam" => vayu_voice::stt_transcribe_file(stt_path, &voice_cfg),
+            "whisper-cli" | "whisper-cpp" => vayu_voice::transcribe_with_whisper_cli(stt_path, None),
+            _ => vayu_voice::transcribe_with_sherpa_onnx_model(stt_path, None),
         }
     });
 
@@ -237,7 +250,6 @@ mod tests {
         assert_eq!(pcm24.len(), 480);
     }
 
-    #[cfg(feature = "live-ws")]
     #[tokio::test]
     #[ignore = "live E2E voice pipeline requiring sherpa-onnx models + local Ollama qwen3-vl:4b-instruct"]
     async fn live_e2e_tts_wav_to_ollama_to_audio_out() {

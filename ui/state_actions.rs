@@ -227,6 +227,51 @@ impl DesktopState {
         }
     }
 
+    /// Schedule a debounced auto-save for a settings group (`"live"`, `"agent"`, `"swarm"`, `"shortcuts"`, `"route"`, `"dot"`).
+    pub fn schedule_autosave(&mut self, key: &'static str) {
+        self.autosave_at.insert(key, self.now + 0.45);
+    }
+
+    /// Flush any debounced auto-save timers whose deadline has passed.
+    pub fn flush_autosaves(&mut self, now: f64) {
+        if self.autosave_at.is_empty() {
+            return;
+        }
+        let due: Vec<&'static str> = self
+            .autosave_at
+            .iter()
+            .filter_map(|(&k, &at)| (now >= at).then_some(k))
+            .collect();
+        for key in due {
+            self.autosave_at.remove(key);
+            match key {
+                "live" => crate::settings_live::save_live_config_now(self),
+                "agent" => {
+                    self.apply_agent_edits();
+                    self.send_rpc(RpcCmd::SaveAgentConfig {
+                        default_backend: self.prefs.default_agent.clone(),
+                        agents: self.agent_configs.clone(),
+                    });
+                }
+                "swarm" => {
+                    self.apply_swarm_edits();
+                    self.send_rpc(RpcCmd::SaveSwarmConfig(self.swarm_config.clone()));
+                }
+                "shortcuts" => {
+                    self.prefs.quick_entry_shortcut = self.shortcut_quick_in.text.trim().to_string();
+                    self.prefs.dictation_shortcut = self.shortcut_dict_in.text.trim().to_string();
+                    self.prefs.save();
+                }
+                "route" => crate::settings_dots::save_route_config_now(self),
+                "dot" => {
+                    let patch = self.orch.build_dot_patch();
+                    self.send_rpc(RpcCmd::UpdateDot(patch));
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn build_params_json(&self) -> Value {
         let mut obj = serde_json::Map::new();
         for (k, v) in &self.params_draft {

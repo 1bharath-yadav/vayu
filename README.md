@@ -118,8 +118,8 @@ Command approvals and multi-choice questions appear in the chat permission dock 
 cargo test --workspace
 cargo test --manifest-path ui/Cargo.toml
 
-# Daemon and CLI (add --features live-ws for Gemini Live WebSocket sessions)
-cargo build --release -p vayu-cli --features live-ws
+# Daemon and CLI (includes live voice/vision adapters)
+cargo build --release -p vayu-cli
 
 # Desktop UI and overlay HUD (Linux)
 cargo build --release --manifest-path ui/Cargo.toml
@@ -142,7 +142,7 @@ cd site && npm ci && npm run build
 | `platform/` | Linux (Hyprland IPC, Wayland, X11), Windows (`windows-sys`), and Android (ADB, Shizuku `rish`, `su`) adapters |
 | `perception/` | Tile diffing, dHash, `A1..H8` ASCII maps, `0..1000` grid overlay, OCR/VLM adapters, AX fusion |
 | `voice/` | `sherpa-onnx`, Ollama audio, Sarvam REST (`curl`), Indic/Unicode TTS filtering |
-| `live/` | Gemini Live WebSocket client behind `--features live-ws` |
+| `live/` | Live voice/vision clients (Gemini Live, OpenAI Realtime, Ollama local) |
 | `swarm/` | Atomic registry, `herdr` and `tmux` backends, Git worktrees |
 | `cli/` | `vayu` binary, daemon hub, `ConfirmBroker`, permission rules, model discovery, Dots, artifact HTTP+SSE |
 | `ui/` | Shared Rune UI for desktop `vayu-ui` and Android `libvayu_ui.so` |

@@ -203,7 +203,7 @@ jobs:
             libxcursor-dev libxrandr-dev libxi-dev libfontconfig1-dev libvulkan-dev \
             libasound2-dev dpkg-dev
       - name: Build vayu CLI (release)
-        run: cargo build --release -p vayu-cli --features live-ws
+        run: cargo build --release -p vayu-cli
       - name: Build vayu-ui overlay (release)
         run: cargo build --release --manifest-path ui/Cargo.toml
       - name: Package tar.gz and .deb
@@ -281,7 +281,7 @@ jobs:
           export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
-          cargo build --release -p vayu-cli --features live-ws --target aarch64-linux-android
+          cargo build --release -p vayu-cli --target aarch64-linux-android
           "${NDK_BIN}/llvm-strip" target/aarch64-linux-android/release/vayu
           ARCHIVE="vayu-${VER}-aarch64-linux-android"
           mkdir -p "dist/${ARCHIVE}"
@@ -320,7 +320,7 @@ jobs:
         with:
           key: win-backend-${{ matrix.arch }}
       - name: Build vayu.exe (release)
-        run: cargo build --release -p vayu-cli --features live-ws --target ${{ matrix.target }}
+        run: cargo build --release -p vayu-cli --target ${{ matrix.target }}
       - name: Package Windows zip (CLI)
         shell: pwsh
         env:
@@ -445,7 +445,7 @@ jobs:
           target_commitish: ${{ needs.tag.outputs.sha || github.sha }}
           generate_release_notes: true
           body: |
-            Full release artifacts for Linux (`x86_64`, `aarch64` — `.tar.gz` and `.deb`, including `vayu` CLI + `vayu-ui` Rune overlay), **Termux / Android bionic (`aarch64-linux-android.tar.gz`, zero `glibc-runner` needed)**, Windows (`x86_64` — `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk` — compressed `~10 MiB` Rune APK with automatic GPU-to-CPU fallback), all built with `--features live-ws`, plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+            Release artifacts for Linux (`x86_64`, `aarch64` `.tar.gz` and `.deb`, including `vayu` CLI and `vayu-ui`), Termux/Android bionic (`aarch64-linux-android.tar.gz`, no `glibc-runner` needed), Windows (`x86_64` `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk`), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
 
   publish-aur:

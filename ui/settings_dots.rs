@@ -12,15 +12,31 @@ use crate::rpc::RpcCmd;
 use crate::state::{AGENTS, DesktopState};
 use crate::theme::{accent, green, input_box, lbl_b, muted, primary_pill, red, secondary_pill, text_col};
 
+pub(crate) fn save_route_config_now(st: &mut DesktopState) {
+    let target = st.orch.route_config.get("mic_stt_target").and_then(Value::as_str).unwrap_or("firstmate").to_string();
+    let grace = st.orch.route_grace_in.text.trim().parse::<u64>().unwrap_or(1800).min(5000);
+    let sp = st.orch.route_config.get("mic_speak_reply").and_then(Value::as_bool).unwrap_or(true);
+    let fl = st.orch.route_config.get("live_strict_fail_loud").and_then(Value::as_bool).unwrap_or(true);
+    st.send_rpc(RpcCmd::SaveRouteConfig { mic_target: target, mic_grace_ms: grace, mic_speak_reply: sp, live_strict_fail_loud: fl });
+}
+
 fn dot_input_row(s: &DesktopState, key: &str, title: &str, sub: &str, placeholder: &str) -> El {
     let k = key.to_string();
     let input = if let Some(ed) = s.orch.dot_edits.get(key) {
         input_box(ed, format!("dot-in-{}-{key}", s.orch.selected_dot_id), title, placeholder)
-            .on_edit(move |st: &mut DesktopState| st.orch.dot_edits.entry(k.clone()).or_insert_with(|| TextEdit::new("")))
+            .on_edit(move |st: &mut DesktopState| {
+                st.orch.dot_edits_dirty = true;
+                st.schedule_autosave("dot");
+                st.orch.dot_edits.entry(k.clone()).or_insert_with(|| TextEdit::new(""))
+            })
     } else {
         let tmp = TextEdit::new("");
         input_box(&tmp, format!("dot-in-{}-{key}", s.orch.selected_dot_id), title, placeholder)
-            .on_edit(move |st: &mut DesktopState| st.orch.dot_edits.entry(k.clone()).or_insert_with(|| TextEdit::new("")))
+            .on_edit(move |st: &mut DesktopState| {
+                st.orch.dot_edits_dirty = true;
+                st.schedule_autosave("dot");
+                st.orch.dot_edits.entry(k.clone()).or_insert_with(|| TextEdit::new(""))
+            })
     };
     settings_row(None, None, title, sub, muted(), el().w(260.0).child(input))
 }
@@ -55,6 +71,8 @@ pub fn render_dots(s: &DesktopState) -> El {
                         if let Some(m) = st.orch.route_config.as_object_mut() {
                             m.insert("mic_stt_target".into(), Value::String(target.clone()));
                         }
+                        st.autosave_at.remove("route");
+                        save_route_config_now(st);
                     },
                 )
             })
@@ -71,7 +89,10 @@ pub fn render_dots(s: &DesktopState) -> El {
             muted(),
             el().w(110.0).child(
                 input_box(&s.orch.route_grace_in, "rt-grace-in", "Grace ms", "1800")
-                    .on_edit(|st: &mut DesktopState| &mut st.orch.route_grace_in),
+                    .on_edit(|st: &mut DesktopState| {
+                        st.schedule_autosave("route");
+                        &mut st.orch.route_grace_in
+                    }),
             ),
         ),
         settings_switch_row("rt-speak", None, "Speak Mic replies", "Read agent answers aloud after Mic turns", speak_reply, false)
@@ -79,27 +100,17 @@ pub fn render_dots(s: &DesktopState) -> El {
                 if let Some(m) = st.orch.route_config.as_object_mut() {
                     m.insert("mic_speak_reply".into(), Value::Bool(!speak_reply));
                 }
+                st.autosave_at.remove("route");
+                save_route_config_now(st);
             }),
-        settings_switch_row("rt-loud", None, "Strict Live fail-loud", "Show explicit error if live-ws is unavailable", fail_loud, false)
+        settings_switch_row("rt-loud", None, "Strict Live fail-loud", "Show explicit error if live session cannot start", fail_loud, false)
             .on_press(move |st: &mut DesktopState| {
                 if let Some(m) = st.orch.route_config.as_object_mut() {
                     m.insert("live_strict_fail_loud".into(), Value::Bool(!fail_loud));
                 }
+                st.autosave_at.remove("route");
+                save_route_config_now(st);
             }),
-        settings_row(
-            None,
-            None,
-            "Persist routing",
-            "Writes [route] in ~/.config/vayu/config.toml",
-            muted(),
-            primary_pill("rt-save", "Save route").on_press(|st: &mut DesktopState| {
-                let target = st.orch.route_config.get("mic_stt_target").and_then(Value::as_str).unwrap_or("firstmate").to_string();
-                let grace = st.orch.route_grace_in.text.trim().parse::<u64>().unwrap_or(1800).min(5000);
-                let sp = st.orch.route_config.get("mic_speak_reply").and_then(Value::as_bool).unwrap_or(true);
-                let fl = st.orch.route_config.get("live_strict_fail_loud").and_then(Value::as_bool).unwrap_or(true);
-                st.send_rpc(RpcCmd::SaveRouteConfig { mic_target: target, mic_grace_ms: grace, mic_speak_reply: sp, live_strict_fail_loud: fl });
-            }),
-        ),
     ]);
 
     // 2. Dot selector strip + optional create form
@@ -109,6 +120,11 @@ pub fn render_dots(s: &DesktopState) -> El {
             .map(|id| {
                 let id_c = id.clone();
                 segmented_item(format!("dot-sel-{id}"), id.clone(), sel_id == *id).on_press(move |st: &mut DesktopState| {
+                    if st.autosave_at.remove("dot").is_some() {
+                        let patch = st.orch.build_dot_patch();
+                        st.send_rpc(RpcCmd::UpdateDot(patch));
+                    }
+                    st.orch.dot_edits_dirty = false;
                     st.orch.selected_dot_id = id_c.clone();
                     st.send_rpc(RpcCmd::GetDot(id_c.clone()));
                     st.send_rpc(RpcCmd::DotMemLs { id: id_c.clone(), query: st.orch.dot_mem_query.text.clone() });
@@ -171,10 +187,6 @@ pub fn render_dots(s: &DesktopState) -> El {
                 st.show_toast(format!("Chat & Mic target: {sel_for_active}"));
             })
         },
-        primary_pill("dot-save-prof", "Save Dot").on_press(|st: &mut DesktopState| {
-            let patch = st.orch.build_dot_patch();
-            st.send_rpc(RpcCmd::UpdateDot(patch));
-        }),
     ];
     if !is_builtin {
         header_actions.push(
@@ -202,6 +214,10 @@ pub fn render_dots(s: &DesktopState) -> El {
                 let v = ag.to_string();
                 segmented_item(format!("dot-ag-{ag}"), ag, cur_agent == ag).on_press(move |st: &mut DesktopState| {
                     st.orch.dot_edits.insert("default_agent".into(), TextEdit::new(&v));
+                    st.orch.dot_edits_dirty = true;
+                    st.autosave_at.remove("dot");
+                    let patch = st.orch.build_dot_patch();
+                    st.send_rpc(RpcCmd::UpdateDot(patch));
                 })
             }).collect(),
         )),
@@ -212,6 +228,10 @@ pub fn render_dots(s: &DesktopState) -> El {
                 let v = ef.to_string();
                 segmented_item(format!("dot-ef-{disp}"), disp, cur_effort == ef).on_press(move |st: &mut DesktopState| {
                     st.orch.dot_edits.insert("effort".into(), TextEdit::new(&v));
+                    st.orch.dot_edits_dirty = true;
+                    st.autosave_at.remove("dot");
+                    let patch = st.orch.build_dot_patch();
+                    st.send_rpc(RpcCmd::UpdateDot(patch));
                 })
             }).collect(),
         )),
@@ -292,6 +312,9 @@ pub fn render_dots(s: &DesktopState) -> El {
             None,
             vec![
                 secondary_pill("dot-reload", "Reload", text_col()).on_press(|st: &mut DesktopState| {
+                    st.autosave_at.remove("dot");
+                    st.autosave_at.remove("route");
+                    st.orch.dot_edits_dirty = false;
                     let cur = st.orch.selected_dot_id.clone();
                     st.send_rpc(RpcCmd::ListDots);
                     st.send_rpc(RpcCmd::GetDot(cur.clone()));

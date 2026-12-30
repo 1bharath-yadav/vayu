@@ -456,6 +456,7 @@ pub fn main_poll(s: &mut DesktopState, t: f64, tx: &mut Tx) -> bool {
         }
     }
     s.check_composer_triggers();
+    s.flush_autosaves(t);
     if (s.voice_busy || s.live_running || s.overlays.call_mode_open)
         && let Ok(lv) = s.shared_levels.lock()
         && !lv.is_empty()

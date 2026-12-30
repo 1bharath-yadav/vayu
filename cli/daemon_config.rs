@@ -246,7 +246,7 @@ pub const ALLOWED_API_KEYS: &[&str] = &[
 pub fn live_config_snapshot_json(state: &DaemonState) -> Value {
     json!({
         "live": state.cfg.live,
-        "feature_live_ws": cfg!(feature = "live-ws"),
+        "feature_live_ws": true,
         "running": state.live_running,
         "camera_on": state.live_camera_on,
         "env_file": vayu_core::config::env_file_path().display().to_string(),
@@ -266,12 +266,47 @@ pub fn apply_live_config_patch(cfg: &mut Config, params: &Value) -> Result<()> {
     }
     if let Some(v) = src.get("provider").and_then(Value::as_str) {
         let p = v.trim().to_ascii_lowercase();
-        if !matches!(p.as_str(), "gemini" | "ollama" | "openai") {
+        if !matches!(p.as_str(), "gemini" | "ollama" | "openai" | "agent") {
             return Err(VayuError::InvalidArgs(format!(
-                "unsupported live provider '{p}' (use gemini, ollama, or openai)"
+                "unsupported live provider '{p}' (use gemini, ollama, openai, or agent)"
             )));
         }
         cfg.live.provider = p;
+    }
+    if let Some(v) = src.get("agent").and_then(Value::as_str) {
+        let a = v.trim().to_ascii_lowercase();
+        if !crate::agent::SUPPORTED_AGENTS.contains(&a.as_str()) {
+            return Err(VayuError::InvalidArgs(format!(
+                "unsupported live agent '{a}' (use: {})",
+                crate::agent::SUPPORTED_AGENTS.join(", ")
+            )));
+        }
+        cfg.live.agent = a;
+    }
+    if let Some(obj) = src.get("agent_profiles").and_then(Value::as_object) {
+        for (name, val) in obj {
+            let key = name.trim().to_ascii_lowercase();
+            if !crate::agent::SUPPORTED_AGENTS.contains(&key.as_str()) {
+                return Err(VayuError::InvalidArgs(format!(
+                    "unsupported live agent_profiles key '{name}' (use: {})",
+                    crate::agent::SUPPORTED_AGENTS.join(", ")
+                )));
+            }
+            let prof: vayu_core::config::LiveAgentProfile = serde_json::from_value(val.clone())
+                .map_err(|e| VayuError::InvalidArgs(format!("invalid live agent_profiles.{key}: {e}")))?;
+            if !prof.effort.trim().is_empty()
+                && !matches!(
+                    prof.effort.trim().to_ascii_lowercase().as_str(),
+                    "none" | "minimal" | "low" | "medium" | "high"
+                )
+            {
+                return Err(VayuError::InvalidArgs(format!(
+                    "unsupported effort '{}' for live agent_profiles.{key}",
+                    prof.effort
+                )));
+            }
+            cfg.live.agent_profiles.insert(key, prof);
+        }
     }
     if let Some(v) = src.get("model").and_then(Value::as_str) {
         let m = v.trim();

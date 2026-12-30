@@ -13,7 +13,7 @@ use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
 use crate::annotate::{self, SharedAnnotate};
 use crate::hud::{self, HAlign, ORB_BOX, compute_hud_layout, has_displayable_pill};
-use crate::hud_ipc::{send_daemon_fire_and_forget, spawn_hud_listener};
+use crate::hud_ipc::{send_daemon_fire_and_forget, send_daemon_live_toggle, spawn_hud_listener};
 use crate::models::{self};
 use crate::rpc::{self, RpcClient, RpcCmd};
 use crate::state::DesktopState;
@@ -161,6 +161,12 @@ pub(super) fn attach_annotate_overlays<S: 'static>(
     handles
 }
 
+const CLICK_DRAG_PX: f32 = 6.0;
+
+fn orb_toggle_live_method(voice: &str) -> &'static str {
+    if hud::is_active_voice(voice) { "live_stop" } else { "live_start" }
+}
+
 pub struct HudState {
     shared: Arc<Mutex<SharedHud>>,
     handle: Option<OverlayHandle<HudState>>,
@@ -169,6 +175,7 @@ pub struct HudState {
     bounds: (f32, f32),
     last_rect: (f32, f32, f32, f32),
     drag_grab: Option<(f32, f32)>,
+    drag_moved: bool,
     now: f64,
 }
 
@@ -183,6 +190,7 @@ impl HudState {
             bounds,
             last_rect: (layout.rect_x, layout.rect_y, layout.rect_w, layout.rect_h),
             drag_grab: None,
+            drag_moved: false,
             now,
         }
     }
@@ -430,36 +438,50 @@ pub fn hud_view(state: &HudState, _: &mut Cx<HudState>) -> El {
     let orb_drag = orb_row
         .key("vayu-hud-orb")
         .hit()
-        .cursor(Cursor::Grab)
+        .cursor(Cursor::Pointer)
         .on_drag(|h: &mut HudState, drag, tx| {
             tx.instant();
             match drag.phase {
                 Phase::Down => {
                     h.drag_grab = Some((drag.window[0], drag.window[1]));
+                    h.drag_moved = false;
                 }
                 Phase::Move => {
                     if let Some(grab) = h.drag_grab {
                         // Surface-local delta against current `orb_pos` prevents Wayland margin oscillation.
                         let dx = drag.window[0] - grab.0;
                         let dy = drag.window[1] - grab.1;
-                        if dx.abs() >= 0.5 || dy.abs() >= 0.5 {
-                            let (nx, ny) = h.clamp_orb(h.orb_pos.0 + dx, h.orb_pos.1 + dy);
-                            if (nx - h.orb_pos.0).abs() >= 0.5 || (ny - h.orb_pos.1).abs() >= 0.5 {
-                                h.orb_pos = (nx, ny);
-                                let (hp, hw) = h.shared.lock()
-                                    .map(|st| (has_displayable_pill(&st.user_text, &st.reply_text), !st.workers.is_empty()))
-                                    .unwrap_or((false, false));
-                                h.sync_overlay_rect(hp, hw);
-                            }
+                        if !h.drag_moved && dx.hypot(dy) < CLICK_DRAG_PX {
+                            return;
+                        }
+                        h.drag_moved = true;
+                        let (nx, ny) = h.clamp_orb(h.orb_pos.0 + dx, h.orb_pos.1 + dy);
+                        if (nx - h.orb_pos.0).abs() >= 0.5 || (ny - h.orb_pos.1).abs() >= 0.5 {
+                            h.orb_pos = (nx, ny);
+                            let (hp, hw) = h.shared.lock()
+                                .map(|st| (has_displayable_pill(&st.user_text, &st.reply_text), !st.workers.is_empty()))
+                                .unwrap_or((false, false));
+                            h.sync_overlay_rect(hp, hw);
                         }
                     }
                 }
                 Phase::Up => {
                     if h.drag_grab.take().is_some() {
-                        let mut prefs = models::UiPrefs::load();
-                        prefs.hud_x = Some(h.orb_pos.0);
-                        prefs.hud_y = Some(h.orb_pos.1);
-                        let _ = prefs.save();
+                        if h.drag_moved {
+                            let mut prefs = models::UiPrefs::load();
+                            prefs.hud_x = Some(h.orb_pos.0);
+                            prefs.hud_y = Some(h.orb_pos.1);
+                            let _ = prefs.save();
+                        } else {
+                            let method = {
+                                let mut st = h.shared.lock().unwrap_or_else(|e| e.into_inner());
+                                let m = orb_toggle_live_method(&st.voice);
+                                st.reply_text = if m == "live_start" { "Starting live…".into() } else { "Stopping live…".into() };
+                                m
+                            };
+                            send_daemon_live_toggle(h.shared.clone(), method);
+                        }
+                        h.drag_moved = false;
                     }
                 }
             }
@@ -520,7 +542,16 @@ fn confirmation_operation_details(tool: Option<&str>, target: Option<&str>) -> (
 
 #[cfg(test)]
 mod confirm_details_tests {
-    use super::confirmation_operation_details;
+    use super::{confirmation_operation_details, orb_toggle_live_method};
+
+    #[test]
+    fn orb_click_toggles_live_start_and_stop() {
+        assert_eq!(orb_toggle_live_method("IDLE"), "live_start");
+        assert_eq!(orb_toggle_live_method("ERROR"), "live_start");
+        assert_eq!(orb_toggle_live_method("LISTENING"), "live_stop");
+        assert_eq!(orb_toggle_live_method("THINKING"), "live_stop");
+        assert_eq!(orb_toggle_live_method("SPEAKING"), "live_stop");
+    }
 
     #[test]
     fn missing_operation_target_is_explicit() {

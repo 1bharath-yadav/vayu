@@ -1,0 +1,74 @@
+---
+title: Windows setup
+description: Install Vayu on Windows, configure TCP RPC authentication, understand Win32 capture/input backends, and review Windows-specific settings.
+---
+
+Windows releases ship the **`vayu.exe` CLI and daemon** (`x86_64-pc-windows-msvc`). It uses native Win32 APIs with zero POSIX dependency for core screen capture, UI Automation, and input injection.
+
+## 1. Install
+
+Run the idempotent PowerShell installer (verifies SHA256 checksums and updates User `PATH`):
+
+```powershell
+irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
+```
+
+Force an update or check the installed version:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Check
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Update
+```
+
+If `mise` is installed, future updates work with `mise upgrade`.
+
+## 2. Daemon transport & authentication
+
+Windows does not expose Unix domain sockets across CLI/UI clients, so the daemon runs over **loopback TCP** with bearer token authentication:
+
+```powershell
+vayu config init
+vayu daemon start --tcp 127.0.0.1:7878
+```
+
+Startup generates and stores a private bearer token automatically if `daemon.auth_token` is empty. Keep `--tcp` bound to `127.0.0.1` unless pairing over a private tailnet.
+
+## 3. Native Windows backends
+
+| Capability | Windows backend |
+| --- | --- |
+| Screen capture (`vayu observe`) | Win32 GDI with `PER_MONITOR_AWARE_V2` DPI scaling |
+| Element grounding (`observe --ascii`) | `ax-win-uia` (UI Automation) + `tesseract` OCR hybrid |
+| Local VLM grounding (`observe --deep`) | `llama-mtmd-vlm` (`Vulkan` / `DirectML` / CPU) |
+| Mouse, keyboard, scroll, drag (`vayu act`) | Win32 `SendInput` |
+| Window list / focus / close | Win32 window enumeration |
+| File & folder pickers (`vayu-ui` source builds) | PowerShell native dialogs |
+| Voice & TTS | `sherpa-onnx` (default), `ollama`, or `sarvam` |
+
+## 4. Windows-specific settings
+
+| Setting / file | Default / path | Purpose |
+| --- | --- | --- |
+| Config file | `%APPDATA%\vayu\config.toml` | Core daemon, safety gate, voice, and live settings. |
+| `[daemon].tcp_bind` | `"127.0.0.1:7878"` (when started with `--tcp`) | Loopback TCP endpoint (`VAYU_DAEMON_TCP`). |
+| `[daemon].auth_token` | auto-generated | Bearer token required for all TCP RPC calls (`VAYU_DAEMON_TOKEN`). |
+| `[daemon].allow_tcp_prompt` | `false` | Set `true` only if remote TCP clients should call `"prompt"` RPC (`VAYU_ALLOW_TCP_PROMPT`). |
+| `[voice].stt_provider` / `[tts].provider` | `"sherpa-onnx"` | Local ONNX runtime; `ollama` and `sarvam` are also supported. |
+| `[execution].action_speed` | `"fast"` | Tune delay between `SendInput` actions (`VAYU_ACTION_SPEED`). |
+
+For optional OCR and local VLM models, install `tesseract` on `PATH` and verify with:
+
+```powershell
+vayu setup --models
+vayu observe --ascii --limit 40
+```
+
+## 5. Current Windows limitations
+
+- **Release bundle:** prebuilt Windows zip ships `vayu.exe` CLI/daemon (`vayu-ui` is built from source on Windows).
+- **`vayu swarm`:** not yet available (no `herdr`/`tmux` backend on Windows).
+- **Clipboard paste (`vayu act paste`):** partial save/restore support compared to Linux `wl-copy`.
+- **Artifact dependency installer (`install_artifact_dep`):** manifest install scripts assume POSIX `sh` and return unsupported on stock Windows.
+- **Background autostart:** register `vayu daemon start --tcp 127.0.0.1:7878` in Windows Task Scheduler if you want it running at login.
+
+See [Platform support matrix](/vayu/reference/platforms/) and [Config reference](/vayu/reference/config/) for full details.

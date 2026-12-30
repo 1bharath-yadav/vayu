@@ -158,10 +158,7 @@ pub fn system_info_json(cfg: &Config, platform_name: &str) -> Value {
     let sessions_count = crate::sessions::list_sessions(None).len();
     let storage = crate::artifacts::artifact_storage_stats();
     let artifacts_bytes = storage.get("total_bytes").and_then(Value::as_u64).unwrap_or(0);
-    let features: Vec<&str> = vec![
-        #[cfg(feature = "live-ws")]
-        "live-ws",
-    ];
+    let features: Vec<&str> = vec!["live-ws"];
     let cpu_cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let cpu = probe_cpu_name();
     let gpu = probe_gpu_name();

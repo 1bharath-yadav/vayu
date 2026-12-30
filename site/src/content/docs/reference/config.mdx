@@ -138,8 +138,9 @@ sarvam_speaker = ""
 
 [live]
 enabled = false
-provider = "gemini"
+provider = "gemini"   # gemini | openai | ollama | agent
 model = "gemini-4-live"
+agent = "codex"       # used when provider = "agent"
 thinking_level = "minimal"
 max_frame_edge = 1024
 jpeg_quality = 75
@@ -148,7 +149,15 @@ post_action_delay_ms = 200
 proactive_video = false
 coordinate_grid = true
 duplex_mode = "half_duplex"
+
+[live.agent_profiles.codex]
+model = ""
+effort = "low"        # inherit ("") | none | low | medium | high (minimal maps to low on codex)
+fast = true
+extra_args = ["--ephemeral"]
 ```
+
+Selected chat (`voice.default_backend`) and live (`live.agent` when `provider = "agent"`) agents stay pinned warm in the daemon. Other warm agents cool down after 10 minutes idle.
 
 ## Per-agent & per-app overrides
 

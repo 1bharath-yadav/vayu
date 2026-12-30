@@ -270,8 +270,7 @@ fn render_messages(s: &DesktopState, win_w: f32) -> El {
             let q_txt = m.text.clone();
             let has_text = !m.text.trim().is_empty();
             let q_role = if !m.sender.is_empty() { m.sender.clone() } else if m.meta.is_empty() { "assistant".to_string() } else { m.meta.clone() };
-            let openui_on = s.orch.ui_mode == "openui"
-                || s.skills.iter().any(|sk| sk.id == "ui-openui" && sk.enabled);
+            let openui_on = s.orch.ui_mode == "openui";
             let sender_hdr = if !m.sender.is_empty() {
                 let agent_hint = s.focused_worker.as_ref().map(|w| w.agent.as_str()).unwrap_or("opencode");
                 let meta_lbl = if !m.meta.is_empty() && m.meta != "streaming…" {

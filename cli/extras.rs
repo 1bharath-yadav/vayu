@@ -68,25 +68,44 @@ fn run_clip_read(cmd: &str, args: &[&str]) -> Option<Vec<u8>> {
         .map(|o| o.stdout)
 }
 
+fn detect_clipboard_cmds() -> Result<(&'static str, (&'static str, &'static [&'static str]), (&'static str, &'static [&'static str]))> {
+    if has_bin("wl-copy") && has_bin("wl-paste") {
+        Ok(("wayland", ("wl-paste", &["--no-newline"]), ("wl-copy", &[])))
+    } else if has_bin("xclip") {
+        Ok((
+            "x11-xclip",
+            ("xclip", &["-o", "-selection", "clipboard"]),
+            ("xclip", &["-i", "-selection", "clipboard"]),
+        ))
+    } else if has_bin("termux-clipboard-set") && has_bin("termux-clipboard-get") {
+        Ok(("termux-api", ("termux-clipboard-get", &[]), ("termux-clipboard-set", &[])))
+    } else {
+        Err(VayuError::Unsupported(
+            "no clipboard tool found (install wl-clipboard, xclip, or termux-api)".into(),
+        ))
+    }
+}
+
+/// Copy UTF-8 text into the OS clipboard with detached stdio so Wayland/X11 clipboard
+/// owners (`wl-copy`, `xclip`) stay alive to serve subsequent pastes.
+pub fn clipboard_set(text: &str) -> Result<Value> {
+    let (provider, _, write_cmd) = detect_clipboard_cmds()?;
+    let wrote = run_clip_write(write_cmd.0, write_cmd.1, text.as_bytes())
+        .map_err(|e| VayuError::Runtime(format!("clipboard write failed via {provider}: {e}")))?;
+    if !wrote {
+        return Err(VayuError::Runtime(format!("clipboard write exited non-zero ({provider})")));
+    }
+    Ok(json!({
+        "ok": true,
+        "provider": provider,
+        "copied_chars": text.chars().count(),
+    }))
+}
+
 /// Atomic clipboard paste with save/restore across Wayland (`wl-copy`), X11 (`xclip`),
 /// and Android/Termux (`termux-clipboard-set`).
 pub fn clipboard_paste(backend: &dyn PlatformBackend, text: &str) -> Result<Value> {
-    let (provider, read_cmd, write_cmd): (&str, (&str, &[&str]), (&str, &[&str])) =
-        if has_bin("wl-copy") && has_bin("wl-paste") {
-            ("wayland", ("wl-paste", &["--no-newline"]), ("wl-copy", &[]))
-        } else if has_bin("xclip") {
-            (
-                "x11-xclip",
-                ("xclip", &["-o", "-selection", "clipboard"]),
-                ("xclip", &["-i", "-selection", "clipboard"]),
-            )
-        } else if has_bin("termux-clipboard-set") && has_bin("termux-clipboard-get") {
-            ("termux-api", ("termux-clipboard-get", &[]), ("termux-clipboard-set", &[]))
-        } else {
-            return Err(VayuError::Unsupported(
-                "no clipboard tool found (install wl-clipboard, xclip, or termux-api)".into(),
-            ));
-        };
+    let (provider, read_cmd, write_cmd) = detect_clipboard_cmds()?;
 
     let prev = run_clip_read(read_cmd.0, read_cmd.1);
     let wrote = run_clip_write(write_cmd.0, write_cmd.1, text.as_bytes())
@@ -96,7 +115,7 @@ pub fn clipboard_paste(backend: &dyn PlatformBackend, text: &str) -> Result<Valu
     }
 
     let paste_res = backend.key_combo(&["ctrl"], "v");
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    std::thread::sleep(std::time::Duration::from_millis(150));
     if let Some(old) = prev {
         let _ = run_clip_write(write_cmd.0, write_cmd.1, &old);
     }

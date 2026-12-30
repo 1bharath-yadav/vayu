@@ -1,5 +1,4 @@
-//! Realtime bidirectional WebSocket adapter trait (`RealtimeSession`) and Gemini Live client.
-//! Isolated behind the `live-ws` feature flag on `vayu-cli` so offline/minimal builds carry zero TLS/WS deps.
+//! Realtime live voice/vision adapter trait (`RealtimeSession`) and provider clients (Gemini Live, Ollama, OpenAI Realtime).
 
 pub mod gemini;
 pub mod ollama;

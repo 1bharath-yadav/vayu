@@ -175,7 +175,10 @@ pub(super) fn render_shortcuts(s: &DesktopState) -> El {
                     muted(),
                     el().w(180.0).child(
                         input_box(&s.shortcut_quick_in, "sc-quick-in", "Quick Entry", "Super+Alt+V")
-                            .on_edit(|st: &mut DesktopState| &mut st.shortcut_quick_in),
+                            .on_edit(|st: &mut DesktopState| {
+                                st.schedule_autosave("shortcuts");
+                                &mut st.shortcut_quick_in
+                            }),
                     ),
                 ),
                 settings_row(
@@ -186,20 +189,13 @@ pub(super) fn render_shortcuts(s: &DesktopState) -> El {
                     muted(),
                     el().w(180.0).child(
                         input_box(&s.shortcut_dict_in, "sc-dict-in", "Dictation", "Super+Alt+Space")
-                            .on_edit(|st: &mut DesktopState| &mut st.shortcut_dict_in),
+                            .on_edit(|st: &mut DesktopState| {
+                                st.schedule_autosave("shortcuts");
+                                &mut st.shortcut_dict_in
+                            }),
                     ),
                 ),
             ])),
-        )
-        .child(
-            row().w_full().child(el().grow(1.0)).child(
-                primary_pill("sc-save", "Save shortcuts").on_press(|st: &mut DesktopState| {
-                    st.prefs.quick_entry_shortcut = st.shortcut_quick_in.text.trim().to_string();
-                    st.prefs.dictation_shortcut = st.shortcut_dict_in.text.trim().to_string();
-                    st.prefs.save();
-                    st.show_toast("Shortcuts saved");
-                }),
-            ),
         )
 }
 

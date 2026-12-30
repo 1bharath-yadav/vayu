@@ -11,7 +11,7 @@ use crate::components::{
 use crate::icons::agent_icon;
 use crate::rpc::RpcCmd;
 use crate::state::{AGENTS, DesktopState};
-use crate::theme::{green, input_box, muted, primary_pill, secondary_pill, status_dot, text_col};
+use crate::theme::{green, input_box, muted, secondary_pill, status_dot, text_col};
 
 fn agent_title(id: &str) -> &'static str {
     match id {
@@ -49,11 +49,17 @@ fn field_row_input(s: &DesktopState, key: &str, title: &str, sub: &str, placehol
     let k = key.to_string();
     let input = if let Some(edit) = s.agent_edits.get(key) {
         input_box(edit, format!("ag-in-{}-{key}", s.selected_agent_cfg), title, placeholder)
-            .on_edit(move |st: &mut DesktopState| st.agent_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new("")))
+            .on_edit(move |st: &mut DesktopState| {
+                st.schedule_autosave("agent");
+                st.agent_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new(""))
+            })
     } else {
         let tmp = rune::TextEdit::new("");
         input_box(&tmp, format!("ag-in-{}-{key}", s.selected_agent_cfg), title, placeholder)
-            .on_edit(move |st: &mut DesktopState| st.agent_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new("")))
+            .on_edit(move |st: &mut DesktopState| {
+                st.schedule_autosave("agent");
+                st.agent_edits.entry(k.clone()).or_insert_with(|| rune::TextEdit::new(""))
+            })
     };
     settings_row(None, None, title, sub, muted(), el().grow(1.0).min_w(160.0).max_w(260.0).child(input))
 }
@@ -93,6 +99,13 @@ pub fn render_agents(s: &DesktopState) -> El {
                 .fill(if active { crate::theme::white() } else { crate::theme::bg().alpha(0.0) })
                 .center().child(inner)
                 .on_press(move |st: &mut DesktopState| {
+                    if st.autosave_at.remove("agent").is_some() {
+                        st.apply_agent_edits();
+                        st.send_rpc(RpcCmd::SaveAgentConfig {
+                            default_backend: st.prefs.default_agent.clone(),
+                            agents: st.agent_configs.clone(),
+                        });
+                    }
                     st.selected_agent_cfg = a.clone();
                     st.sync_agent_edits();
                 })
@@ -228,12 +241,9 @@ pub fn render_agents(s: &DesktopState) -> El {
                     st.open_html_direct("memory-studio");
                 }),
                 secondary_pill("ag-reset", "Reload", text_col()).on_press(|st: &mut DesktopState| {
+                    st.autosave_at.remove("agent");
                     st.send_rpc(RpcCmd::SyncAll);
                     st.show_toast("Reloaded agent config from daemon");
-                }),
-                primary_pill("ag-save", "Save").on_press(|st: &mut DesktopState| {
-                    st.apply_agent_edits();
-                    st.send_rpc(RpcCmd::SaveAgentConfig { default_backend: st.prefs.default_agent.clone(), agents: st.agent_configs.clone() });
                 }),
             ],
         ))

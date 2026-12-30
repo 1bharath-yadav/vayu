@@ -36,6 +36,8 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { slug: 'guides/desktop-app' },
+            { slug: 'guides/linux-hyprland' },
+            { slug: 'guides/windows' },
             { slug: 'guides/android-termux' },
             { slug: 'guides/agents-permissions' },
             { slug: 'guides/voice-live' },

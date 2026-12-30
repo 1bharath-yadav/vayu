@@ -85,7 +85,18 @@ MSG=$(python3 -c "import urllib.parse; print(urllib.parse.quote('భోజనం
 adb -s 127.0.0.1:5555 shell am start -a android.intent.action.VIEW -d "https://wa.me/91XXXXXXXXXX?text=$MSG"
 ```
 
-## 6. Termux gotchas
+## 6. Android-specific settings
+
+| Setting / file | Default / value | Purpose |
+| --- | --- | --- |
+| Config file | `~/.config/vayu/config.toml` | Shared TOML config inside Termux. |
+| Local socket | `$TMPDIR/vayu.sock` | Unix socket path on Termux (not `/data/local/tmp`). |
+| `[voice].default_backend` / `fallback_backend` | `"codex"` | Overrides desktop `"omp"` default (`omp` is desktop-only). |
+| `[voice].stt_provider` / `[tts].provider` | `"sherpa-onnx"` or `"sarvam"` | Pin `sherpa-onnx` **v1.13.8** on Termux (`v2.0+` dropped bundled `espeak-ng`). |
+| Fast AX / audio bridge | abstract Unix socket (`:7880` fallback) | Peer-UID checked to Termux package; never exposed on TCP. |
+| `termux-properties` | `allow-external-apps=true` | Required in `~/.termux/termux.properties` for `termux-api` intents. |
+
+## 7. Termux gotchas
 
 - **Socket path:** `$TMPDIR/vayu.sock` (not `/data/local/tmp`).
 - **Port conflict:** If running locally on port `7878`, remove any PC reverse rule first with `adb reverse --remove tcp:7878`.

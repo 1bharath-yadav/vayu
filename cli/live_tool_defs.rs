@@ -159,13 +159,14 @@ pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
         ),
         (
             "type_text".into(),
-            "Type literal text into the focused field (safety-gated). On Android, non-ASCII text (Telugu, Hindi, emojis) auto-pastes via termux-clipboard-set + KEYCODE_PASTE.".into(),
+            "Insert any UTF-8 text (including Telugu, Hindi, emoji, and mixed-script text) into the focused field. Automatically uses authorized OS clipboard paste when non-ASCII so every script inserts cleanly. Never refuse non-ASCII text; pass the exact UTF-8 string here.".into(),
             json!({
                 "type": "OBJECT",
                 "properties": { "text": { "type": "STRING" } },
                 "required": ["text"]
             }),
         ),
+        // Populated below only on platforms with a clipboard CLI backend (Linux/Android).
         (
             "press_key".into(),
             "Press a single key or shortcut chord (e.g. home, back, recents, Enter, ctrl+l; safety-gated).".into(),
@@ -199,6 +200,17 @@ pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
             }),
         ),
     ];
+    if plat != "windows" {
+        tools.push((
+            "clipboard_set".into(),
+            "Copy any UTF-8 text (including Telugu/Unicode) into the OS clipboard and keep it there for manual or subsequent Ctrl+V paste. Use this whenever the user asks to copy text.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "text": { "type": "STRING" } },
+                "required": ["text"]
+            }),
+        ));
+    }
     if plat != "android" {
         tools.push((
             "focus_window".into(),
@@ -311,7 +323,7 @@ pub fn live_tools_compact_for_platform(platform: &str) -> Vec<(String, String, V
         ),
         (
             "type_text".into(),
-            "Type text into focused input.".into(),
+            "Insert any UTF-8 text (including Telugu/Unicode via OS clipboard paste) into focused input.".into(),
             json!({
                 "type": "OBJECT",
                 "properties": { "text": { "type": "STRING" } },
