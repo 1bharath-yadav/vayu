@@ -1,18 +1,25 @@
 ---
-title: Privacy and data flows
-description: Where screen, command, audio, and credential data go in Vayu.
+title: Privacy
+description: What Vayu reads, where it goes and what is kept.
 ---
 
-Vayu is a local automation tool, but enabled providers and integrations can send data outside the device.
+Vayu has no account and no Vayu server. It runs on your devices. Data leaves them only through the services you choose to use.
 
-## Screen and accessibility
+| Data | Where it goes |
+| --- | --- |
+| Screenshots and screen text | Stays on your device, unless you send it to an agent or a cloud live model |
+| What you type to an agent | To that agent, which sends it to its own provider |
+| Your voice, with local speech tools | Stays on your device |
+| Your voice, with Sarvam, Gemini or OpenAI | To that company |
+| Live mode with Gemini or OpenAI | Your audio **and pictures of your screen** go to that company |
+| Ollama on another machine | Audio, text or pictures go to that machine |
 
-`observe` may capture an image, read accessibility labels, or run local OCR/perception adapters. `--save` writes an image to the path you choose. Android Fast AX sends the active window's accessibility tree to the local Termux process over bearer-authenticated loopback (`127.0.0.1:7880`). Session history and active observations may be retained locally to support interaction.
+On Android, the app passes what is on screen to Termux over a connection inside the phone (`127.0.0.1:7880`), protected by your token.
 
-## Commands, agents, and voice
+## What is kept
 
-Commands run locally under Vayu's safety and confirmation policy. Prompts and selected screen context go to the coding agent you select. Local speech adapters process audio on-device; remote providers such as Sarvam or Gemini Live receive the audio or text needed for the feature you use. Provider credentials are kept in local configuration/secret storage.
+Chat history, agent workers, jobs, saved screenshots, logs, approval rules and keys stay on your disk until you delete them. Look in `~/.config/vayu` and `~/.local/state/vayu` (on Windows, `%APPDATA%\vayu` and `%LOCALAPPDATA%\vayu`).
 
-## Retention and deletion
+Uninstalling keeps these folders. Delete them yourself for a clean removal. Deleting them does not remove anything already sent to another company; use that company's account settings.
 
-Session history, swarm metadata, jobs, saved screenshots, logs, and credentials may remain in local state/configuration directories or the output paths you selected until removed. Deleting local data does not remove data already sent to a third-party provider. Use that provider's account controls for its retention. Read the full repository [privacy policy](https://github.com/1bharath-yadav/vayu/blob/main/PRIVACY.md) for data-flow details.
+Full policy: [PRIVACY.md](https://github.com/1bharath-yadav/vayu/blob/main/PRIVACY.md).

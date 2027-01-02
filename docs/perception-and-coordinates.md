@@ -1,157 +1,107 @@
-# Vayu Perception & Coordinate Strategy
+# Screen positions: how Vayu reads the screen and clicks accurately
 
-*   **Status:** Implemented & verified (`vayu-bin 0.5.4-6`)
-*   **Related Docs:** [architecture.md](architecture.md) · [platforms.md](platforms.md) · [fast-reflex-live-overlay.md](designs/fast-reflex-live-overlay.md)
+For people working on capture, text finding or live mode. Related: [architecture.md](architecture.md), [platforms.md](platforms.md).
 
-This document explains how Vayu captures screens across DPI scales, grounds UI targets accurately, prevents misclicks in live voice sessions, and keeps model-facing coordinate overlays fast and zero-dependency.
+## Five kinds of position
 
----
+Screens are scaled (100%, 125%, 150%, 200%), rotated, and placed side by side, and these can change while Vayu is running. So Vayu never assumes a scale. It reads all sizes from the system with each capture (`CapturedFrame`).
 
-## 1. Coordinate Spaces (Never Hardcode Scale)
-
-A desktop monitor can run at `scale = 1.0`, `1.25`, `1.5`, `2.0`, rotated (`90°`/`270°`), or with a non-zero multi-monitor origin at any time, and users can switch scales live mid-session. Vayu derives every coordinate transformation from live frame metadata (`CapturedFrame`):
-
-| Space | Units | Source | Used For |
+| Name | Meaning | Example | Used for |
 | --- | --- | --- | --- |
-| **Physical (`physical_size`)** | Hardware pixels (`1920×1080`) | `grim -t ppm`, Android `screencap`, GDI | Raw capture buffer, `crop_norm_rect()`, OCR bounding boxes |
-| **Logical (`logical_size`)** | Compositor points (`1536×864` @ `1.25`) | `j/monitors` (`width / scale`, swap on `transform % 2 == 1`), `GetDpiForWindow` | `backend.click()`, `drag()`, `scroll()`, AX trees |
-| **Origin (`origin`)** | Virtual desktop `(x, y)` | Focused monitor `(m.x, m.y)` | Multi-monitor offset (`origin + logical`) |
-| **Encoded (`encoded_size`)** | Aspect-ratio-preserving (`<= 1024 px`) | `fit_within_max_edge()` | Outgoing live JPEG bytes (reduces token/encode cost) |
-| **Normalized (`[0..1000]`)** | Full-screen y-first `[ymin, xmin, ymax, xmax]` or `[y, x]` | Gemini Live tool contract & `grid_overlay.rs` | Model inputs/outputs, border ruler labels, crosshair tags |
+| Physical | Real pixels in the picture | 1920×1080 | Text recognition, cropping |
+| Logical | What the pointer uses | 1536×864 at 125% | Click, drag, scroll, accessibility |
+| Origin | Where this monitor starts on the whole desktop | (1920, 0) | Added to logical positions with several monitors |
+| Encoded | Size of the picture sent to a model, at most 1024 wide | 1024×576 | Live mode |
+| Normalized | 0 to 1000 across the screen, written `y, x` | `500, 500` is the centre | What the live model answers with |
 
-**Invariant:** raw `CapturedFrame` pixels are never modified by overlays. Overlays are burned only onto the outgoing copy **after** `tile_hashes()` so local OCR (`click_text` / `vayu observe`) stays clean and static grid lines never trigger false dirty frames.
+**Rule:** the captured pixels are never drawn on. Rulers and marks are drawn only on the copy sent to the model, and only after change detection, so text recognition stays clean and the lines never look like a change.
 
----
-
-## 2. End-to-End Flow
+## Flow
 
 ```mermaid
 flowchart TD
-    Cap["CaptureCoordinator (suspend active overlays -> capture raw CapturedFrame -> resume)"]
-    Raw["Clean CapturedFrame (Rgb8 or Rgba8 + physical_size, logical_size, origin, scale_factor)"]
-    Cap --> Raw
-
-    Raw --> Local["Local Grounding Branch (click_text / vayu observe)"]
-    Local --> AX["AX Tree first (Android XML / Win UIA)"]
-    AX -->|miss| OCR["Word-level Tesseract (single word) / line OCR + RapidOCR fallback"]
-    OCR --> Scale["phys_bbox_center_to_logical(bbox, phys, log, origin)"]
-    AX --> Rank["rank_text_matches: exact (0) > word (1) > substring (2)"]
+    Cap[Hide Vayu overlays, capture, show them again] --> Raw[Clean frame with sizes]
+    Raw --> Local[Find by label]
+    Local --> AX[Accessibility items: Android, Windows]
+    AX -->|not found| OCR[Read text from the picture]
+    OCR --> Scale[Convert to logical position]
+    AX --> Rank[Rank: exact, then whole word, then part]
     Scale --> Rank
-    Rank -->|">1 top match, no near_y/near_x"| Amb["Return ambiguous:true + candidates"]
-    Rank -->|"unique or near_y/near_x"| Move["PlatformBackend::move_cursor + click"]
+    Rank -->|two equal matches| Amb[Report both, do not guess]
+    Rank -->|one best match| Click[Move and click]
 
-    Raw --> Live["Live Vision Branch (LiveFrameEncoder)"]
-    Live --> Resize["Aspect-ratio downscale (<= max_frame_edge) OR crop_norm_rect()"]
-    Resize --> Diff["tile_hashes() / dirty_tiles() (pre-overlay)"]
-    Diff --> Grid["grid_overlay::draw_coordinate_grid() (4-border pills + optional crosshair)"]
-    Grid --> JPEG["SIMD JPEG encode (q=75 full / q=85 zoom)"]
-    JPEG --> Gem["Gemini Live (MEDIA_RESOLUTION_HIGH)"]
-    Gem -->|"click_text"| Local
-    Gem -->|"zoom_region"| Live
-    Gem -->|"click / scroll"| Move
-
-    Move --> Audit["audit.jsonl (tool_name, norm_y, norm_x, logical_x, logical_y, bounds_norm, zoom_bounds)"]
-    Move --> Verify["Post-action delay (200 ms) -> forced verify_frame + magenta crosshair"]
-    Verify --> Live
+    Raw --> Live[Live mode]
+    Live --> Small[Shrink, or crop for zoom]
+    Small --> Diff[Check what changed]
+    Diff --> Grid[Draw rulers]
+    Grid --> Model[Send to model]
+    Model -->|label| Local
+    Model -->|zoom| Live
+    Model -->|position| Click
+    Click --> Log[Write to audit.jsonl]
+    Click --> Verify[Wait 200 ms, capture with a mark, send back]
 ```
 
----
+## Problems found, and their fixes
 
-## 3. Root Causes Found & Exact Fixes
+Found on Hyprland 0.57.2 with `ydotool` 1.0.4, switching a laptop screen between 100% and 125%.
 
-Every fix below corresponds to a real failure reproduced and verified on Linux (Hyprland `0.57.2`, `ydotool 1.0.4-3`, `eDP-1` switching between `scale = 1.0` and `1.25`):
-
-| Failure Observed | Root Cause | Fix |
+| What went wrong | Why | Fix |
 | --- | --- | --- |
-| Every click past screen center clamped to the bottom-right corner (`1534, 862`) | `ydotool mousemove --absolute` passes through `libinput` pointer acceleration (~`2.0×` scaling on this laptop) | Added `hyprland::move_cursor(x, y)` using Lua IPC `hl.dsp.cursor.move({x=X, y=Y})` (fallback: legacy `movecursor X Y`), bypassing pointer acceleration with **0 px error** across all quadrants. Kept `ydotool mousemove --absolute` only when Hyprland IPC is absent. |
-| Negative scroll deltas risked flag parsing issues | `ydotool mousemove --wheel -x ... -y ...` | Added `build_ydotool_wheel_args()` with `--` separator (`["mousemove", "--wheel", "--", dx, dy]`). |
-| Drag could leave left button stuck down on move error | Unprotected `0x40` down / `0x80` up sequence | `LinuxBackend::drag()` always emits `0x80` button-up even if the second `move_cursor()` returns `Err`. |
-| `vayu act click-text` drifted `+25%` at `scale = 1.25` | OCR ran on physical pixels (`1920×1080`) and passed raw bbox centers directly to `backend.click()` (`1536×864` logical) | Added dynamic `phys_bbox_center_to_logical()` using `logical_size / physical_size + origin` and shared `capture::locate_text_element()`. |
-| `click_text("Tools")` hit the wrong row (`y = 204`) or center of a grouped tab row | First-hit `.contains(&needle)` matched on full line-grouped OCR elements | Single-word queries match word-level Tesseract boxes (`level == 5`); ranked `exact (0) > whole-word (1) > substring (2)`; ambiguous top-tier hits return `ambiguous: true` + `candidates` instead of guessing when `near_y`/`near_x` is omitted. |
-| Small buttons missed at default Live resolution | `gemini-live 0.1.9` `GenerationConfig::media_resolution` defaulted to `None` | Set `media_resolution: Some(MediaResolution::MediaResolutionHigh)` in `live/gemini.rs`. |
-| Gemini received zero frames before its first tool call | `gemini-live 0.1.9` `ServerEvent` has no `ActivityStart`/`ActivityEnd` variant, and `proactive_video` defaults to `false` | Send a forced full-screen frame immediately on live session start and a fresh frame on the first `InputTranscription` of each user turn (`turn_frame_sent` resets on `finished`, `Interrupted`, and `TurnComplete`). |
-| Gemini clicked blind after `zoom_region` ("within the zoomed view") and froze `norm_y` while drifting `norm_x` | Full-screen frames and zoomed crops carried no coordinate rulers; no visual feedback showed where the last click landed | Built zero-dep `perception/grid_overlay.rs`: faint `1 px` cyan hairlines, 4-border clamped `5×7` bitmap pill labels in **true full-screen `[0..1000]` coordinates** (even on `zoom_region` crops), adaptive zoom steps (`10/20/25/50/100`), and a hollow-center magenta crosshair on post-action `verify_frame`. |
-| Couldn't diagnose model guess vs mapping bug after a miss | Live tool calls were not logged | Every `zoom_region`, `click`, `click_text`, and `scroll` logs `tool_name`, `norm_y`, `norm_x`, `logical_x`, `logical_y`, `bounds_norm`, and `zoom_bounds` to `~/.local/state/vayu/audit.jsonl`. |
+| Clicks beyond the centre all landed in the bottom-right corner | `ydotool mousemove --absolute` is affected by pointer acceleration | Move the pointer through Hyprland itself; `ydotool` only when Hyprland is absent |
+| Negative scroll amounts could be read as options | Argument order | Put `--` before the numbers |
+| A drag could leave the button held down | An error between press and release | Always send the release |
+| `click-text` was off by 25% at 125% scale | Picture positions used as pointer positions | Convert using the logical and physical sizes, plus the monitor origin |
+| `click-text "Tools"` hit the wrong row | First line containing the word won | Match single words, rank matches, report ties |
+| The live model missed small buttons | Low default image resolution | Ask for high resolution |
+| The model acted before seeing any picture | No frame was sent at the start | Send one at session start and at the start of each of your turns |
+| After zooming, the model guessed positions | No rulers and no feedback | Draw full-screen rulers, including on zoomed pictures, and mark each click |
+| Could not tell a bad guess from a bad conversion | No record | Log both positions for each action |
 
----
+## Code map
 
-## 4. Module Map
-
-| File | Responsibility |
+| File | What it does |
 | --- | --- |
-| [platform/hyprland.rs](../platform/hyprland.rs) | `parse_focused_monitor_info()` (dynamic `logical_size`, `origin`, `scale`, rotation swap), `cursor_move_cmd()`, `move_cursor()` (Lua `hl.dsp.cursor.move` + legacy fallback). |
-| [platform/linux.rs](../platform/linux.rs) | `grim -t ppm` raw `Rgb8` capture (`-l 0` PNG fallback), `LinuxBackend::move_cursor()`, drag release safety, `build_ydotool_wheel_args()`. |
-| [perception/live_frame.rs](../perception/live_frame.rs) | `norm_to_logical()`, `logical_to_norm()`, `phys_bbox_center_to_logical()`, `crop_norm_rect()`, `encode_frame_jpeg_with_overlay()`, `LiveFrameEncoder::encode_with_overlay()` (post-resize `tile_hashes()` before overlay). |
-| [perception/grid_overlay.rs](../perception/grid_overlay.rs) | Pure-Rust zero-dependency `5×7` bitmap renderer for `Rgb8` and `Rgba8`: `GridOverlaySpec`, `pick_grid_step()`, `draw_coordinate_grid()`. |
-| [live/gemini.rs](../live/gemini.rs) | `GeminiLiveSession::connect()` sets `MediaResolution::MediaResolutionHigh` and `thinking_level`. |
-| [cli/capture.rs](../cli/capture.rs) | `CaptureCoordinator` (overlay suspend/resume guard), `run_tesseract_words()`, `rank_text_matches()`, `locate_text_candidates()`, `locate_text_element()`. |
-| [cli/live_runner.rs](../cli/live_runner.rs) | Live session frame delivery, `zoom_region`, ranked/disambiguated `click_text`, y-first `click`/`scroll`, post-action crosshair `verify_frame`, `audit.jsonl` logging, concise `system_instruction`. |
-| [core/config.rs](../core/config.rs) | `LiveConfig` (`coordinate_grid: bool` default `true`, `max_frame_edge: 1024`, `jpeg_quality: 75`, `post_action_delay_ms: 200`, `proactive_video: false`). |
-| [ui/settings_live.rs](../ui/settings_live.rs) | **Coordinate grid overlay (0–1000)** toggle in Settings → Live Providers. |
+| [platform/hyprland.rs](../platform/hyprland.rs) | Monitor sizes and pointer movement on Hyprland |
+| [platform/linux.rs](../platform/linux.rs) | Screen capture, safe drag, scroll arguments |
+| [perception/live_frame.rs](../perception/live_frame.rs) | Conversions between the position kinds, cropping, encoding |
+| [perception/grid_overlay.rs](../perception/grid_overlay.rs) | Draws rulers and the click mark, with no outside libraries |
+| [cli/capture.rs](../cli/capture.rs) | Hides overlays, runs Tesseract, ranks matches |
+| [cli/live_runner.rs](../cli/live_runner.rs) | Sends frames and runs the model's actions |
+| [live/gemini.rs](../live/gemini.rs) | Gemini connection settings |
 
----
+## Rulers and click mark
 
-## 5. Coordinate Overlay Design Details
+- Thin cyan lines at main steps only, so small text stays readable.
+- Labels sit on all four edges, never in the middle, and are kept inside the picture even on tight zooms.
+- The step depends on how much of the screen is shown: 10, 20, 25, 50 or 100.
+- Labels on a zoomed picture still give **full-screen** values, so the model can click with them directly.
+- The click mark is a magenta cross with a hollow centre, so the clicked pixel stays visible.
 
-Built without `imageproc` or external font crates (`< 0.5 ms` overhead, ~90 KB JPEG at `1024×576`, `q=75`):
+## How the model is told to aim
 
-- **Hairlines:** `1 px` cyan (`[0, 220, 255]`, `alpha = 0.28`) only at major steps so 12 px text and small toggles stay readable.
-- **Border ticks:** `4 px` half-step edge ticks (`alpha = 0.55`) strictly on the border; interior intersections carry **no text labels**.
-- **4-border pills:** `5×7` bitmap digits on dark pills (`[10, 14, 20]`, `alpha = 0.86`) along **top (`X`)**, **bottom (`X`)**, **left (`Y`)**, and **right (`Y`)** edges, plus a `Y/X` corner pill. All pill coordinates are clamped inside `[1..w-1, 1..h-1]` so edge-hugging zoom crops never clip digits off-canvas.
-- **Adaptive zoom step (`pick_grid_step`):**
-  - Span `<= 80`: step `10`
-  - Span `<= 180`: step `20`
-  - Span `<= 260`: step `25`
-  - Span `<= 520`: step `50`
-  - Span `> 520`: step `100`
-  - Every label on a `zoom_region` crop is rendered in **true full-screen `[0..1000]` coordinates**, matching `click` directly.
-- **Post-click crosshair:** `1 px` black outer halo + magenta arms (`[255, 64, 160]`) + hollow `5×5` ring (leaves the exact clicked pixel unobscured) + clamped `y,x` pill badge.
+1. For anything with text, click by label. If two match, choose one using the reported positions.
+2. For small icons, zoom first, read the rulers, then click the centre of the icon.
+3. Check the returned picture. After a miss, zoom again; do not nudge the same number.
+4. Long raw lists of screen elements are not added to the model's context: in a benchmark by Opensky, Gemini Live scored 24 out of 25 without them and 7 out of 25 with them.
 
----
-
-## 6. Two-Stage Targeting Policy (Model Contract)
-
-1. **Labeled UI controls (buttons, tabs, toggles, menus):** always call `click_text(label)` first.
-   - Single exact match → snaps deterministically to the word/AX center regardless of display scale.
-   - Multiple top-tier matches → returns `ambiguous: true` with normalized candidates so the model re-calls `click_text(label, near_y, near_x)`.
-2. **Unlabeled or tiny icons:** call `zoom_region(ymin, xmin, ymax, xmax)` first, read the burned-in full-screen `[0..1000]` border labels, and call `click` with y-first box center (`ymin/xmin/ymax/xmax` or `y/x`).
-3. **Post-action verification:** after a `200 ms` settle delay, Vayu captures a forced frame with the magenta crosshair at the exact click point and sends it **before** returning the tool response. After any miss, zoom rather than nudging the same `Y` coordinate.
-4. **No raw AX button-name dumps:** per Opensky's Gemini Live benchmark (24/25 without raw name lists vs 7/25 with them), raw AX element lists are never injected into the live context.
-
----
-
-## 7. Configuration (`~/.config/vayu/config.toml`)
+## Settings
 
 ```toml
 [live]
-provider = "gemini"
-model = "gemini-4-live"
-thinking_level = "minimal"
-coordinate_grid = true       # toggleable in Settings → Live Providers
+coordinate_grid = true        # also a switch in Settings → Live
 max_frame_edge = 1024
 jpeg_quality = 75
 post_action_delay_ms = 200
-proactive_video = false      # true = idle dirty-gated 1 FPS
-duplex_mode = "half_duplex"
+proactive_video = false       # true sends changed frames while idle
 ```
 
----
-
-## 8. Quick Verification & Debugging Commands
+## Debugging
 
 ```bash
-# Check live monitor physical vs logical dimensions and scale
-vayu observe --raw --json
-
-# Check live config status (confirm coordinate_grid & feature_live_ws)
-vayu live status --json
-
-# Inspect recent live targeting decisions (model guess vs logical click)
-grep '"live_' ~/.local/state/vayu/audit.jsonl | tail -n 20
-
-# Verify 1:1 cursor positioning on Hyprland
-vayu act scroll 768 432 --dx 0 --dy 0 && hyprctl cursorpos
-
-# Render real 1024x576 q=75 JPEG + zoom PNG samples to /tmp/
-cargo test -p vayu-perception --offline render_live_grid_samples -- --ignored --nocapture
+vayu observe --raw --json                  # sizes and capture method
+vayu live status --json                    # live settings
+grep '"live_' ~/.local/state/vayu/audit.jsonl | tail -n 20   # recent live actions
+vayu act scroll 768 432 --dx 0 --dy 0 && hyprctl cursorpos   # pointer accuracy
+cargo test -p vayu-perception --offline render_live_grid_samples -- --ignored --nocapture   # sample pictures in /tmp
 ```

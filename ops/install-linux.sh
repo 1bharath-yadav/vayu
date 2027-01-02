@@ -1,320 +1,264 @@
 #!/usr/bin/env bash
-# Idempotent Linux installer & updater for Vayu CLI + vayu-ui Rune overlay.
-# Prefers verified prebuilt release binaries (tar.gz / .deb / mise) over building from source.
+# Install, update or remove Vayu on Linux (x86_64 and aarch64).
+#
+# Safe to run again at any time. A downloaded release is installed only after its
+# SHA-256 matches the release's checksum file and the new program starts, and the
+# version it replaces is kept next to it as vayu.previous.
 set -euo pipefail
 
 REPO="${VAYU_REPO:-1bharath-yadav/vayu}"
+RELEASE_BASE="${VAYU_RELEASE_BASE:-https://github.com/${REPO}/releases/download}"
+RAW_BASE="${VAYU_RAW_ROOT:-https://raw.githubusercontent.com/${REPO}}"
 BIN_DIR="${VAYU_BIN_DIR:-$HOME/.local/bin}"
-REQ_VER=""
-CHECK_ONLY=0
-FORCE_UPDATE=0
-METHOD="auto"   # auto | tarball | deb | mise
-INSTALL_DEPS=1
-INSTALL_SERVICE=1
-INSTALL_HYPRLAND=1
+CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}"
+UNIT_FILE="${CONFIG_ROOT}/systemd/user/vayu.service"
+PACKAGED_UNIT="${VAYU_PACKAGED_UNIT:-/usr/lib/systemd/user/vayu.service}"
+MARKER="# added by the Vayu installer"
+
+REQ_VER="" METHOD="auto" CHECK_ONLY=0 FORCE=0 UNINSTALL=0
+DEPS=1 SERVICE=1 HYPRLAND=1 MODIFY_PATH=1 WORK_DIR=""
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'warning: %s\n' "$*" >&2; }
+die()  { printf 'error: %s\n' "$1" >&2; exit "${2:-1}"; }
 
 usage() {
   cat <<'EOF'
 Usage: install-linux.sh [options]
 
-Idempotent installer / updater for Vayu on Linux (x86_64, aarch64).
-Installs both `vayu` CLI and `vayu-ui` overlay when using tarball or .deb.
+Installs the `vayu` command and the `vayu-ui` desktop app.
 
-Options:
-  --check                         Compare installed version against target/latest release
-  --update                        Force reinstall even if already at target version
-  --version <semver>              Install a specific version (e.g. 0.5.2)
-  --method <auto|tarball|deb|mise>
-                                  Install method (default: auto)
-  --bin-dir <dir>                 Install dir for tarball method (default: ~/.local/bin)
-  --no-deps                       Skip automatic search-tool checks (fzf, rg, fd, jq)
-  --no-service                    Do not enable/start the vayu user daemon
-  --no-hyprland                   Do not write/source ~/.config/hypr/vayu.conf
-  -h, --help                      Show this help
+  --check               Show installed and latest versions, change nothing
+  --update              Reinstall even if the version already matches
+  --uninstall           Remove what this script installed (keeps your settings)
+  --version <x.y.z>     Install a specific release
+  --method <m>          auto (default), tarball, deb, mise
+  --bin-dir <dir>       Where to put the programs (default ~/.local/bin)
+  --no-service          Do not set up the background service
+  --no-hyprland         Do not touch your Hyprland config
+  --no-path             Do not edit your shell startup file
+  --no-deps             Do not look for helper tools
+  -h, --help            Show this help
 EOF
 }
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --check) CHECK_ONLY=1; shift ;;
-    --update) FORCE_UPDATE=1; shift ;;
-    --version) REQ_VER="${2:-}"; [[ -n "$REQ_VER" ]] || { echo "error: --version requires a value" >&2; exit 2; }; shift 2 ;;
-    --version=*) REQ_VER="${1#*=}"; shift ;;
-    --method) METHOD="${2:-}"; shift 2 ;;
-    --method=*) METHOD="${1#*=}"; shift ;;
-    --bin-dir) BIN_DIR="${2:-}"; shift 2 ;;
-    --bin-dir=*) BIN_DIR="${1#*=}"; shift ;;
-    --no-deps) INSTALL_DEPS=0; shift ;;
-    --no-service) INSTALL_SERVICE=0; shift ;;
-    --no-hyprland) INSTALL_HYPRLAND=0; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "error: unknown option '$1' (see --help)" >&2; exit 2 ;;
-  esac
-done
+need_value() { [[ -n "${2:-}" && "${2:-}" != --* ]] || die "$1 needs a value" 2; }
 
-case "$METHOD" in
-  auto|tarball|deb|mise) ;;
-  *) echo "error: invalid --method '$METHOD' (expected: auto, tarball, deb, mise)" >&2; exit 2 ;;
-esac
-
-case "$(uname -m)" in
-  x86_64|amd64)   ARCH="x86_64";  DEB_ARCH="amd64" ;;
-  aarch64|arm64)  ARCH="aarch64"; DEB_ARCH="arm64" ;;
-  *)
-    echo "error: unsupported Linux arch '$(uname -m)' (supported: x86_64, aarch64)" >&2
-    exit 1
-    ;;
-esac
-TARGET="${ARCH}-unknown-linux-gnu"
-
-resolve_latest_version() {
-  local eff tag
-  eff="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
-  tag="${eff##*/}"
-  if [[ "$tag" =~ ^v[0-9] ]]; then
-    echo "${tag#v}"
-    return
-  fi
-  curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' \
-    | head -n1
-}
-
-installed_version() {
-  if command -v vayu >/dev/null 2>&1; then
-    vayu --version 2>/dev/null | head -n1 | awk '{print $NF}' | tr -d 'v' || true
-  elif [[ -x "${BIN_DIR}/vayu" ]]; then
-    "${BIN_DIR}/vayu" --version 2>/dev/null | head -n1 | awk '{print $NF}' | tr -d 'v' || true
-  fi
-}
-
-verify_sha256() {
-  local work="$1" asset="$2" base="$3" expected actual
-  if curl -fsSL "${base}/SHA256SUMS.txt" -o "${work}/SHA256SUMS.txt" 2>/dev/null; then
-    expected="$(awk -v f="$asset" '$2 == f || $2 == "*"f {print $1; exit}' "${work}/SHA256SUMS.txt")"
-    if [[ -n "$expected" ]]; then
-      actual="$(sha256sum "${work}/${asset}" | awk '{print $1}')"
-      [[ "$actual" == "$expected" ]] || { echo "error: checksum mismatch for ${asset}" >&2; exit 1; }
-      echo "SHA256 verified."
-    fi
-  fi
-}
-
-WORK_DIR=""
-cleanup() {
-  if [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
-    rm -rf "$WORK_DIR"
-  fi
-}
-trap cleanup EXIT
-
-install_via_tarball() {
-  local asset="vayu-${VER}-${TARGET}.tar.gz"
-  local base="https://github.com/${REPO}/releases/download/v${VER}"
-  mkdir -p "$BIN_DIR"
-  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vayu-linux.XXXXXX")"
-
-  echo "Downloading ${asset}..."
-  curl -fsSL "${base}/${asset}" -o "${WORK_DIR}/${asset}"
-  verify_sha256 "$WORK_DIR" "$asset" "$base"
-  tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
-  install -m 755 "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu" "${BIN_DIR}/vayu"
-  if [[ -f "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu-ui" ]]; then
-    install -m 755 "${WORK_DIR}/vayu-${VER}-${TARGET}/vayu-ui" "${BIN_DIR}/vayu-ui"
-  fi
-  echo "Installed vayu ${VER} -> ${BIN_DIR}/"
-  case ":${PATH}:" in
-    *":${BIN_DIR}:"*) ;;
-    *) echo "hint: add 'export PATH=\"${BIN_DIR}:\$PATH\"' to your shell profile" ;;
-  esac
-}
-
-install_via_deb() {
-  command -v dpkg >/dev/null 2>&1 || { echo "error: dpkg not found (use --method tarball)" >&2; exit 1; }
-  local asset="vayu_${VER}_${DEB_ARCH}.deb"
-  local base="https://github.com/${REPO}/releases/download/v${VER}"
-  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vayu-deb.XXXXXX")"
-
-  echo "Downloading ${asset}..."
-  curl -fsSL "${base}/${asset}" -o "${WORK_DIR}/${asset}"
-  verify_sha256 "$WORK_DIR" "$asset" "$base"
-  if [[ "$(id -u)" -eq 0 ]]; then
-    dpkg -i "${WORK_DIR}/${asset}"
-  else
-    sudo dpkg -i "${WORK_DIR}/${asset}"
-  fi
-}
-
-ensure_mise_installed() {
-  if command -v mise >/dev/null 2>&1 || [[ -x "${HOME}/.local/bin/mise" ]]; then
-    return 0
-  fi
-  if command -v pacman >/dev/null 2>&1 && [[ "$(id -u)" -eq 0 ]]; then
-    pacman -S --needed --noconfirm mise && return 0
-  fi
-  curl -fsSL https://mise.run | sh
-}
-
-ensure_mise_activated() {
-  local mise_cmd="mise"
-  [[ -x "${HOME}/.local/bin/mise" ]] && mise_cmd="${HOME}/.local/bin/mise"
-  local mise_shims="${HOME}/.local/share/mise/shims"
-  local dir rc marker line
-  for dir in "$BIN_DIR" "$mise_shims"; do
-    case ":${PATH}:" in
-      *":${dir}:"*) ;;
-      *) export PATH="${dir}:${PATH}" ;;
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --check) CHECK_ONLY=1 ;;
+      --update) FORCE=1 ;;
+      --uninstall) UNINSTALL=1 ;;
+      --version) need_value "$1" "${2:-}"; REQ_VER="$2"; shift ;;
+      --version=*) REQ_VER="${1#*=}" ;;
+      --method) need_value "$1" "${2:-}"; METHOD="$2"; shift ;;
+      --method=*) METHOD="${1#*=}" ;;
+      --bin-dir) need_value "$1" "${2:-}"; BIN_DIR="$2"; shift ;;
+      --bin-dir=*) BIN_DIR="${1#*=}" ;;
+      --no-service) SERVICE=0 ;;
+      --no-hyprland) HYPRLAND=0 ;;
+      --no-path) MODIFY_PATH=0 ;;
+      --no-deps) DEPS=0 ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "unknown option '$1' (see --help)" 2 ;;
     esac
+    shift
   done
-  marker="# vayu-paths"
-  line="case \":\$PATH:\" in *\":${BIN_DIR}:\"*) ;; *) export PATH=\"${BIN_DIR}:\$PATH\" ;; esac; case \":\$PATH:\" in *\":${mise_shims}:\"*) ;; *) export PATH=\"${mise_shims}:\$PATH\" ;; esac ${marker}"
-  for rc in "${HOME}/.bashrc" "${HOME}/.profile" "${ZDOTDIR:-$HOME}/.zshrc"; do
-    [[ -f "$rc" ]] || continue
-    if ! grep -Fq "$marker" "$rc" 2>/dev/null && ! grep -Fq "$mise_shims" "$rc" 2>/dev/null; then
-      printf '\n%s\n' "$line" >> "$rc"
-    fi
-  done
-  if [[ -f "${HOME}/.bashrc" ]] && ! grep -qF "mise activate bash" "${HOME}/.bashrc" 2>/dev/null; then
-    printf '\n# Activated by Vayu installer for `mise upgrade`\neval "$(%s activate bash)"\n' "$mise_cmd" >> "${HOME}/.bashrc"
-  fi
-  local zrc="${ZDOTDIR:-$HOME}/.zshrc"
-  if [[ -f "$zrc" ]] && ! grep -qF "mise activate zsh" "$zrc" 2>/dev/null; then
-    printf '\n# Activated by Vayu installer for `mise upgrade`\neval "$(%s activate zsh)"\n' "$mise_cmd" >> "$zrc"
-  fi
-  local frc="${HOME}/.config/fish/config.fish"
-  if [[ -f "$frc" ]]; then
-    if ! grep -Fq "$mise_shims" "$frc" 2>/dev/null; then
-      printf '\nfish_add_path -g "%s" "%s" # vayu-paths\n' "$BIN_DIR" "$mise_shims" >> "$frc"
-    fi
-    if ! grep -qF "mise activate fish" "$frc" 2>/dev/null; then
-      printf '\n# Activated by Vayu installer for `mise upgrade`\n%s activate fish | source\n' "$mise_cmd" >> "$frc"
-    fi
-  fi
+  case "$METHOD" in auto|tarball|deb|mise) ;; *) die "unknown --method '$METHOD'" 2 ;; esac
+  REQ_VER="${REQ_VER#v}"
+  [[ -z "$REQ_VER" || "$REQ_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]] \
+    || die "'$REQ_VER' does not look like a version number" 2
 }
 
-install_via_mise() {
-  ensure_mise_installed || return 1
-  local mise_bin
-  mise_bin="$(command -v mise 2>/dev/null || echo "${HOME}/.local/bin/mise")"
-  [[ -x "$mise_bin" ]] || return 1
-  ensure_mise_activated
-  rm -rf "$HOME/.cache/mise/github-${REPO//\//-}" "$HOME/.cache/mise/github"/*vayu* 2>/dev/null || true
-  local spec_ver="${REQ_VER#v}"
-  [[ -n "$spec_ver" ]] || spec_ver="latest"
-  MISE_USE_VERSIONS_HOST=0 "$mise_bin" use -g "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${spec_ver}"
+fetch() { curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 20 "$1" -o "$2"; }
+
+latest_version() {
+  local url tag
+  url="$(curl -fsSLI --connect-timeout 20 -o /dev/null -w '%{url_effective}' \
+    "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+  tag="${url##*/}"
+  if [[ "$tag" =~ ^v[0-9] ]]; then say "${tag#v}"; return; fi
+  curl -fsSL --connect-timeout 20 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+    | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n1 || true
 }
 
-VER="${REQ_VER#v}"
-if [[ -z "$VER" ]]; then
-  VER="$(resolve_latest_version)"
-fi
-[[ -n "$VER" ]] || { echo "error: failed to resolve latest vayu release version from GitHub" >&2; exit 1; }
+version_of() { [[ -x "$1" ]] && "$1" --version 2>/dev/null | head -n1 | awk '{print $NF}' | sed 's/^v//'; }
 
-CUR="$(installed_version || true)"
-if [[ "$CHECK_ONLY" -eq 1 ]]; then
-  echo "platform: linux (${TARGET})"
-  echo "installed: ${CUR:-none}"
-  echo "latest: ${VER}"
-  if [[ "$CUR" == "$VER" ]]; then
-    echo "status: up-to-date"
+# The copy we manage first; otherwise whatever the shell would run.
+installed_binary() {
+  if [[ -x "${BIN_DIR}/vayu" ]]; then say "${BIN_DIR}/vayu"; else command -v vayu 2>/dev/null || true; fi
+}
+
+verify_checksum() { # file asset-name base-url
+  local sums="${WORK_DIR}/SHA256SUMS.txt" expected actual
+  fetch "$3/SHA256SUMS.txt" "$sums" || die "could not download SHA256SUMS.txt; refusing to install an unverified file"
+  expected="$(awk -v f="$2" '$2 == f || $2 == "*" f {print $1; exit}' "$sums")"
+  [[ -n "$expected" ]] || die "SHA256SUMS.txt has no entry for $2; refusing to install"
+  actual="$(sha256sum "$1" | awk '{print $1}')"
+  [[ "$actual" == "$expected" ]] || die "checksum mismatch for $2 (download is damaged or altered)"
+  say "Checksum verified."
+}
+
+# Copy into place with a rename, so a running program is never half-written.
+place_binary() { # source destination
+  if [[ -f "$2" ]]; then cp -pf "$2" "$2.previous"; fi
+  install -m 755 "$1" "$2.new"
+  mv -f "$2.new" "$2"
+}
+
+install_tarball() {
+  local dir="vayu-${VER}-${TARGET}" asset base
+  asset="${dir}.tar.gz" base="${RELEASE_BASE}/v${VER}"
+  say "Downloading ${asset}..."
+  fetch "${base}/${asset}" "${WORK_DIR}/${asset}" || die "download failed: ${base}/${asset}"
+  verify_checksum "${WORK_DIR}/${asset}" "$asset" "$base"
+  tar -xzf "${WORK_DIR}/${asset}" -C "$WORK_DIR"
+  [[ -f "${WORK_DIR}/${dir}/vayu" ]] || die "archive does not contain vayu"
+  chmod 755 "${WORK_DIR}/${dir}/vayu"
+  "${WORK_DIR}/${dir}/vayu" --version >/dev/null 2>&1 \
+    || die "the downloaded program does not start on this system (often an older glibc); nothing was changed"
+  mkdir -p "$BIN_DIR"
+  place_binary "${WORK_DIR}/${dir}/vayu" "${BIN_DIR}/vayu"
+  if [[ -f "${WORK_DIR}/${dir}/vayu-ui" ]]; then
+    place_binary "${WORK_DIR}/${dir}/vayu-ui" "${BIN_DIR}/vayu-ui"
+  fi
+  say "Installed vayu ${VER} in ${BIN_DIR}"
+}
+
+as_root() { if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
+
+install_deb() {
+  command -v dpkg >/dev/null 2>&1 || die "dpkg not found; use --method tarball"
+  local asset="vayu_${VER}_${DEB_ARCH}.deb" base="${RELEASE_BASE}/v${VER}"
+  say "Downloading ${asset}..."
+  fetch "${base}/${asset}" "${WORK_DIR}/${asset}" || die "download failed: ${base}/${asset}"
+  verify_checksum "${WORK_DIR}/${asset}" "$asset" "$base"
+  if command -v apt-get >/dev/null 2>&1; then
+    chmod 755 "$WORK_DIR"; chmod 644 "${WORK_DIR}/${asset}"
+    as_root apt-get install -y "${WORK_DIR}/${asset}"
   else
-    echo "status: update-available"
+    as_root dpkg -i "${WORK_DIR}/${asset}"
   fi
-  exit 0
-fi
+}
 
-install_search_tools() {
-  [[ "$INSTALL_DEPS" -eq 1 ]] || return 0
-  local missing=()
-  local pair bin tool
-  for pair in "fzf:fzf" "rg:ripgrep" "fd:fd" "jq:jq"; do
-    bin="${pair%%:*}"
-    tool="${pair##*:}"
-    command -v "$bin" >/dev/null 2>&1 || missing+=("$tool")
-  done
-  [[ ${#missing[@]} -gt 0 ]] || return 0
+mise_manages_vayu() {
+  command -v mise >/dev/null 2>&1 && [[ -n "$(mise ls "github:${REPO}" 2>/dev/null)" ]]
+}
 
-  local mise_bin
-  mise_bin="$(command -v mise 2>/dev/null || echo "${HOME}/.local/bin/mise")"
-  if [[ -x "$mise_bin" ]]; then
-    echo "deps: installing ${missing[*]} via mise"
-    "$mise_bin" use -g "${missing[@]}" || echo "hint: install manually: ${missing[*]}" >&2
+install_mise() {
+  command -v mise >/dev/null 2>&1 || die "mise is not installed (see https://mise.jdx.dev), or use --method tarball"
+  MISE_USE_VERSIONS_HOST=0 mise use -g \
+    "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${REQ_VER:-latest}"
+}
+
+ensure_path() {
+  [[ "$MODIFY_PATH" -eq 1 ]] || return 0
+  case ":${PATH}:" in *":${BIN_DIR}:"*) return 0 ;; esac
+  local rc line
+  case "$(basename "${SHELL:-bash}")" in
+    fish) rc="${CONFIG_ROOT}/fish/config.fish"; line="fish_add_path -g \"${BIN_DIR}\" ${MARKER}" ;;
+    zsh)  rc="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"${BIN_DIR}:\$PATH\" ${MARKER}" ;;
+    *)    rc="$HOME/.bashrc"; line="export PATH=\"${BIN_DIR}:\$PATH\" ${MARKER}" ;;
+  esac
+  mkdir -p "$(dirname "$rc")"
+  if ! grep -qsF "$MARKER" "$rc"; then
+    printf '\n%s\n' "$line" >>"$rc"
+    say "Added ${BIN_DIR} to PATH in ${rc}. Open a new terminal."
+  fi
+  export PATH="${BIN_DIR}:${PATH}"
+}
+
+warn_shadowed_copies() {
+  local all p
+  all="$(type -aP vayu 2>/dev/null | awk '!seen[$0]++' || true)"
+  [[ "$(printf '%s' "$all" | grep -c .)" -gt 1 ]] || return 0
+  warn "more than one 'vayu' is on your PATH; the first one wins:"
+  while read -r p; do printf '  %s (%s)\n' "$p" "$(version_of "$p" || echo '?')" >&2; done <<<"$all"
+}
+
+report_missing_tools() {
+  [[ "$DEPS" -eq 1 ]] || return 0
+  local want=() missing=() tool
+  if [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
+    want=(grim wtype ydotool wl-copy tesseract)
+  elif [[ -n "${DISPLAY:-}" ]]; then
+    want=(scrot xdotool wmctrl xclip tesseract)
+  else
     return 0
   fi
-  echo "hint: missing search tools (${missing[*]}). Install via your package manager (pacman -S / apt install / dnf install)." >&2
-}
-
-install_platform_skills() {
-  local raw_base="https://raw.githubusercontent.com/${REPO}/main"
-  local skills_dir="${HOME}/.agents/skills"
-  mkdir -p "${skills_dir}/vayu" "${skills_dir}/vayu-linux"
-  curl -fsSL "${raw_base}/SKILL.md" 2>/dev/null \
-    | sed 's|\.agents/vayu-linux/SKILL\.md|../vayu-linux/SKILL.md|g' \
-    > "${skills_dir}/vayu/SKILL.md" || { rm -f "${skills_dir}/vayu/SKILL.md"; return 0; }
-  curl -fsSL "${raw_base}/.agents/vayu-linux/SKILL.md" 2>/dev/null \
-    | sed 's|\.\./\.\./SKILL\.md|../vayu/SKILL.md|g' \
-    > "${skills_dir}/vayu-linux/SKILL.md" || { rm -f "${skills_dir}/vayu-linux/SKILL.md"; return 0; }
-  echo "skills: vayu, vayu-linux (${skills_dir})"
-}
-
-install_hyprland_config() {
-  [[ "$INSTALL_HYPRLAND" -eq 1 ]] || return 0
-  local cfg_root="${XDG_CONFIG_HOME:-$HOME/.config}"
-  local hypr_dir="${cfg_root}/hypr"
-  local hypr_conf="${hypr_dir}/hyprland.conf"
-  local hypr_lua="${hypr_dir}/hyprland.lua"
-  local vayu_conf="${hypr_dir}/vayu.conf"
-  local source_ref="~/.config/hypr/vayu.conf"
-  if [[ -n "${XDG_CONFIG_HOME:-}" && "$XDG_CONFIG_HOME" != "$HOME/.config" ]]; then
-    source_ref="${vayu_conf}"
+  for tool in "${want[@]}"; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
+  [[ ${#missing[@]} -gt 0 ]] || return 0
+  local pkgs="${missing[*]}"
+  pkgs="${pkgs/wl-copy/wl-clipboard}"
+  warn "Vayu needs these to see and control your screen: ${missing[*]}"
+  if command -v pacman >/dev/null 2>&1; then say "  sudo pacman -S --needed ${pkgs}"
+  elif command -v apt-get >/dev/null 2>&1; then say "  sudo apt install ${pkgs/tesseract/tesseract-ocr}"
+  elif command -v dnf >/dev/null 2>&1; then say "  sudo dnf install ${pkgs}"
   fi
+}
 
-  if [[ -f "$hypr_conf" ]]; then
-    if [[ ! -f "$vayu_conf" ]]; then
-      cat > "$vayu_conf" <<'EOF'
-# Vayu keybindings and Hyprland overlay settings.
-# Loaded from hyprland.conf via: source = ~/.config/hypr/vayu.conf
-# Edit freely — the installer will not overwrite an existing vayu.conf.
+install_skills() {
+  local dir="${HOME}/.agents/skills" name src ref ok
+  for name in vayu vayu-linux; do
+    src="SKILL.md"
+    if [[ "$name" == "vayu-linux" ]]; then src=".agents/vayu-linux/SKILL.md"; fi
+    ok=0
+    for ref in "v${VER}" main; do
+      if fetch "${RAW_BASE}/${ref}/${src}" "${WORK_DIR}/${name}.md" 2>/dev/null; then ok=1; break; fi
+    done
+    [[ "$ok" -eq 1 ]] || { warn "could not download the ${name} agent guide; kept the existing one"; continue; }
+    mkdir -p "${dir}/${name}"
+    sed -e 's|\.agents/vayu-linux/SKILL\.md|../vayu-linux/SKILL.md|g' -e 's|\.\./\.\./SKILL\.md|../vayu/SKILL.md|g' \
+      "${WORK_DIR}/${name}.md" >"${dir}/${name}/SKILL.md"
+  done
+}
 
+setup_hyprland() {
+  [[ "$HYPRLAND" -eq 1 ]] || return 0
+  local dir="${CONFIG_ROOT}/hypr"
+  local main="${dir}/hyprland.conf" mine="${dir}/vayu.conf"
+  # shellcheck disable=SC2088  # Hyprland expands "~" itself.
+  local ref="~/.config/hypr/vayu.conf"
+  [[ "$CONFIG_ROOT" == "$HOME/.config" ]] || ref="$mine"
+  if [[ ! -f "$main" ]]; then
+    if [[ -f "${dir}/hyprland.lua" ]]; then
+      say "Hyprland uses a Lua config here, so it was left alone. Shortcuts: https://1bharath-yadav.github.io/vayu/guides/linux-hyprland/"
+    fi
+    return 0
+  fi
+  if [[ ! -f "$mine" ]]; then
+    cat >"$mine" <<'EOF'
+# Vayu shortcuts. Edit freely: the installer never overwrites this file.
 bind = SUPER, H, exec, vayu hud toggle
-bind = SUPER SHIFT, H, exec, vayu hud toggle
 bind = SUPER ALT, H, exec, sh -c 'vayu hud status | grep -q "voice: LISTENING" && vayu hud stop || vayu hud listen'
 bind = SUPER SHIFT, Escape, exec, vayu daemon abort
-
-# Optional: launch the floating HUD overlay at login (or rely on tray/autostart).
 # exec-once = vayu-ui --hud-only
-
-# Optional: disable animations on Vayu overlays (Hyprland >= 0.53 match:namespace syntax;
-# older versions use: layerrule = noanim, vayu-annotate).
-# layerrule = no_anim on, match:namespace ^(Vayu HUD|vayu-annotate)$
 EOF
-      echo "hyprland: wrote ${vayu_conf}"
-    fi
-    if ! grep -Eq '^[[:space:]]*source[[:space:]]*=.*vayu\.conf' "$hypr_conf"; then
-      printf '\n# Vayu keybindings and overlay settings\nsource = %s\n' "$source_ref" >> "$hypr_conf"
-      echo "hyprland: added 'source = ${source_ref}' to ${hypr_conf}"
-    else
-      echo "hyprland: already sourced in ${hypr_conf}"
-    fi
-  elif [[ -f "$hypr_lua" ]]; then
-    echo "hyprland: detected Lua config (${hypr_lua}); skipped hyprland.conf."
-    echo "hyprland: see https://1bharath-yadav.github.io/vayu/guides/linux-hyprland/ for Lua require(\"hypr.vayu\") setup."
+    say "Wrote ${mine}"
+  fi
+  if ! grep -Eq '^[[:space:]]*source[[:space:]]*=.*vayu\.conf' "$main"; then
+    cp -pf "$main" "${main}.before-vayu"
+    printf '\n%s\nsource = %s\n' "$MARKER" "$ref" >>"$main"
+    say "Added Vayu shortcuts to ${main} (backup: ${main}.before-vayu)"
   fi
 }
 
-start_user_service() {
-  [[ "$INSTALL_SERVICE" -eq 1 ]] || return 0
-  local bin_path
-  bin_path="$(command -v vayu 2>/dev/null || echo "${BIN_DIR}/vayu")"
-  [[ -x "$bin_path" ]] || return 0
+user_systemd() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
 
-  # Prefer system-packaged unit when present (.deb / pacman); otherwise install user unit.
-  if [[ ! -f /usr/lib/systemd/user/vayu.service ]]; then
-    local unit_dir="${HOME}/.config/systemd/user"
-    mkdir -p "$unit_dir"
-    cat > "${unit_dir}/vayu.service" <<EOF
+setup_service() {
+  [[ "$SERVICE" -eq 1 ]] || return 0
+  local bin; bin="$(installed_binary)"
+  [[ -x "$bin" ]] || return 0
+  if ! user_systemd; then
+    say "No systemd user session found. Start Vayu yourself with: ${bin} daemon start"
+    return 0
+  fi
+  if [[ ! -f "$PACKAGED_UNIT" && ! -f "$UNIT_FILE" ]]; then
+    mkdir -p "$(dirname "$UNIT_FILE")"
+    cat >"$UNIT_FILE" <<EOF
 [Unit]
-Description=Vayu Cross-Platform Automation Daemon
+Description=Vayu background service
 After=graphical-session.target pipewire.service
 PartOf=graphical-session.target
 Wants=pipewire.service
@@ -322,7 +266,7 @@ Wants=pipewire.service
 [Service]
 Type=simple
 PassEnvironment=WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE
-ExecStart=${bin_path} daemon start
+ExecStart=${bin} daemon start
 Restart=on-failure
 RestartSec=2
 
@@ -330,60 +274,108 @@ RestartSec=2
 WantedBy=default.target
 EOF
   fi
-
-  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-    systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE HYPRLAND_INSTANCE_SIGNATURE >/dev/null 2>&1 || true
-    systemctl --user daemon-reload >/dev/null 2>&1 || true
-    systemctl --user enable --now vayu.service >/dev/null 2>&1 || true
-    systemctl --user try-restart vayu.service >/dev/null 2>&1 || true
-    echo "service: vayu.service enabled and started"
+  systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE HYPRLAND_INSTANCE_SIGNATURE >/dev/null 2>&1 || true
+  systemctl --user daemon-reload >/dev/null 2>&1 || true
+  systemctl --user enable vayu.service >/dev/null 2>&1 || true
+  systemctl --user restart vayu.service >/dev/null 2>&1 || true
+  local runs; runs="$(systemctl --user show vayu.service -p ExecStart 2>/dev/null || true)"
+  if [[ -n "$runs" && "$runs" != *"$bin"* ]]; then
+    warn "the service runs a different vayu than the one just installed (${bin})."
+    say  "  Point it here with 'systemctl --user edit vayu.service' and add:"
+    say  "  [Service]"; say "  ExecStart="; say "  ExecStart=${bin} daemon start"
+  fi
+  if systemctl --user is-active --quiet vayu.service; then
+    say "Background service is running."
   else
-    if ! pgrep -f "${bin_path} daemon start" >/dev/null 2>&1; then
-      nohup "$bin_path" daemon start >/dev/null 2>&1 &
-      echo "service: vayu daemon started (no systemd user bus detected)"
-    fi
+    warn "the background service did not start. Look at: journalctl --user -u vayu.service -n 50"
   fi
 }
 
-if [[ "$CUR" == "$VER" && "$FORCE_UPDATE" -eq 0 ]]; then
-  echo "vayu ${VER} is already installed (use --update to reinstall)."
-  install_search_tools
-  install_platform_skills
-  install_hyprland_config
-  start_user_service
-  exit 0
-fi
-
-if [[ "$METHOD" == "auto" ]]; then
-  EXISTING_PATH="$(command -v vayu 2>/dev/null || true)"
+uninstall() {
   if command -v pacman >/dev/null 2>&1 && pacman -Q vayu-bin >/dev/null 2>&1; then
-    echo "vayu-bin is managed by pacman (installed: ${CUR:-unknown}, latest: ${VER})."
-    echo "Update via AUR/pacman, or pass --method tarball to install into ${BIN_DIR}."
-    install_platform_skills
-    exit 0
-  else
-    METHOD="mise"
+    say "The system package vayu-bin is managed by pacman. Remove it with: sudo pacman -R vayu-bin"
+  elif command -v dpkg >/dev/null 2>&1 && dpkg -s vayu >/dev/null 2>&1; then
+    say "The .deb package is still installed. Remove it with: sudo apt remove vayu"
   fi
-fi
+  if mise_manages_vayu; then say "mise also has a copy. Remove it with: mise unuse -g github:${REPO}"; fi
+  if user_systemd && [[ -f "$UNIT_FILE" ]]; then
+    systemctl --user disable --now vayu.service >/dev/null 2>&1 || true
+  fi
+  rm -f "$UNIT_FILE" "${BIN_DIR}/vayu" "${BIN_DIR}/vayu.previous" "${BIN_DIR}/vayu-ui" "${BIN_DIR}/vayu-ui.previous"
+  if user_systemd; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
+  rm -rf "${HOME}/.agents/skills/vayu" "${HOME}/.agents/skills/vayu-linux"
+  local f
+  f="${CONFIG_ROOT}/hypr/hyprland.conf"
+  if [[ -f "$f" ]]; then
+    sed -i -e "\|^${MARKER}$|d" -e '\|^# Vayu keybindings and overlay settings$|d' \
+      -e '/^[[:space:]]*source[[:space:]]*=.*vayu\.conf/d' "$f"
+  fi
+  for f in "$HOME/.bashrc" "${ZDOTDIR:-$HOME}/.zshrc" "${CONFIG_ROOT}/fish/config.fish"; do
+    if [[ -f "$f" ]]; then sed -i -e "\|${MARKER}$|d" "$f"; fi
+  done
+  say "Removed Vayu. Your settings (${CONFIG_ROOT}/vayu, ${CONFIG_ROOT}/hypr/vayu.conf) and data (~/.local/state/vayu) were kept."
+}
 
-case "$METHOD" in
-  tarball) install_via_tarball ;;
-  deb)     install_via_deb ;;
-  mise)
-    if ! install_via_mise; then
-      echo "mise unavailable or failed; falling back to verified GitHub tarball..."
-      install_via_tarball
+main() {
+  parse_args "$@"
+  if [[ "$UNINSTALL" -eq 1 ]]; then uninstall; return; fi
+
+  case "$(uname -m)" in
+    x86_64|amd64)  ARCH="x86_64";  DEB_ARCH="amd64" ;;
+    aarch64|arm64) ARCH="aarch64"; DEB_ARCH="arm64" ;;
+    *) die "unsupported processor '$(uname -m)' (x86_64 and aarch64 only)" ;;
+  esac
+  TARGET="${ARCH}-unknown-linux-gnu"
+  command -v curl >/dev/null 2>&1 || die "curl is required"
+  if [[ "$(id -u)" -eq 0 ]]; then warn "running as root installs into root's home; run as your normal user instead"; fi
+
+  VER="${REQ_VER:-$(latest_version)}"
+  [[ -n "$VER" ]] || die "could not find the latest release on GitHub (offline, or rate limited?)"
+  local current bin
+  bin="$(installed_binary)"
+  # Asking for a tarball means "put a copy in BIN_DIR", so compare with that copy only.
+  if [[ "$METHOD" == "tarball" ]]; then bin="${BIN_DIR}/vayu"; fi
+  current="$(version_of "${bin:-/nonexistent}" || true)"
+
+  if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    say "platform: linux (${TARGET})"
+    say "installed: ${current:-none}"
+    say "latest: ${VER}"
+    if [[ "$current" == "$VER" ]]; then say "status: up-to-date"; else say "status: update-available"; fi
+    return
+  fi
+
+  if [[ "$METHOD" == "auto" ]]; then
+    if command -v pacman >/dev/null 2>&1 && pacman -Q vayu-bin >/dev/null 2>&1; then
+      say "Vayu is installed as the system package vayu-bin (${current:-?}); update it with your AUR helper."
+      say "To keep a separate copy in ${BIN_DIR} instead, run again with --method tarball."
+      return
+    elif mise_manages_vayu; then METHOD="mise"
+    else METHOD="tarball"
     fi
-    ;;
-esac
+  fi
 
-install_search_tools
-install_platform_skills
-install_hyprland_config
-start_user_service
+  WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/vayu-install.XXXXXX")"
+  trap 'rm -rf "$WORK_DIR"' EXIT
 
-FINAL="$(installed_version || echo "$VER")"
-echo "status: ok"
-echo "vayu: ${FINAL}"
-echo "next: mise upgrade         # update vayu in place later (no need to re-run this script)"
-echo "next: vayu setup --models"
+  if [[ "$current" == "$VER" && "$FORCE" -eq 0 ]]; then
+    say "vayu ${VER} is already installed (use --update to reinstall)."
+  else
+    case "$METHOD" in
+      tarball) install_tarball ;;
+      deb) install_deb ;;
+      mise) install_mise ;;
+    esac
+  fi
+
+  if [[ "$METHOD" == "tarball" ]]; then ensure_path; fi
+  install_skills
+  setup_hyprland
+  setup_service
+  warn_shadowed_copies
+  report_missing_tools
+  say ""
+  say "Done. Next: 'vayu status' to check, 'vayu-ui' to open the app."
+}
+
+main "$@"

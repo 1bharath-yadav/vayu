@@ -1,32 +1,42 @@
-# Contributing to Vayu
+# Contributing
 
-Thanks for taking the time to improve Vayu. Please keep changes focused and describe the user-visible behavior they affect.
+Thanks for helping. Small, focused changes are easiest to review.
 
-## Before opening a pull request
+## Before you start
 
-1. Check existing issues and pull requests for related work.
-2. For platform-specific changes, read the matching guide under `.agents/` and note the OS, architecture, and tool versions used.
-3. Keep credentials, screen contents, audio, personal paths, and machine-specific logs out of commits and issue attachments.
-4. Explain compatibility or migration effects when changing config, RPC, storage, or platform behavior.
+- Check the open issues and pull requests so work is not done twice.
+- For platform work, read the guide for that system under `.agents/`.
+- Never commit keys, screen contents, recordings, personal paths or logs from your machine.
 
-## Build and validation
+## Check your change
 
-Use the Rust toolchain and platform prerequisites documented in the repository. From the repository root, run the checks that cover your change, for example:
-
-```sh
+```bash
 cargo fmt --all -- --check
 cargo check --workspace
 cargo test --workspace
 ```
 
-Some crates are standalone or feature-gated; see their manifests and `.github/workflows/ci.yml` for the relevant commands. For documentation or site changes, run the site build from `site/` when Node dependencies are available. Report checks you could not run and why. Avoid benchmarking on shared or constrained hardware unless the benchmark is the subject of the change; label platform and environment for any results.
+The desktop app and live mode are built separately:
+
+```bash
+cargo test --manifest-path ui/Cargo.toml
+cargo test --manifest-path live/Cargo.toml
+```
+
+For installer changes, check the syntax (`bash -n ops/*.sh`) and run `shellcheck` if you have it. For documentation, build the site:
+
+```bash
+cd site && npm ci && npm run build
+```
+
+If you change commands or options, update `SKILL.md` (CI compares it with the program) and the [command reference](site/src/content/docs/reference/cli.mdx).
+
+CI also limits folder depth to three levels, except under `mobile/` and `site/`.
+
+## Writing documentation
+
+Write for someone who has not used Vayu before. Use everyday words, explain a technical term the first time, and only document what you have checked.
 
 ## Pull requests
 
-- State the problem, the approach, and any trade-offs.
-- Include focused tests or reproducible validation evidence.
-- Link related issues and note user-facing changes.
-- Keep unrelated formatting or generated files out of the diff.
-- Do not include secrets, private screen/audio data, or unredacted logs.
-
-Maintainers may ask for changes or additional validation before merging. Opening a pull request does not guarantee acceptance.
+Say what was wrong, what you changed, and how you tested it. Mention anything you could not test, and which platforms you tried. Note any change to settings, stored files or the network protocol.

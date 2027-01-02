@@ -1,90 +1,93 @@
 ---
-title: Voice & Live Reflex
-description: Configure local sherpa-onnx, Ollama audio, Sarvam cloud speech, and Gemini Live WebSocket sessions.
+title: Voice and live mode
+description: Speech to text, text to speech, and live conversations that can see your screen.
 ---
 
-Vayu supports local offline voice pipelines and realtime cloud WebSocket voice/vision sessions from the same config file.
+There are two ways to use your voice:
 
-## Voice backends
+- **Voice:** your speech is turned into text, sent to an agent, and the reply can be read aloud.
+- **Live mode:** a continuous conversation. The model hears you, sees your screen and can act.
 
-| Provider | Role | Notes |
-| --- | --- | --- |
-| `sherpa-onnx` | STT + TTS + VAD + denoise | Primary default across Linux, Windows, and Android. Zero Python daemon. Pin `v1.13.8` on Termux (later builds removed bundled `espeak-ng`). |
-| `ollama` | STT + TTS | Queries `/api/show` for `"audio"` / `"speech"` capabilities and live voice lists (for example 39 voices on `lfm3-omni:latest`). Calls `/v1/audio/transcriptions` and `/v1/audio/speech`. |
-| `sarvam` | Cloud STT + TTS | Indic and code-mix support (`saaras:v4` / `bulbul:v4-flash`, default `te-IN`). Calls HTTPS REST via `curl` with zero C TLS crates. |
-| `silero-vad` | VAD | Uses `silero_vad.onnx` (16 kHz mono input). |
-| `moonshine` | Offline English STT | Installed inside `~/.local/share/vayu/venv` via `uv`. |
-| `whisper-cli` | Optional STT fallback | `--provider whisper` with GGML `.bin` models. |
-
-Runtime flags, voice selectors, and model import formats live inside the **Inference** artifacts (`sherpa-onnx-studio`, `ollama-studio`, `whisper-cpp-studio`). **Settings → Voice** points to the active artifact rather than duplicating flags.
-
-### Quick voice commands
+## Check what you have
 
 ```bash
 vayu voice status
-vayu voice filter "Check https://example.com and run `vayu status` — నమస్కారం"
-vayu voice stt sample.wav --provider auto
-vayu voice tts "Hello from Vayu" --out /tmp/reply.wav
 ```
 
-`vayu voice filter` strips markdown and URLs while keeping Indic and Unicode scripts intact.
+It lists each speech tool, whether it is ready and what to install if not.
 
-### Transcript grace window
+## Speech tools
 
-Before dispatching a finalized voice transcript to an agent, Vayu waits `transcript_wait_sec` (default `3.0` seconds) so you can continue speaking. Override it in `[voice]` or with `VAYU_TRANSCRIPT_WAIT_SEC`.
-
-## Live voice and vision
-
-Live support is compiled directly into `vayu` (no feature flag needed). Pick a provider in **Settings → Live** or under `[live]` in `~/.config/vayu/config.toml`:
-
-| Provider | How it runs | Requirements |
+| Name | Runs | Used for |
 | --- | --- | --- |
-| `gemini` | Bidirectional Gemini Live WebSocket (`gemini-4-live` default) with context window compression (`64k` to `32k`). | `GEMINI_API_KEY` or `VAYU_LIVE_API_KEY` |
-| `openai` | OpenAI Realtime WebSocket (`gpt-realtime-2.1` default) with 24 kHz PCM16, server VAD, and `response.cancel` barge-in. | `OPENAI_API_KEY` |
-| `ollama` | Local `/api/chat` vision model with configured STT and TTS hooks. | Reachable Ollama server |
-| `agent` | Wires live STT/TTS directly to a CLI agent (`codex`, `claude`, `opencode`, `omp`, or `agy`). | Installed agent CLI + Voice STT/TTS |
+| `sherpa-onnx` | On your device | Speech to text and text to speech. The default |
+| `silero-vad` | On your device | Telling speech apart from silence and noise |
+| `ollama` | Your Ollama server | Speech to text and text to speech with audio models |
+| `sarvam` | Sarvam's cloud | Indian languages and mixed Telugu or Hindi with English. Needs `SARVAM_API_KEY` |
+| `moonshine` | On your device | Optional fast English speech to text |
+| `whisper-cli` | On your device | Optional fallback with Whisper models |
 
-### Config example
+Models and voices are downloaded and chosen in the **Artifacts** screen, under `sherpa-onnx-studio`, `ollama-studio` or `whisper-cpp-studio`.
+
+## Try it
+
+```bash
+vayu voice stt recording.wav
+vayu voice tts "Hello from Vayu" --out hello.wav
+vayu voice filter "See https://example.com and run \`vayu status\`"
+```
+
+`filter` removes links and formatting marks, so text sounds natural when read aloud.
+
+After you stop talking, Vayu waits 3 seconds in case you continue. Change this with `transcript_wait_sec` under `[voice]`.
+
+## Live mode
+
+Live mode works on Linux and in the Android app. Choose a provider in **Settings → Live**.
+
+| Provider | What it is | You need |
+| --- | --- | --- |
+| `gemini` | Google Gemini Live (default) | `GEMINI_API_KEY` |
+| `openai` | OpenAI Realtime | `OPENAI_API_KEY` |
+| `ollama` | A vision model on your own machine | Ollama running, plus working voice tools |
+| `agent` | Your speech goes to a coding agent, replies are spoken | An installed agent, plus working voice tools |
+
+Put keys in **Settings → API Keys**, or in `~/.config/vayu/env`:
+
+```bash
+GEMINI_API_KEY=your-key
+```
+
+Then:
+
+```bash
+vayu live start
+vayu live status
+vayu live stop
+```
+
+With `gemini` and `openai`, your microphone audio and pictures of your screen are sent to that company. Read [Privacy](/vayu/reference/privacy/).
+
+### Settings
 
 ```toml
 [live]
 enabled = true
-provider = "gemini"   # gemini | openai | ollama | agent
+provider = "gemini"        # gemini, openai, ollama or agent
 model = "gemini-4-live"
-agent = "codex"       # used when provider = "agent"
+agent = "codex"            # used when provider = "agent"
 thinking_level = "minimal"
-coordinate_grid = true
-max_frame_edge = 1024
-jpeg_quality = 75
-post_action_delay_ms = 200
-proactive_video = false
+max_frame_edge = 1024      # size of screen pictures; smaller is faster
+coordinate_grid = true     # ruler marks that help the model aim
 duplex_mode = "half_duplex"
-
-[live.agent_profiles.codex]
-effort = "low"
-fast = true
-extra_args = ["--ephemeral"]
 ```
 
-On `codex`, `effort = "minimal"` is mapped to `"low"` because `gpt-6-luna` rejects `minimal` with HTTP 400. Settings in **Live**, **Agents**, **Swarm**, **Shortcuts**, **Voice Routing**, and **Dots** auto-save when changed; only API keys and connection credentials keep Save buttons.
+### What it may do without asking
 
-### Live Agent mode, VAD, and warm pool
+Everyday actions such as clicking, typing, scrolling and copy-paste happen directly. Actions that delete, send, buy or need administrator rights ask first. Commands it runs on its own are limited to ones that only read information.
 
-- **Silero VAD:** Local live STT (`provider = "agent"` and `provider = "ollama"`) runs energy segmentation with a clamped ambient noise floor and filters each utterance through `sherpa-onnx-vad` (`silero_vad.onnx`) before calling STT. Pure silence or fan noise is dropped locally. If `sherpa-onnx-vad` or the model is missing (or `[voice].vad = "off"`), Vayu falls back to energy-gated PCM.
-- **Same context and frames:** `agent` mode receives the same live system prompt (`~/.local/state/vayu/live-context/`, active platform skill pack, open windows, and screen resolution) and the latest `[0..1000]` ruled screen/camera frame as a temp JPEG path cleaned up on session stop.
-- **Streaming text pill:** Agent chunks stream straight to the HUD pill and chat transcript while TTS plays sentence chunks in parallel.
-- **Warm agent pool:** The selected chat default agent and selected live agent (when `provider = "agent"`) are pre-warmed by the daemon on startup, when opening `vayu-ui`, and when switching agents in Settings. They stay pinned warm in the daemon; any other warm agent cools down and exits after 10 minutes idle.
+After each click, the model gets a fresh picture with a mark where it clicked, so it can notice a miss.
 
-### Control from the CLI
+## Why the first reply can be slow
 
-```bash
-vayu live status
-vayu live start
-vayu live stop
-```
-
-### Live safety & targeting
-
-- Everyday UI actions (clicking, typing UTF-8/Telugu text, scrolling, clipboard copy/paste) run without prompts; destructive or privileged actions ask for confirmation first.
-- Outgoing frames stamp a 0–1000 border ruler overlay (post-hash so static grid lines never trigger dirty frames) and verify clicks with a magenta crosshair frame after `post_action_delay_ms`.
-- See [Perception & coordinates](/vayu/explain/perception/) for coordinate details.
+The agent you selected for chat and for live mode is started in advance and kept ready. Other agents start when first used and close after 10 minutes of not being used.

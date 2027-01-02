@@ -1,15 +1,28 @@
 ---
-title: Config reference
-description: Every section and default value in ~/.config/vayu/config.toml plus VAYU_* environment overrides.
+title: Settings
+description: Every setting, its default value, and the environment variables that override it.
 ---
 
-Default path: `~/.config/vayu/config.toml` (or `$XDG_CONFIG_HOME/vayu/config.toml`, `%APPDATA%\vayu\config.toml` on Windows). Manage it with `vayu config path`, `vayu config show` (redacts secrets), and `vayu config init [--force]`.
+Vayu reads one file:
 
-## Core sections
+| System | File |
+| --- | --- |
+| Linux and Android | `~/.config/vayu/config.toml` |
+| Windows | `%APPDATA%\vayu\config.toml` |
+
+`vayu config init` creates it, `vayu config path` shows where it is, and `vayu config show` prints what is in effect with secrets hidden.
+
+You only need to write the settings you want to change. Everything else keeps the value shown here. Restart the background service afterwards (`systemctl --user restart vayu.service` on Linux, `sv restart vayu` on Android).
+
+The settings most people change are `[gate]` (what needs approval), `[voice]`, `[tts]` and `[live]`.
+
+## Safety, actions and screen
 
 ```toml
 [gate]
-mode = "smart"
+mode = "smart"          # smart: ask for risky actions
+                        # manual: ask for every action
+                        # autonomous: do not ask (blocked apps stay blocked)
 patterns = ["delete", "remove", "send", "submit", "publish", "purchase", "sudo", "rm -rf"]
 allow_apps = []
 deny_apps = ["1password", "bitwarden", "keepassxc", "pinentry"]
@@ -53,7 +66,7 @@ strip_grid = "2x2"
 min_diff_tiles = 1
 ```
 
-## Swarm & server
+## Several agents, service and network
 
 ```toml
 [swarm]
@@ -104,7 +117,7 @@ mic_speak_reply = true
 live_strict_fail_loud = true
 ```
 
-## Voice, TTS & Live
+## Voice and live mode
 
 ```toml
 [voice]
@@ -157,15 +170,21 @@ fast = true
 extra_args = ["--ephemeral"]
 ```
 
-Selected chat (`voice.default_backend`) and live (`live.agent` when `provider = "agent"`) agents stay pinned warm in the daemon. Other warm agents cool down after 10 minutes idle.
+The agents selected for chat and live mode are kept ready. Others close after 10 minutes without use.
 
-## Per-agent & per-app overrides
+## Settings for one agent or one app
 
-`[agents.omp]`, `[agents.codex]`, `[agents.opencode]`, `[agents.claude]`, and `[agents.agy]` hold agent-specific flags (`model`, `effort`/`thinking`, `approval_policy`/`permission_mode`, `sandbox`, `extra_args`). These fields map directly to **Settings → Agents** in `vayu-ui` and the Android app.
+`[agents.codex]`, `[agents.claude]`, `[agents.opencode]`, `[agents.omp]` and `[agents.agy]` hold options for that agent, such as `model`, `effort` or `thinking`, `approval_policy` or `permission_mode`, `sandbox` and `extra_args`. They are the same as **Settings → Agents** in the app.
 
-`[apps.<name>]` overrides `action_speed` and `instructions` for a specific application.
+`[apps.<name>]` changes `action_speed` and `instructions` for one application.
 
-## Environment overrides
+## API keys
+
+Keys go in environment variables or in `~/.config/vayu/env`, one `NAME=value` per line: `GEMINI_API_KEY` (or `VAYU_LIVE_API_KEY`), `OPENAI_API_KEY`, `SARVAM_API_KEY`, `OLLAMA_HOST`.
+
+## Environment variables
+
+These override the file.
 
 | Variable | Overrides |
 | --- | --- |

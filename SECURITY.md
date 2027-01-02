@@ -1,19 +1,40 @@
-# Security policy
+# Security
 
-## Supported versions
+Vayu can read your screen, click, type and run agents, so security reports matter a lot.
 
-Security fixes are developed against the latest version on the default branch. Upgrade to the latest release before reporting an issue.
+## Which versions get fixes
 
-## Reporting a vulnerability
+Fixes go into the latest version. Please update before reporting.
 
-Please do not open a public issue for an unpatched vulnerability. Use GitHub's private vulnerability reporting for this repository. Include the affected version or commit, platform, a concise impact description, and a minimal reproduction. Do not attach API keys, bearer tokens, private keys, screenshots, recordings, or other personal data. Redact logs before sharing them.
+## Report a problem privately
 
-If private vulnerability reporting is unavailable, contact the maintainers through a private channel listed on the repository owner profile and ask for a secure reporting route.
+**Do not open a public issue** for a problem that is not fixed yet. Use GitHub's private vulnerability reporting on this repository. If that is not available, contact the repository owner privately and ask how to send details.
 
-## Scope and response
+Include:
 
-Reports involving daemon authentication, local IPC boundaries, command execution, artifact execution, secret storage, or screen/audio data exposure are in scope. Maintainers will acknowledge reports, assess impact, and coordinate a fix and disclosure timeline with the reporter. Please allow time for a fix before public disclosure.
+- the version or commit, and your operating system
+- what someone could do with the problem
+- the smallest steps that show it
 
-## Security notes
+Leave out API keys, tokens, private keys, screenshots, recordings and other personal data. Clean your logs first.
 
-TCP daemon requests are authenticated and limited to the remote-safe RPC method set. Requests require a bearer token, except `pair_exchange`, which requires a short-lived, single-use pairing code; `pair_code` is only available over local IPC. Local Unix socket access is protected by OS file permissions where supported. Android Fast AX and audio use an abstract local socket whose server checks the connecting UID against the `com.termux` package. Keep daemon tokens and provider credentials private.
+We will confirm that we received it, check it, and agree with you on a fix and when to make it public.
+
+## What is in scope
+
+Anything about who can command the background service, running commands or artifacts, how secrets are stored, and where screen or audio data goes.
+
+## How Vayu protects you
+
+- On one computer, programs connect through a local socket that only your user can open.
+- Over a network, every request needs a secret token. The one exception is pairing, which uses a short-lived code that works once. Codes can only be created from the same machine.
+- Clicking, typing and window control are refused over the network.
+- On Android, the app and Termux talk over `127.0.0.1:7880` inside the phone, and every request needs the token.
+- Risky actions ask first, and password managers, sign-in and banking pages are blocked.
+
+## Limits
+
+- `--yes` skips confirmation prompts (`ask`), but never bypasses blocked apps, blocked titles, or `allow_apps`.
+- The safety check matches words and window titles. It reduces accidents; it does not stop a determined program running as your user.
+- Artifacts run with your user's rights and are not signed or sandboxed.
+- Network connections are not encrypted by Vayu. Use a private network such as Tailscale, never the open internet.

@@ -1,23 +1,27 @@
 ---
-title: Daemon RPC & security
-description: Unix socket and TCP RPC methods, authentication, allowlists, and process isolation.
+title: Service protocol (RPC)
+description: For developers. How other programs talk to the Vayu background service.
 ---
 
-Desktop RPC listens on `$XDG_RUNTIME_DIR/vayu.sock` (`0600`) on Linux and `$TMPDIR/vayu.sock` on Termux.
+The desktop app, the phone app and the command line all talk to one background service. Your own programs can too.
 
-TCP RPC (`vayu daemon start --tcp 127.0.0.1:7878`) uses newline-delimited JSON and accepts only the remote-safe RPC method set. If no token is configured, daemon startup creates and stores a private token before binding. Calling `vayu pair --remote` prints a single-use 6-digit code for `pair_exchange`; that bootstrap request is authenticated by the code and rate limited. All other TCP requests require a bearer token.
+| System | Local socket |
+| --- | --- |
+| Linux | `$XDG_RUNTIME_DIR/vayu.sock` |
+| Android (Termux) | `$TMPDIR/vayu.sock` |
+| Windows | None. Use a network address |
 
-## Security rules
+For a network address:
 
-- Every TCP request is authenticated; `pair_exchange` uses a short-lived, single-use pairing code, and all other requests require a valid bearer token. There is no open TCP mode.
-- Window management and raw desktop input RPC calls reject TCP requests with `forbidden_tcp`.
-- `prompt` remains subject to the daemon's prompt policy in addition to bearer authentication.
-- `run_command` in Live Reflex sessions runs vetted read-only commands without shell expansion and blocks traversal and credential paths. Everything else prompts for confirmation.
-- Artifacts execute actions strictly via parameterized `argv[]` and validate `..` traversal.
+```bash
+vayu daemon start --tcp 127.0.0.1:7878
+```
 
-## Key RPC methods
+or set `tcp_bind` under `[daemon]` in the settings. Messages are JSON, one per line. Every network request needs the token, except `pair_exchange`, which uses a one-time code and is rate limited. Clicking, typing and window control are refused over the network. See [Security](/vayu/reference/security/).
 
-| Group | Methods |
+## Methods
+
+| Area | Methods |
 | --- | --- |
 | Core & auth | `ping`, `state`, `pair_code`, `pair_exchange`, `set_daemon_auth`, `resume_from_seq`, `server_status`, `server_nodes` |
 | HUD & voice | `listen`, `stop`, `hide`, `show`, `toggle_hud`, `abort`, `interrupt`, `steer`, `cancel_grace` |
@@ -31,7 +35,7 @@ TCP RPC (`vayu daemon start --tcp 127.0.0.1:7878`) uses newline-delimited JSON a
 | Live & overlay | `live_status`, `live_stop`, `live_camera`, `live_push_frame`, `live_send_file`, `get_live_config`, `set_live_config`, `set_api_key`, `draw`, `clear_overlay`, `overlay_status`, `overlay_suspended`, `resume_overlay` |
 | Attachments | `stage_attachment`, `list_files`, `windows` |
 
-Test any method from the shell:
+Try a method from the command line:
 
 ```bash
 vayu daemon call ping

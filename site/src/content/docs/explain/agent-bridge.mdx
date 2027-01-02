@@ -1,28 +1,27 @@
 ---
-title: Agent bridge design
-description: Why Vayu uses native stdio adapters and ConfirmBroker instead of a separate Node/TS bridge server.
+title: How Vayu talks to agents
+description: Why Vayu starts the agent programs directly, and what that gives you.
 ---
 
-Vayu connects directly to coding agent CLIs over native stdio pipes (`codex app-server`, `opencode acp`, `omp acp`, `agy acp`, `claude` `stream-json`). All adapters normalize events into `AgentEvent` and route approvals through one `ConfirmBroker` on the daemon.
+Vayu starts each agent's own program and talks to it directly, through its input and output. There is no extra server in between.
 
-## Why native stdio over an external server
-
-- Zero extra Node/TS bridge process running alongside the Rust daemon.
-- Local Unix socket access follows OS file permissions; TCP RPC requires a bearer token and exposes only the remote-safe RPC method set.
-- Process-group cleanup (`kill(-pid, 9)`) and background `stderr` draining live once in `cli/agent_stream.rs`.
-- Reconnect replay uses the daemon's `event_ring` + `resume_from_seq`.
-
-## Current bridge status
-
-| Capability | Status |
+| Agent | How |
 | --- | --- |
-| Session persistence & resume | Built (`sessions/*.json`) |
-| Structured elicitation (`kind: "question"`) | Built (chat UI + HUD + Codex `requestUserInput`) |
-| Reconnect & replay | Built (`event_ring` + `resume_from_seq`) |
-| Approval concurrency | Built (`ConfirmBroker` first-writer-wins + TTL) |
-| Persistent `allow_always` rules | Built (`permission_rules.json` glob store + Settings → Safety UI) |
-| Crash / orphan cleanup | Built (`configure_process_group`, `kill_child_group`, `drain_stderr_bg`) |
-| Mid-turn steering (`turn/steer`) | Planned |
-| Live file diffs & undo | Planned |
+| Codex | `codex app-server` |
+| OpenCode, Oh My Pi, Antigravity | Agent Client Protocol (`acp`) |
+| Claude Code | `stream-json` mode |
 
-See the full 18-gap comparison against `opencode serve` and ACP v1/v2 in `docs/agent-bridge.md`.
+This means there is less to install and run, every agent's approval requests appear in the same card, and stopping a turn also stops the programs the agent started.
+
+## What works and what does not yet
+
+| Feature | State |
+| --- | --- |
+| Continue earlier chats | Works |
+| Questions with several answers | Works |
+| Reconnect without losing output | Works |
+| "Allow always" rules | Works |
+| Change the request while the agent is working | Planned |
+| See and undo file changes | Planned |
+
+The longer comparison with other approaches is in [docs/agent-bridge.md](https://github.com/1bharath-yadav/vayu/blob/main/docs/agent-bridge.md).

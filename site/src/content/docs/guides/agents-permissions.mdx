@@ -1,49 +1,43 @@
 ---
-title: Agents, live permissions & saved rules
-description: Connect coding agents, discover live models, respond to approval prompts, and manage persistent glob rules.
+title: Agents and approvals
+description: Which coding agents work, how approval requests appear, and saved rules.
 ---
 
-Vayu talks to local coding agent CLIs over native stdio bridges without spawning a separate Node server. Each adapter streams typed NDJSON events (`chunk`, `thought`, `tool_call`, `usage`, `confirm_request`, `confirm_resolved`) directly to the daemon, chat UI, and floating HUD.
+Vayu does not include an AI model. It uses the coding agents you have installed and signed in to.
 
 ## Supported agents
 
-| Agent | Transport | Model discovery (`list_agent_models`) |
-| --- | --- | --- |
-| `codex` | `codex app-server` JSON-RPC | Reads `~/.codex/models_cache.json` |
-| `opencode` | `opencode acp` | Runs `opencode models` |
-| `omp` | `omp acp` | Runs `omp models` |
-| `agy` | `agy acp` | Runs `agy models` |
-| `claude` | `claude` `stream-json` | Built-in aliases (`fable`, `opus`, `sonnet`, `haiku`) |
+| Name | Agent | Linux | Windows | Android |
+| --- | --- | :---: | :---: | :---: |
+| `codex` | OpenAI Codex | Yes | Yes | Yes |
+| `claude` | Claude Code | Yes | Yes | Yes |
+| `opencode` | OpenCode | Yes | Yes | Yes |
+| `omp` | Oh My Pi | Yes | Yes | No |
+| `agy` | Antigravity CLI | Yes | Yes | No official package |
 
-`get_agent_config` returns `installed_agents` by probing `PATH`. The UI model picker shows only installed agents (falling back to the full list when none are detected).
+Vayu finds installed agents on your `PATH`, and the model list in the app shows what each one offers.
 
-## Live permission dock
-
-When an agent requests command execution, file modification, permission escalation, or user input, the daemon creates a `ConfirmBroker` ticket and pushes a `confirm_request` event over both the Unix socket and any active TCP prompt stream.
-
-In `vayu-ui` and the Android app, the approval dock shows:
-
-- Prompt title (for example `Allow this command?`)
-- Target command or path inside a wrapped monospace block
-- Right-aligned actions: **Deny**, **Allow always**, and **Allow once**
-
-Multi-choice questions (`kind: "question"`) render selectable option buttons instead of binary allow/deny actions.
-
-On the floating HUD, pending approvals show `Once`, `Always`, and `Deny` directly on the overlay card.
-
-### Process safety
-
-Every agent subprocess runs in its own Unix process group. Aborting a turn calls `kill_child_group` (`kill(-pid, 9)`) so orphaned background shells do not keep running, drains all pending confirms as `deny`, and reads `stderr` on a background thread so pipes cannot deadlock.
-
-## Saved permission rules
-
-Choosing **Allow always** saves a persistent wildcard rule to:
-
-```text
-~/.local/state/vayu/permission_rules.json
+```bash
+vayu ask "Summarize this repository" --agent codex
 ```
 
-Rules match `(tool, target)` using zero-dependency `*` and `?` globs with `\` escapes. Evaluation is **last-match-wins**:
+## Approving what an agent wants to do
+
+When an agent wants to run a command, change a file or asks you a question, a card appears in the chat and on the floating button. It shows exactly what is being asked.
+
+| Button | Meaning |
+| --- | --- |
+| **Deny** | Do not do it |
+| **Allow once** | Do it this time |
+| **Allow always** | Do it, and do not ask again for things that match |
+
+Questions with several answers show one button per answer.
+
+Stopping a turn also stops the programs the agent started, and answers any open request with "deny".
+
+## Saved rules
+
+**Allow always** saves a rule in `~/.local/state/vayu/permission_rules.json`. Each rule has a tool, a pattern and yes or no. `*` matches anything and `?` matches one character. If several rules match, the last one wins.
 
 ```json
 [
@@ -52,15 +46,15 @@ Rules match `(tool, target)` using zero-dependency `*` and `?` globs with `\` es
 ]
 ```
 
-Manage rules from **Settings → Safety → Saved permission rules** (Refresh / Remove) or via daemon RPC:
+See and remove rules under **Settings → Safety → Saved permission rules**, or from a terminal (the service must be running):
 
 ```bash
 vayu daemon call list_permission_rules
 vayu daemon call delete_permission_rule --params '{"index":0}'
 ```
 
-## Streaming footer & token counts
+Be careful with broad patterns. A rule for `*` means "never ask".
 
-While responding, the chat row displays a spinner, agent name, elapsed time, and a **Stop** button (`Working · codex · 1.4s`). After settling, the footer displays copy/quote actions, agent name, elapsed duration, and per-turn output tokens (`codex · 1.4s · 34 tok`). For Codex, Vayu reads `/tokenUsage/last` rather than cumulative `/tokenUsage/total`.
+## Vayu's own safety rules
 
-Tool calls and thought blocks start collapsed behind a chevron disclosure showing the short tool label. Click a row to expand full arguments and output.
+Separate from agent approvals, Vayu checks its own clicks and typing. See [Security](/vayu/reference/security/#what-needs-your-approval).

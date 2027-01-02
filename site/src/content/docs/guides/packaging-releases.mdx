@@ -1,62 +1,52 @@
 ---
-title: Releases & packaging
-description: Release assets produced by GitHub Actions, AUR PKGBUILD, .deb packages, Termux bionic cross-builds, and docs deployment.
+title: Releases and packaging
+description: For maintainers. How a release is made and what it contains.
 ---
 
-Cut a release in one step either from **GitHub → Actions → Release → Run workflow** (`bump`: `patch`, `minor`, `major`, or explicit `version`, with optional `dry_run`) or locally:
+## Make a release
+
+Either run **GitHub → Actions → Release → Run workflow** and choose `patch`, `minor`, `major` or an exact version (there is a `dry_run` option), or from a clean checkout:
 
 ```bash
-./ops/vayu-release.sh patch   # or minor, major, or 0.6.0
+./ops/vayu-release.sh patch     # or minor, major, 0.6.0
 ```
 
-`.github/workflows/release.yml` runs verification (`cargo test --workspace`, `skill --check`), bumps versions across Cargo manifests/lockfiles/Android manifests/docs/`PKGBUILD`, commits and tags `v*`, compiles every target, publishes artifacts with `SHA256SUMS.txt` and `B2SUMS.txt`, attaches `PKGBUILD` and `vayu-bin.install` to the GitHub Release, and syncs `packaging/vayu-bin/{PKGBUILD,.SRCINFO}` back to `main`.
+The release workflow tests the code, updates version numbers, creates the `v*` tag, builds every target, uploads the files with their checksums and updates `packaging/vayu-bin/`.
 
-## Release assets (`v0.5.10`)
+## Files in a release (`v0.5.10`)
 
-| Asset | Platform | Contents |
+| File | For | Contains |
 | --- | --- | --- |
-| `vayu-0.5.10-x86_64-unknown-linux-gnu.tar.gz` | Linux `x86_64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
-| `vayu_0.5.10_amd64.deb` | Debian/Ubuntu `amd64` | Installs binaries, user unit, desktop entry, hicolor icons |
-| `vayu-0.5.10-aarch64-unknown-linux-gnu.tar.gz` | Linux `aarch64` | `vayu`, `vayu-ui`, `vayu.service`, `vayu-ui.desktop`, icons |
-| `vayu_0.5.10_arm64.deb` | Debian/Ubuntu `arm64` | Installs binaries, user unit, desktop entry, hicolor icons |
-| `vayu-0.5.10-aarch64-linux-android.tar.gz` | Termux bionic `arm64` | Standalone `vayu` CLI/daemon (API 26, no `glibc-runner`) |
-| `vayu-0.5.10-x86_64-pc-windows-msvc.zip` | Windows `x86_64` | `vayu.exe` CLI/daemon |
-| `vayu-0.5.10-android.apk` | Android `arm64-v8a` | Zero-Gradle Rune APK (`dev.vayu.bubble`, `< 15 MiB` gate) |
-| `PKGBUILD`, `vayu-bin.install` | Arch Linux | Ready-to-build Arch package files (`makepkg -si`) |
-| `SHA256SUMS.txt`, `B2SUMS.txt` | All | Checksums for all release assets |
+| `vayu-0.5.10-x86_64-unknown-linux-gnu.tar.gz` | Linux PC | `vayu`, `vayu-ui`, service file, menu entry, icons |
+| `vayu-0.5.10-aarch64-unknown-linux-gnu.tar.gz` | Linux ARM | Same |
+| `vayu_0.5.10_amd64.deb`, `vayu_0.5.10_arm64.deb` | Debian, Ubuntu | Same, as a package |
+| `vayu-0.5.10-aarch64-linux-android.tar.gz` | Termux | `vayu` |
+| `vayu-0.5.10-x86_64-pc-windows-msvc.zip` | Windows | `vayu.exe` |
+| `vayu-0.5.10-android.apk` | Android | The Vayu app |
+| `PKGBUILD`, `vayu-bin.install` | Arch Linux | Package recipe |
+| `SHA256SUMS.txt`, `B2SUMS.txt` | Everyone | Checksums |
 
-## CI checks (`.github/workflows/ci.yml`)
+The installers in `ops/` depend on these names and on `SHA256SUMS.txt`. If you rename a file, update the installers.
 
-Every push and PR to `main` runs three jobs:
+## Checks on every push
 
-1. **Backend tests & Windows cross-check**: enforces max file depth `<= 3` (excluding `mobile/` and `site/`), runs `bash -n ops/*.sh mobile/build.sh`, validates `ops/models.json` with `jq`, installs `libasound2-dev` and `gcc-mingw-w64-x86-64`, runs `cargo test --workspace` and `live/` tests, runs `vayu skill --check SKILL.md`, and cross-checks `x86_64-pc-windows-gnu`.
-2. **Rune UI overlay check (Linux)**: `cargo check --manifest-path ui/Cargo.toml`.
-3. **Android APK build check**: builds `mobile/build.sh --mode rune --abi arm64-v8a`, verifies APK size is under `15 MiB`, confirms `libvayu_ui.so` uses `ZIP_DEFLATED`, and verifies `extractNativeLibs=true`.
+`.github/workflows/ci.yml` runs:
 
-## Arch Linux AUR (`packaging/vayu-bin`)
+1. Backend tests, a Windows compile check, a syntax check of the shell scripts, a check of `ops/models.json`, a check that `SKILL.md` matches the command, and a folder depth limit of 3 (not for `mobile/` and `site/`).
+2. A compile check of the desktop app.
+3. A build of the Android app, which must be under 15 MB.
 
-`packaging/vayu-bin/PKGBUILD` downloads the Linux `.tar.gz` release, verifies `b2sums_x86_64` / `b2sums_aarch64`, and installs:
+## Arch package (AUR)
 
-- `/usr/bin/vayu` and `/usr/bin/vayu-ui`
-- `/usr/lib/systemd/user/vayu.service`
-- `/usr/share/applications/vayu-ui.desktop`
-- `/usr/share/icons/hicolor/{scalable,16..512}/apps/vayu.*`
+Publishing to the AUR is off unless the repository variable `AUR_PUBLISH_ENABLED` is `true`. It then needs the secrets `AUR_SSH_PRIVATE_KEY`, `AUR_USERNAME` and `AUR_EMAIL`.
 
-`vayu-bin.install` enables and restarts `vayu.service` on install/upgrade and disables it on removal when a user D-Bus socket is available.
+## This website
 
-Direct AUR publishing (`.github/workflows/aur.yml`) is opt-in and gated behind the repository variable `AUR_PUBLISH_ENABLED=true` while new AUR account registration is closed. When enabled, it pushes `PKGBUILD`, `vayu-bin.install`, and `.SRCINFO` to `ssh://aur@aur.archlinux.org/vayu-bin.git` (`master`) inside `archlinux:base-devel` using a pinned `aur.archlinux.org` ed25519 host key and the secrets `AUR_SSH_PRIVATE_KEY`, `AUR_USERNAME`, and `AUR_EMAIL`.
-
-## GitHub Pages docs (`.github/workflows/docs.yml`)
-
-Changes under `site/**`, `README.md`, or `.github/workflows/docs.yml` build the Starlight site with `npm ci && npm run build` and deploy `site/dist` to GitHub Pages.
-
-On a new repository, enable it once under **GitHub → Settings → Pages → Source: GitHub Actions**.
-
-Local preview:
+A change under `site/`, to `README.md` or to the docs workflow rebuilds and publishes the site. On a new repository, set **Settings → Pages → Source** to **GitHub Actions** once.
 
 ```bash
 cd site
 npm ci
-npm run dev      # http://localhost:4321/vayu/
-npm run build    # outputs site/dist/
+npm run dev      # preview at http://localhost:4321/vayu/
+npm run build    # writes site/dist/
 ```

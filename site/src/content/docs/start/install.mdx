@@ -1,79 +1,67 @@
 ---
-title: Install & Update
-description: Install Vayu from prebuilt releases, AUR, mise, Termux bionic, or source.
+title: Install
+description: Install, update and remove Vayu on Linux, Windows and Android.
 ---
 
-import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-Vayu ships prebuilt binaries for Linux (`x86_64`, `aarch64`), Termux/Android bionic (`aarch64-linux-android`, no `glibc-runner` needed), Windows (`x86_64` CLI), and the Android Rune APK (`dev.vayu.bubble`). Every release binary includes live voice/vision support and is published with `SHA256SUMS.txt` and `B2SUMS.txt`.
+Pick your system:
 
-## Recommended installer
+- [Linux](#linux)
+- [Windows](#windows)
+- [Android](#android)
+- [Build from source](#build-from-source)
 
-The wrapper script detects Termux, Linux, or Windows Git Bash and calls the matching platform script.
+## What the installers promise
 
-<Tabs>
-  <TabItem label="Linux / Termux">
-    ```bash
-    # Auto-detect platform and install the latest release
-    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+All three installers work the same way:
 
-    # Check if a newer release exists
-    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
+1. They find the latest release on GitHub.
+2. They download it and compare it with the published SHA-256 checksum. If it does not match, or the checksum file is missing, nothing is installed.
+3. They run the new program once. If it does not start, nothing is replaced.
+4. They keep the version you had as `vayu.previous` (`vayu.exe.previous` on Windows).
 
-    # Force reinstall or update
-    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --update
-    ```
-  </TabItem>
-  <TabItem label="Termux (+ Termux:API)">
-    ```bash
-    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api
-    ```
-  </TabItem>
-  <TabItem label="Windows (PowerShell)">
-    ```powershell
-    irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
+Running an installer again is safe. If you already have the latest version, it does not download it again.
 
-    # Force update
-    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Update
-    ```
-  </TabItem>
-</Tabs>
+## Linux
 
-### Installer flags
+```bash
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+```
 
-**`ops/install-linux.sh`**
+What you get:
 
-| Flag | Purpose |
+- `vayu` and `vayu-ui` (the desktop app) in `~/.local/bin`
+- a background service named `vayu.service`
+- on Hyprland, keyboard shortcuts in `~/.config/hypr/vayu.conf`
+- short guides in `~/.agents/skills/` that teach coding agents how to use Vayu
+
+If you already installed Vayu with your package manager or with `mise`, the installer notices and does not add a second copy.
+
+### Options
+
+To pass options through the one-line command, add `bash -s --` before them:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --check
+```
+
+| Option | What it does |
 | --- | --- |
-| `--check` | Compare installed version against the latest GitHub release. |
-| `--update` | Force reinstall even if the version matches. |
-| `--version <semver>` | Install a pinned release (for example `0.5.10`). |
-| `--method <auto\|tarball\|deb\|mise>` | Choose install method. |
-| `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
-| `--no-deps` | Skip installing search tools (`fzf`, `rg`, `fd`, `jq`). |
-| `--no-service` | Skip enabling `vayu.service`. |
-| `--no-hyprland` | Skip creating `~/.config/hypr/vayu.conf` and adding `source = ~/.config/hypr/vayu.conf` to `hyprland.conf`. |
+| `--check` | Shows your version and the latest one. Changes nothing. |
+| `--update` | Reinstalls even if you already have the latest version. |
+| `--uninstall` | Removes Vayu. Your settings stay. |
+| `--version 0.5.10` | Installs that release. |
+| `--method tarball` | Downloads the release archive into your home folder (the default). |
+| `--method deb` | Installs the `.deb` package (Debian and Ubuntu, needs `sudo`). |
+| `--method mise` | Installs through `mise`. |
+| `--bin-dir <folder>` | Puts the program somewhere other than `~/.local/bin`. |
+| `--no-deps` | Does not check for missing tools. The installer never installs system packages itself; it prints the command to run. |
+| `--no-service` | Does not set up the background service. |
+| `--no-hyprland` | Leaves your Hyprland settings alone. |
+| `--no-path` | Does not add the install folder to your `PATH`. |
 
-When `~/.config/hypr/hyprland.conf` exists, `ops/install-linux.sh` creates `~/.config/hypr/vayu.conf` with default Vayu keybindings (if missing) and appends `source = ~/.config/hypr/vayu.conf` idempotently. See [Linux & Hyprland](/vayu/guides/linux-hyprland/) for Lua configs (`hyprland.lua`) and Linux-specific settings.
-
-**`ops/install-termux.sh`**
-
-| Flag | Purpose |
-| --- | --- |
-| `--check`, `--update`, `--version <semver>` | Same version controls as Linux. |
-| `--method <auto\|mise\|tarball>` | Choose `mise` or direct bionic tarball. |
-| `--bin-dir <dir>` | Target directory for `tarball` installs (default `~/.local/bin`). |
-| `--with-api` | Install the `termux-api` package for clipboard, battery, torch, and sensors. |
-| `--no-deps` | Skip automatic `pkg install` checks (`fzf`, `rg`, `fd`, `jq`, `tesseract`, `uv`, `mise`). |
-| `--no-service` | Skip creating the `termux-services` (`runit`) unit for `vayu`. |
-
-<Aside type="note">
-If `mise` shows a stale version on Termux, clear `~/.cache/mise/github*vayu*` and run `MISE_USE_VERSIONS_HOST=0 mise upgrade`.
-</Aside>
-
-## Arch Linux (`vayu-bin`)
-
-The repository ships the AUR `PKGBUILD` under `packaging/vayu-bin/`. It installs `/usr/bin/vayu`, `/usr/bin/vayu-ui`, `/usr/lib/systemd/user/vayu.service`, the `.desktop` entry, and hicolor icons, and enables `vayu.service` automatically via `vayu-bin.install` when a user D-Bus session is active.
+### Arch Linux package
 
 ```bash
 git clone https://github.com/1bharath-yadav/vayu.git
@@ -81,54 +69,110 @@ cd vayu/packaging/vayu-bin
 makepkg -si
 ```
 
-If you install outside an active user bus, enable the service yourself:
+The package installs into `/usr/bin` and turns on the service if you are in a desktop session. Otherwise:
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now vayu.service
 ```
 
-## Debian / Ubuntu (`.deb`)
+Package installs do not edit files in your home folder, so add the [Hyprland shortcuts](/vayu/guides/linux-hyprland/#keyboard-shortcuts) yourself.
 
-Download `vayu_0.5.10_amd64.deb` or `vayu_0.5.10_arm64.deb` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) and install with `apt`:
+### Debian and Ubuntu package
+
+Download `vayu_0.5.10_amd64.deb` (or `arm64`) from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest), then:
 
 ```bash
 sudo apt install ./vayu_0.5.10_amd64.deb
 systemctl --user enable --now vayu.service
 ```
 
-## Android APK (`dev.vayu.bubble`)
+After installing, check [the tools Vayu needs](/vayu/guides/linux-hyprland/#tools-vayu-needs).
 
-Download `vayu-0.5.10-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally without Gradle:
+## Windows
 
-```bash
-bash mobile/build.sh --mode rune --abi arm64-v8a --install
+Open PowerShell. You do not need to run it as administrator.
+
+```powershell
+irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
 ```
 
-See [Android & Termux](/vayu/guides/android-termux/) for Self-ADB pairing, `runit`, and Termux setup.
+This puts `vayu.exe` in `%LOCALAPPDATA%\Programs\vayu` and adds that folder to your user `PATH`. Open a new terminal afterwards. The Windows download has the command only, not the desktop app.
+
+### Options
+
+A one-line `iex` cannot take options. Load the script into a variable first:
+
+```powershell
+$s = [scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))
+& $s -Check
+```
+
+| Option | What it does |
+| --- | --- |
+| `-Check` | Shows your version and the latest one. Changes nothing. |
+| `-Update` | Reinstalls even if you already have the latest version. |
+| `-Uninstall` | Removes Vayu, its `PATH` entry and its sign-in startup. Your settings stay. |
+| `-Version 0.5.10` | Installs that release. |
+| `-Method zip` or `mise` | Chooses how to install. |
+| `-Prefix <folder>` | Installs somewhere else. |
+| `-Autostart` | Starts the background service now and at every sign-in. |
+| `-WithTools` | Installs Tesseract (reads text on screen), `rg`, `fd`, `fzf` and `jq` with `winget`. |
+| `-NoPath` | Does not change your `PATH`. |
+| `-NoDeps` | Says nothing about missing tools and installs none. |
+
+## Android
+
+Android needs the command inside Termux **and** the Vayu app. Follow the [Android guide](/vayu/guides/android-termux/), which covers both in order. The command part is:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
+```
+
+Only 64-bit ARM phones are supported, which covers nearly all phones from the last several years.
+
+### Options
+
+| Option | What it does |
+| --- | --- |
+| `--check`, `--update`, `--uninstall`, `--version` | Same as Linux. |
+| `--method tarball` or `mise` | `tarball` is the default. |
+| `--with-api` | Adds Termux:API support (clipboard, battery, torch). |
+| `--full` | Also installs media and file tools: `ffmpeg`, `yt-dlp`, `openssh`, `zip` and others. |
+| `--no-deps` | Installs no packages. |
+| `--no-service` | Does not set up the background service. |
+| `--no-external-apps` | Does not let the Vayu app run commands in Termux. |
+| `--bin-dir <folder>` | Puts the program somewhere other than `~/.local/bin`. |
+
+## Check a download yourself
+
+If you download a file by hand, get `SHA256SUMS.txt` from the same release and run:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+On Windows:
+
+```powershell
+(Get-FileHash .\vayu-0.5.10-x86_64-pc-windows-msvc.zip).Hash
+```
+
+Compare the result with the line for that file in `SHA256SUMS.txt`.
 
 ## Build from source
 
-`ui/` and `live/` are excluded from the root Cargo workspace so backend builds stay fast.
+You need a current Rust toolchain.
 
 ```bash
-# Run tests
-cargo test --workspace
-cargo test --manifest-path ui/Cargo.toml
-
-# Build CLI and daemon (live voice/vision is built in)
-cargo build --release -p vayu-cli
-
-# Build desktop app and floating overlay HUD (Linux)
-cargo build --release --manifest-path ui/Cargo.toml
-
-# Cross-check Windows target from Linux
-cargo check --workspace --target x86_64-pc-windows-gnu
+git clone https://github.com/1bharath-yadav/vayu.git
+cd vayu
+cargo build --release -p vayu-cli                      # the vayu command
+cargo build --release --manifest-path ui/Cargo.toml    # the desktop app (Linux)
+bash mobile/build.sh --abi arm64-v8a --install         # the Android app
 ```
 
-### Linux desktop build dependencies
-
-On Ubuntu/Debian, install these before building `vayu-cli` (ALSA for `cpal`) or `ui/`:
+On Debian or Ubuntu, install these first:
 
 ```bash
 sudo apt-get install -y \
@@ -137,9 +181,13 @@ sudo apt-get install -y \
   libasound2-dev
 ```
 
-Verify checksums of any downloaded release asset before extracting:
+Run the tests with:
 
 ```bash
-sha256sum -c SHA256SUMS.txt --ignore-missing
-b2sum -c B2SUMS.txt --ignore-missing
+cargo test --workspace
+cargo test --manifest-path ui/Cargo.toml
 ```
+
+<Aside type="note">
+Building the Android app also needs the Android SDK and NDK. It does not use Gradle.
+</Aside>

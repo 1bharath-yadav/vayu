@@ -1,118 +1,114 @@
 ---
-title: Linux & Hyprland setup
-description: Install Vayu on Linux, configure Hyprland keybindings and overlay rules via vayu.conf, manage systemd, and tune Linux-specific settings.
+title: Linux
+description: Tools Vayu needs, Hyprland shortcuts, the background service and Linux settings.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-On Linux, Vayu ships both the **`vayu` CLI/daemon** and the **`vayu-ui`** Rune desktop app with floating overlay HUD and system tray indicator.
+Linux has the most complete support: the `vayu` command, the desktop app `vayu-ui` and the floating button. Hyprland works best. Other Wayland desktops and X11 work with the tools listed below.
 
-## 1. Install
-
-Run the idempotent Linux installer (installs via `mise`, `.deb`, or SHA256-verified tarball):
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
 ```
 
-Arch Linux users can also build `packaging/vayu-bin/` with `makepkg -si`. See [Install & Update](/vayu/start/install/) for all flags (`--method`, `--no-deps`, `--no-service`, `--no-hyprland`).
+Arch and Debian packages, and all installer options, are in [Install](/vayu/start/install/#linux).
 
-## 2. Hyprland configuration (`vayu.conf`)
+## Tools Vayu needs
 
-When `~/.config/hypr/hyprland.conf` exists (or `$XDG_CONFIG_HOME/hypr/hyprland.conf`), `ops/install-linux.sh` automatically:
+Vayu uses ordinary system programs to capture the screen and send input.
 
-1. Creates `~/.config/hypr/vayu.conf` if it does not already exist (never overwrites an existing file).
-2. Appends `source = ~/.config/hypr/vayu.conf` to `~/.config/hypr/hyprland.conf` if it is not already sourced.
+| For | Hyprland and Wayland | X11 |
+| --- | --- | --- |
+| Taking a screenshot | `grim` | `scrot` |
+| Mouse and keyboard | `ydotool`, `wtype` | `xdotool` |
+| Pasting text | `wl-copy` (package `wl-clipboard`) | `xclip` |
+| Listing and switching windows | built in on Hyprland | `wmctrl` |
+| Reading text on screen | `tesseract` | `tesseract` |
+| File pickers in the app | `zenity` or `kdialog` | `zenity` or `kdialog` |
+| Running several agents | `herdr` or `tmux` | `herdr` or `tmux` |
 
-Pass `--no-hyprland` to skip modifying Hyprland config.
-
-### Default `~/.config/hypr/vayu.conf`
-
-All Vayu keybindings and Hyprland-specific overlay rules live in `vayu.conf`:
-
-```ini
-# Vayu keybindings and Hyprland overlay settings.
-# Loaded from hyprland.conf via: source = ~/.config/hypr/vayu.conf
-
-bind = SUPER, H, exec, vayu hud toggle
-bind = SUPER SHIFT, H, exec, vayu hud toggle
-bind = SUPER ALT, H, exec, sh -c 'vayu hud status | grep -q "voice: LISTENING" && vayu hud stop || vayu hud listen'
-bind = SUPER SHIFT, Escape, exec, vayu daemon abort
-
-# Optional: launch the floating HUD overlay at login (or rely on tray/autostart).
-# exec-once = vayu-ui --hud-only
-
-# Optional: disable animations on Vayu overlays (Hyprland >= 0.53 match:namespace syntax;
-# older versions use: layerrule = noanim, vayu-annotate).
-# layerrule = no_anim on, match:namespace ^(Vayu HUD|vayu-annotate)$
-```
-
-Clicking the floating **Vayu HUD** orb toggles Live Speech (`live_start` / `live_stop`), while dragging `>= 6 px` repositions it and saves `(hud_x, hud_y)` in `ui.json`.
-
-Reload Hyprland after editing `vayu.conf`:
+On Arch, for Wayland:
 
 ```bash
-hyprctl reload
+sudo pacman -S --needed grim ydotool wtype wl-clipboard tesseract tesseract-data-eng tmux
 ```
 
-<Aside type="note">
-**Hyprland 0.57+ / Omarchy Lua configs (`hyprland.lua`)**
+`ydotool` needs its own small service running. If clicks do nothing, check that first:
 
-If only `~/.config/hypr/hyprland.lua` exists (no `hyprland.conf`), the installer leaves it untouched instead of creating a conflicting `.conf` file. Create `~/.config/hypr/vayu.lua` and load it with `require("hypr.vayu")` in `hyprland.lua`:
+```bash
+systemctl --user status ydotool.service
+```
+
+## Keyboard shortcuts
+
+On Hyprland the installer creates `~/.config/hypr/vayu.conf` and adds one line to `hyprland.conf` that loads it. A copy of your old `hyprland.conf` is saved as `hyprland.conf.before-vayu`. An existing `vayu.conf` is never overwritten. Use `--no-hyprland` to skip all of this.
+
+| Shortcut | What it does |
+| --- | --- |
+| `Super + H` | Show or hide the floating button |
+| `Super + Alt + H` | Start or stop listening |
+| `Super + Shift + Escape` | Stop whatever Vayu is doing |
+
+The file looks like this:
+
+```ini
+bind = SUPER, H, exec, vayu hud toggle
+bind = SUPER ALT, H, exec, sh -c 'vayu hud status | grep -q "voice: LISTENING" && vayu hud stop || vayu hud listen'
+bind = SUPER SHIFT, Escape, exec, vayu daemon abort
+```
+
+Edit it as you like, then run `hyprctl reload`.
+
+<Aside type="note">
+**Lua configuration (`hyprland.lua`, Hyprland 0.57 and newer, Omarchy)**
+
+The installer does not edit Lua files. Create `~/.config/hypr/vayu.lua`:
 
 ```lua
 hl.unbind("SUPER + H")
 hl.bind("SUPER + H", hl.dsp.exec_cmd("vayu hud toggle"))
-hl.bind("SUPER + SHIFT + H", hl.dsp.exec_cmd("vayu hud toggle"))
 hl.bind("SUPER + ALT + H", hl.dsp.exec_cmd("sh -c 'vayu hud status | grep -q \"voice: LISTENING\" && vayu hud stop || vayu hud listen'"))
 hl.bind("SUPER + SHIFT + Escape", hl.dsp.exec_cmd("vayu daemon abort"))
 
-hl.layer_rule({
-    match = { namespace = "^(Vayu HUD|vayu-annotate)$" },
-    no_anim = true,
-})
+-- No open and close animation on Vayu's overlays
+hl.layer_rule({ match = { namespace = "^(Vayu HUD|vayu-annotate)$" }, no_anim = true })
 ```
+
+Then add `require("hypr.vayu")` to `hyprland.lua`.
 </Aside>
 
-### AUR (`vayu-bin`) manual wiring
+## The floating button
 
-Pacman post-install scripts do not edit your home directory. Add the source line yourself or run `ops/install-linux.sh --no-service` to generate and source `vayu.conf`.
+Click it to start or stop live voice. Drag it to move it; Vayu remembers the spot.
 
-## 3. System dependencies
-
-| Role | Hyprland / Wayland | X11 fallback |
-| --- | --- | --- |
-| Screen capture | `grim` | `scrot` |
-| Pointer & keyboard input | `ydotool`, `wtype` | `xdotool` |
-| Clipboard paste | `wl-copy` (`wl-clipboard`) | `xclip` |
-| Window / workspace IPC | Hyprland IPC (native) | `wmctrl` |
-| OCR grounding | `tesseract` | `tesseract` |
-| Native file pickers (`vayu-ui`) | `zenity` or `kdialog` | `zenity` or `kdialog` |
-| Swarm backend | `herdr` or `tmux` | `herdr` or `tmux` |
-
-Vayu intentionally does **not** use AT-SPI on Hyprland.
-
-## 4. Daemon supervision (`systemd --user`)
-
-The installer enables `vayu.service` automatically when a user D-Bus session is available (`.deb` and AUR packages install the unit to `/usr/lib/systemd/user/vayu.service`; tarball/mise installs place it in `~/.config/systemd/user/vayu.service`).
+## The background service
 
 ```bash
-systemctl --user status vayu.service
-systemctl --user restart vayu.service
-journalctl --user -u vayu.service -f
+systemctl --user status vayu.service      # is it running?
+systemctl --user restart vayu.service     # after changing settings
+journalctl --user -u vayu.service -f      # watch what it is doing
 ```
 
-## 5. Linux-specific settings
+## Files and settings
 
-| Setting / file | Default | Purpose |
+| What | Where |
+| --- | --- |
+| Settings | `~/.config/vayu/config.toml` |
+| API keys | `~/.config/vayu/env` (one `NAME=value` per line) |
+| App theme and button position | `~/.config/vayu/ui.json` |
+| History, logs, saved approval rules | `~/.local/state/vayu/` |
+| Downloaded models | `~/.local/share/vayu/models/` |
+
+Settings you may want to change:
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| Config file | `~/.config/vayu/config.toml` | Daemon, gate, voice, live, and swarm settings (respects `$XDG_CONFIG_HOME`). |
-| UI preferences | `~/.config/vayu/ui.json` | Theme, endpoint, bearer token, and saved HUD orb coordinates (`hud_x`, `hud_y`). |
-| Local socket | `$XDG_RUNTIME_DIR/vayu.sock` | Authenticated Unix socket used by CLI, `vayu-ui`, and overlay HUD. |
-| Environment file | `~/.config/vayu/env` | Optional API keys loaded by `vayu.service` / live sessions (`GEMINI_API_KEY`, `OPENAI_API_KEY`, etc.). |
-| `[hud].emblem_size` | `56` | Floating orb visual size. |
-| `[swarm].backend` | `"auto"` | Picks `herdr` first, falling back to `tmux`. |
-| `[live].max_frame_edge` | `1024` | Lower to `512` for faster first-turn local Ollama VLM inference. |
-| `[voice].stt_provider` / `[tts].provider` | `"sherpa-onnx"` | Primary offline runtime; switch to `"ollama"` or `"sarvam"` as needed. |
+| `[hud] emblem_size` | `56` | Size of the floating button |
+| `[swarm] backend` | `"auto"` | `herdr` if available, otherwise `tmux` |
+| `[live] max_frame_edge` | `1024` | Size of screen pictures sent in live mode. `512` is faster with local models |
+| `[voice] stt_provider` | `"sherpa-onnx"` | Speech to text: also `"ollama"` or `"sarvam"` |
+| `[tts] provider` | `"sherpa-onnx"` | Text to speech: also `"ollama"` or `"sarvam"` |
 
-See [Config reference](/vayu/reference/config/) for every TOML field and `VAYU_*` override, and [Desktop app & overlay HUD](/vayu/guides/desktop-app/) for `vayu-ui` flags and themes.
+All settings are listed in [Settings](/vayu/reference/config/).

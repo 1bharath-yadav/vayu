@@ -1,70 +1,68 @@
 ---
-title: Swarm & Dots
-description: Run coding agent workers in isolated Git worktrees and keep scoped, scrubbed memories per Dot.
+title: Several agents (Swarm and Dots)
+description: Run agents side by side, each in its own copy of your code, and give agents a memory.
 ---
 
-Vayu's swarm subsystem adapts workflows from [Firstmate](https://github.com/kunchenguid/firstmate): an atomic worker registry (`~/.local/state/vayu/swarm.json`), persistent terminal panes, and isolated Git worktrees (or `treehouse` when `treehouse.toml` exists).
+Available on Linux and on Android with Termux. Not on Windows.
 
-## Backends
+## Swarm: several workers at once
 
-| Backend | Used when | Notes |
-| --- | --- | --- |
-| `herdr` | `herdr.sock` is live (protocol 22) | Creates a dedicated `vayu-swarm` workspace, subscribes to AF_UNIX push events, and sets/clears agent views. |
-| `tmux` | Fallback on Linux and Termux | Works without Herdr. |
+Each worker is an agent running in its own terminal pane, with its own copy of your repository (a Git worktree). Workers cannot overwrite each other's files. You merge their work when you are happy with it.
 
-Configure `[swarm].backend = "auto" | "herdr" | "tmux"` in `config.toml` or set `VAYU_SWARM_BACKEND`.
-
-## Basic swarm workflow
+You need `tmux`, or `herdr`. Vayu uses `herdr` when it is running and `tmux` otherwise.
 
 ```bash
-# Ensure backend is running
-vayu swarm server --ensure
+vayu swarm server --ensure        # make sure the terminal backend is running
 
-# Spawn an isolated worker in a Git worktree
-vayu swarm spawn w1 --task "Add parser unit tests" --agent codex --repo .
+vayu swarm spawn w1 --task "Add tests for the parser" --agent codex --repo .
 
-# Inspect registered workers and stall flags (>= 300s default)
-vayu swarm ls --fields id,agent,status,stalled
-
-# Peek output, send follow-up text, or wait until completion
-vayu swarm peek w1 --lines 40
-vayu swarm send w1 "Run cargo test after editing"
+vayu swarm ls                     # who is running, and who seems stuck
+vayu swarm peek w1 --lines 40     # read its recent output
+vayu swarm send w1 "Also run cargo test"
 vayu swarm keys w1 Enter
 vayu swarm wait w1 --timeout 120
 
-# Trigger a HUD lightning link pulse between two nodes
-vayu swarm link firstmate w1
-
-# Stop worker and clean up worktree
-vayu swarm stop w1
+vayu swarm stop w1                # stop it and remove its copy
 ```
 
-## Dots & memory
+A worker counts as stuck after 5 minutes without a change.
 
-Dots are persistent agent identities. `firstmate` is mandatory and protected from deletion; specialist Dots bind many-to-many to saved projects and skills.
+`stop` deletes the worker's copy of the code. Commit or merge anything you want to keep **before** stopping it.
 
-Each Dot owns an append-only, secret-scrubbed `memory.jsonl` plus a materialized `summary.md`.
+### Limits
+
+| Setting under `[swarm]` | Default | Meaning |
+| --- | --- | --- |
+| `max_workers` | `3` | Most workers at once |
+| `min_avail_gb` | `2` | Free memory needed to start one |
+| `min_disk_gb` | `10` | Free disk needed to start one |
+| `branch_prefix` | `"fm/"` | Start of each worker's branch name |
+| `backend` | `"auto"` | `auto`, `herdr` or `tmux` |
+
+## Dots: agents that remember
+
+A Dot is a named agent with its own notes. One Dot, `firstmate`, always exists and cannot be deleted. You can add specialists and link them to projects.
 
 ```bash
 vayu dot ls
-vayu dot create --id docs-bot --name "Docs Bot" --agent codex --project vayu
-vayu dot bind docs-bot vayu
+vayu dot create --id docs-bot --name "Docs Bot" --agent codex
+vayu dot bind docs-bot <project id>
 
-vayu dot mem add docs-bot --text "Prefer compact TOON examples" --kind fact --pin
-vayu dot mem ls docs-bot --query "TOON"
+vayu dot mem add docs-bot --text "Keep examples short" --pin
+vayu dot mem ls docs-bot --query "examples"
+vayu dot mem forget docs-bot <memory id>
 vayu dot mem rebuild docs-bot
-vayu dot mem forget docs-bot <mem_id>
 ```
 
-## Tailscale-private server plane
+Vayu removes things that look like secrets before saving a note. Do not rely on that: never save passwords or keys.
 
-Prepare a bearer-authenticated control plane for multi-device access:
+## Sharing across your own devices
+
+If you use [Tailscale](https://tailscale.com/), Vayu can help you reach it from your other devices without exposing it to the internet.
 
 ```bash
-vayu server init
+vayu server init          # create the access token
 vayu server status
-vayu server nodes
-vayu server serve-hint
+vayu server nodes         # connected devices
+vayu server serve-hint    # prints the tailscale commands to run
 ```
-
-`vayu server serve-hint` prints copy-ready `tailscale serve` commands without exposing ports to the public internet.

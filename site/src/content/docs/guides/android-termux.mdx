@@ -1,104 +1,141 @@
 ---
-title: Android & Termux setup
-description: Install the Rune APK, Termux bionic CLI, runit daemon, Self-ADB wireless pairing, and Android coding agents.
+title: Android
+description: Set up Vayu on a phone with Termux and the Vayu app.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Android combines two parts:
+Vayu on Android has two parts:
 
-1. **`dev.vayu.bubble` APK**: the Rune UI app (`libvayu_ui.so`), floating voice bubble, continuous `SpeechRecognizer` / `TextToSpeech` bridge, QR scanner, WebView artifact host, and in-process fast AccessibilityService. Its Fast AX and audio bridge uses an abstract local Unix socket and verifies that the peer UID belongs to the Termux package; it does not expose the bridge on TCP.
-2. **Termux bionic `vayu` CLI & daemon**: compiled directly for `aarch64-linux-android` API 26. No `glibc-runner` or `proot` needed.
+- **The command**, `vayu`, which runs inside [Termux](https://github.com/termux/termux-app/releases). It does the work.
+- **The Vayu app**, which gives you chat, a floating voice button and the setup screens.
 
-## 1. Install Termux backend
+You need a 64-bit ARM phone. You do not need root.
 
-Inside Termux:
+## 1. Install Termux
+
+Get Termux from its [GitHub releases](https://github.com/termux/termux-app/releases) or F-Droid. The Play Store version is outdated and will not work.
+
+If you want clipboard, battery and torch features, also install the [Termux:API](https://github.com/termux/termux-api/releases) app from the same source as Termux.
+
+## 2. Install the command
+
+In Termux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash -s -- --with-api
 ```
 
-This installs the bionic `vayu` binary, search tools (`fzf`, `rg`, `fd`, `jq`), `tesseract`, `uv`, `mise`, `termux-api`, the Android companion skill, enables external app execution in `~/.termux/termux.properties`, and registers the `vayu` service under `termux-services` (`runit`).
+This installs `vayu`, a few tools it needs (including `adb` and `tesseract`), lets the Vayu app run commands in Termux, and sets up a background service. Leave out `--with-api` if you did not install Termux:API. Add `--full` for media tools such as `ffmpeg` and `yt-dlp`.
 
-Manage the daemon with `runit`:
+Then **close Termux completely and open it again** so the service starts. Check it:
 
 ```bash
 sv status vayu
-sv restart vayu
-sv force-restart vayu   # if TERM hangs
+vayu status
 ```
 
-## 2. Install the APK
+## 3. Give Vayu screen access
 
-Download `vayu-0.5.10-android.apk` from [GitHub Releases](https://github.com/1bharath-yadav/vayu/releases/latest) or build it locally from the repo root (or `ui/`):
+Android does not let an ordinary app read or tap the screen. The usual way around this is **Wireless debugging**, a developer feature built into Android 11 and newer. Vayu connects to your own phone with it. No computer is needed.
 
-```bash
-bash mobile/build.sh --mode rune --abi arm64-v8a --install
-```
+1. Turn on Developer options: **Settings → About phone**, tap **Build number** seven times.
+2. Install the Vayu app (next step), open it, and go to **Settings → Setup → Perception**.
+3. Tap **Start**. Developer options opens.
+4. Turn on **Wireless debugging**, then tap **Pair device with pairing code**.
+5. Type the 6-digit code into the Vayu notification.
 
-The APK uses zero Gradle (`cargo-ndk`, `kotlinc`, `aapt2`, `d8`, `apksigner`) and stays around 11 MiB with deflated `libvayu_ui.so`.
-
-## 3. Enable screen capture & input (privilege chain)
-
-Unprivileged Termux cannot capture screenshots or inject taps. Vayu tries transports in order and reports the active route in `capture_method`:
-
-1. **`self-adb`**: Termux ADB connected to `127.0.0.1:5555` (recommended).
-2. **`shizuku-rish`**: Shizuku `rish` with `RISH_APPLICATION_ID=com.termux`.
-3. **`root-su`**: `su -c` (skips Termux's fake `su` stub).
-4. **`direct-sh`**: direct `sh -c` (only inside `adb shell`).
-
-### Pair Self-ADB from the app
-
-1. Open **Settings → Setup → Perception**.
-2. Tap **Start** and open **Dev Options**.
-3. Go to **Wireless debugging → Pair device with pairing code**.
-4. Enter the 6-digit pairing code directly in the Vayu notification shade.
-
-After pairing, Vayu disables Android 12+'s phantom process killer (`max_phantom_processes 2147483647`).
+Pairing also stops Android 12 and newer from killing Termux in the background. Screen access lasts until you restart the phone or turn Wireless debugging off.
 
 <Aside type="caution">
-On Xiaomi / HyperOS devices, also enable **USB debugging (Security settings)** in Developer Options, or `vayu act` taps will be rejected.
+On Xiaomi and HyperOS phones, also turn on **USB debugging (Security settings)** in Developer options. Without it, taps are ignored.
 </Aside>
 
-## 4. Install coding agents on Termux
+### Other ways
 
-Official packages are tracked in `ops/models.json`:
+Vayu tries these in order and uses the first that works. `vayu observe --raw` shows which one is in use.
+
+| Method | What you need |
+| --- | --- |
+| Wireless debugging (`self-adb`) | The steps above |
+| [Shizuku](https://shizuku.rikka.app/guide/setup/) (`shizuku-rish`) | Shizuku running, and its `rish` files exported into Termux |
+| Root (`root-su`) | A rooted phone |
+| `adb shell` (`direct-sh`) | Running `vayu` from a computer's `adb shell` |
+
+## 4. Install the Vayu app
+
+Download `vayu-0.5.10-android.apk` from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest) and open it. Android asks you to allow installing from your browser or file manager.
+
+Grant the permissions it asks for, depending on what you use:
+
+| Permission | Used for |
+| --- | --- |
+| Display over other apps | The floating button |
+| Microphone | Voice |
+| Camera | Scanning the pairing code, live camera |
+| Notifications | Entering the Wireless debugging code |
+| Run commands in Termux | Starting tools from the app (**App info → Permissions**) |
+| Accessibility | Reading screen elements quickly and accurately |
+
+## 5. Try it
+
+```bash
+vayu observe --ascii --limit 40
+vayu act click-text "Settings"
+```
+
+## Coding agents on the phone
 
 ```bash
 pkg install -y opencode
 pkg install -y codex
-
-# Claude Code Termux installer
-pkg install -y curl bash && curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash
 ```
 
-`omp` and `agy` are desktop-only unless run on a remote host.
+Claude Code uses a community installer for Termux:
 
-## 5. Multilingual / Unicode typing
+```bash
+curl -fsSL https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/main/install.sh | bash
+```
 
-`adb shell input text` drops non-ASCII characters (Telugu, Hindi, Tamil, emoji). `vayu act type "<text>"` automatically detects non-ASCII text, saves the current clipboard, pastes via `termux-clipboard-set` + `KEYCODE_PASTE` (`279`), and restores the previous clipboard.
+Oh My Pi (`omp`) does not run on Android.
 
-For WhatsApp or YouTube searches, URL-encoded intents work reliably across all scripts:
+## Use your computer instead of the phone
+
+The app can also connect to Vayu running on your computer. Over a USB cable:
+
+```bash
+# on the computer
+adb reverse tcp:7878 tcp:7878
+vayu daemon start --tcp 127.0.0.1:7878 --allow-prompt
+```
+
+Then run `vayu pair --remote` on the computer and enter the code in the app.
+
+Only one thing can use port 7878 on the phone. To go back to the Termux service, first run `adb reverse --remove tcp:7878` on the computer.
+
+## Typing in other languages
+
+Android's built-in typing command drops characters such as Telugu, Hindi, Tamil or emoji. Vayu notices this and pastes the text through the clipboard instead, then puts your old clipboard back. This needs `--with-api`.
+
+To open a WhatsApp chat with text already filled in, a link works for any language:
 
 ```bash
 MSG=$(python3 -c "import urllib.parse; print(urllib.parse.quote('భోజనం చేశారా?'))")
 adb -s 127.0.0.1:5555 shell am start -a android.intent.action.VIEW -d "https://wa.me/91XXXXXXXXXX?text=$MSG"
 ```
 
-## 6. Android-specific settings
+## Common problems
 
-| Setting / file | Default / value | Purpose |
-| --- | --- | --- |
-| Config file | `~/.config/vayu/config.toml` | Shared TOML config inside Termux. |
-| Local socket | `$TMPDIR/vayu.sock` | Unix socket path on Termux (not `/data/local/tmp`). |
-| `[voice].default_backend` / `fallback_backend` | `"codex"` | Overrides desktop `"omp"` default (`omp` is desktop-only). |
-| `[voice].stt_provider` / `[tts].provider` | `"sherpa-onnx"` or `"sarvam"` | Pin `sherpa-onnx` **v1.13.8** on Termux (`v2.0+` dropped bundled `espeak-ng`). |
-| Fast AX / audio bridge | abstract Unix socket (`:7880` fallback) | Peer-UID checked to Termux package; never exposed on TCP. |
-| `termux-properties` | `allow-external-apps=true` | Required in `~/.termux/termux.properties` for `termux-api` intents. |
+| Problem | Fix |
+| --- | --- |
+| `sv: command not found` or the service never starts | Close Termux fully and open it again |
+| Screen reading stopped working | Wireless debugging turns off after a restart. Pair or start it again |
+| Termux is killed in the background | Turn off battery saving for Termux and the Vayu app |
+| Port 7878 is busy | `adb reverse --remove tcp:7878` on the computer |
+| Offline speech fails after an update | Keep `sherpa-onnx` at version **1.13.8**. Newer versions dropped files it needs |
 
-## 7. Termux gotchas
+Service logs: `tail $PREFIX/var/log/sv/vayu/current`. Restart with `sv restart vayu`.
 
-- **Socket path:** `$TMPDIR/vayu.sock` (not `/data/local/tmp`).
-- **Port conflict:** If running locally on port `7878`, remove any PC reverse rule first with `adb reverse --remove tcp:7878`.
-- **Python packages:** `ops/install-termux.sh` isolates packages inside `~/.local/share/vayu/venv` using `uv`.
-- **Measured CPU NEON speeds (`aarch64`, 7.1 GB RAM):** `tesseract` `1.32 s` per `1220×2712` frame, `sherpa-onnx` Piper TTS RTF `0.56`, `whisper-tiny` int8 STT `2.55–2.74 s`, `silero_vad.onnx` `< 1 s`, GTCRN denoiser RTF `0.123`.
+## Settings
+
+Settings live in `~/.config/vayu/config.toml` inside Termux. On Android the default agent for voice is `codex`.

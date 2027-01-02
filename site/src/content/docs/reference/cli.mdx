@@ -1,156 +1,171 @@
 ---
-title: CLI reference
-description: Every vayu subcommand, flag, output format, and exit code.
+title: Commands
+description: Every vayu command and option.
 ---
 
-Running `vayu` with no arguments prints a compact live dashboard (`bin`, `platform`, `daemon`, `swarm`, `voice`, and next-step hints).
+Running `vayu` on its own shows a short status summary.
 
-## Output contract
+- Output is short plain text. Add `--json` to any command to get JSON.
+- Exit code `0` means success, `1` means it failed, `2` means the command was typed wrong.
+- `vayu help <command>` or `--help` shows the options for any command.
 
-- Default stdout is compact **TOON** text. Pass the global `--json` flag anywhere for machine-readable JSON.
-- Exit codes: `0` success (including idempotent no-ops), `1` runtime error, `2` usage/flag error.
+On Windows, commands that talk to the background service are not available. See [Windows](/vayu/guides/windows/#what-does-not-work).
 
-## Status, pairing & windows
+## Status and setup
 
 ```bash
-vayu status
-vayu pair [--remote]
+vayu status                      # system, service, speech tools
+vayu setup --models              # optional tools and whether you have them
+vayu setup --claude --codex --opencode --systemd --hypr    # add hooks, service or shortcuts
+vayu setup hooks                 # install or repair agent session hooks
+vayu config path | show | init [--force]
+vayu warm                        # which agents are kept ready
+vayu stream                      # screen history settings
+vayu skill [--check SKILL.md]    # print or check the agent guide
+```
+
+`config show` hides secrets.
+
+## Windows on screen
+
+```bash
 vayu windows [--fields id,app,title,ws,focused] [--limit 100]
-vayu workspace active | switch <target>
-vayu window focus <id> | close <id> | move <id> <workspace> [--follow]
+vayu workspace active
+vayu workspace switch <name or number>
+vayu window focus <id>
+vayu window close <id>
+vayu window move <id> <workspace> [--follow]
 ```
 
-## Observation (`observe`)
+## Read the screen
 
 ```bash
-vayu observe \
-  [--target screen|window:<id>] \
-  [--cell A1..H8] \
-  [--region A1:C4] \
-  [--find <substring>] \
-  [--fields id,label,cell,neighbor] \
-  [--limit 60] \
-  [--dhash] \
-  [--ascii] \
-  [--deep] \
-  [--wait-text <text> --timeout-ms 5000] \
-  [--raw] \
-  [--no-ax] \
-  [--save out.png]
+vayu observe [options]
 ```
 
-- `--deep` runs local VLM grounding (`llama-mtmd-cli` + `mmproj*.gguf`) when installed.
-- `--no-ax` skips the Android/Windows accessibility tree fast path and forces vision/OCR only.
+| Option | What it does |
+| --- | --- |
+| `--ascii` | Adds a text map of the screen |
+| `--find <text>` | Only items whose text contains this |
+| `--limit <n>` | Most items to return (default 60) |
+| `--fields id,label,cell,neighbor` | Which details to show |
+| `--cell B3` | Looks at one square of an 8 by 8 grid (`A1` to `H8`) |
+| `--region A1:C4` | Only items in this range |
+| `--target screen` or `window:<id>` | What to capture |
+| `--save shot.png` | Saves a picture |
+| `--raw` | Capture details only, without reading text |
+| `--wait-text <text>` | Waits until the text appears |
+| `--timeout-ms <ms>` | How long to wait (default 5000) |
+| `--deep` | Also uses a local vision model, if you set one up |
+| `--no-ax` | Skips the Android or Windows accessibility information |
+| `--dhash` | Adds a fingerprint of the picture, to detect changes |
 
-## Input & canvas (`act`, `draw`)
+## Click and type
 
 ```bash
-vayu act click <x> <y> [--button left|right|middle] [--clicks 1] [--yes]
-vayu act dblclick <x> <y> [--button left|right|middle] [--yes]
-vayu act drag <x1> <y1> <x2> <y2> [--yes]
+vayu act click <x> <y> [--button left|right|middle] [--clicks 1]
+vayu act dblclick <x> <y>
+vayu act click-text "<label>"
+vayu act drag <x1> <y1> <x2> <y2>
 vayu act scroll <x> <y> --dx 0 --dy -3
-vayu act type "<text>" [--yes]
-vayu act press <key> [--yes]
-vayu act combo <mod+key> [--yes]
-vayu act paste "<text>" [--yes]
-vayu act click-text "<label>" [--button left|right|middle] [--yes]
-vayu act run --file macro.json | --stdin
+vayu act type "<text>"
+vayu act paste "<text>"             # through the clipboard, then restores it
+vayu act press <key>                # for example Escape
+vayu act combo <keys>               # for example ctrl+l
+vayu act run --file steps.json      # or --stdin
 ```
 
-Direct-canvas Minimum Jerk strokes:
+Clicks, typing and key presses are checked against the [safety rules](/vayu/reference/security/#what-needs-your-approval). Scrolling is not.
+
+Most of these accept `--yes`, which skips confirmation prompts (`ask`) but still enforces blocked apps, blocked titles, and `allow_apps`. Use it only for a specific action you have looked at.
+
+### Drawing
+
+These move the pointer to draw on a canvas in a drawing app.
 
 ```bash
-vayu act draw <rect|circle|ellipse|arc|poly|line|arrow|polyline|pen|bezier> \
-  [--x 200 --y 200 --w 160 --h 120 --x2 X2 --y2 Y2 --sides 5 --start-deg 0 --end-deg 180 --points JSON --speed balanced] [--yes]
-
-vayu act handwrite "<text>" [--x 120 --y 200 --w 480 --h 120 --style neat|tech|script --align left|center|right --speed balanced --seed 42] [--yes]
-
-vayu act math "<latex>" [--x 120 --y 200 --w 480 --h 160 --style tech|neat|script --align center --speed balanced] [--yes]
+vayu act draw <rect|circle|ellipse|arc|poly|line|arrow|polyline|pen|bezier> --x 200 --y 200 --w 160 --h 120
+vayu act handwrite "<text>" --x 120 --y 200 --w 480 --h 120 [--style neat|tech|script]
+vayu act math "<latex>" --x 120 --y 200 --w 480 --h 160
 ```
 
-Click-through overlay annotations (normalized `[0..1000]`):
+To mark things on top of the screen without touching any app. Positions run from 0 to 1000:
 
 ```bash
-vayu draw <box|circle|arrow|underline|text|badge|pointer> \
-  [--x 100 --y 100 --w 200 --h 80 --label "" --color "#D97757" --id ID --ttl-ms 5000]
-vayu draw --clear [--id ID]
+vayu draw <box|circle|arrow|underline|text|badge|pointer> --x 100 --y 100 --w 200 --h 80 [--label "Here"] [--ttl-ms 5000]
+vayu draw --clear
 ```
 
-## Agents, projects & skills
+## Agents, projects and skills
 
 ```bash
 vayu ask "<prompt>" [--agent codex|claude|opencode|omp|agy] [--project <id>] [--timeout 120]
 
 vayu project list
 vayu project get <id>
-vayu project create --name <name> [--cwd <dir>] [--instructions <text>] [--agent <agent>]
+vayu project create --name <name> [--cwd <folder>] [--instructions <text>] [--agent <agent>]
 vayu project update <id> [--name N] [--cwd D] [--instructions T] [--agent A]
-vayu project delete <id>
+vayu project delete <id>                 # chat history is kept
 
-vayu skills list
-vayu skills enable <id>
-vayu skills disable <id>
+vayu skills list | enable <id> | disable <id> | remove <id>
 vayu skills add --name <name> --file SKILL.md [--description <text>]
-vayu skills remove <id>
+
+vayu mcp                                 # offer Vayu's tools to another agent over MCP
 ```
 
-## Swarm, Dots & server
+`vayu mcp` offers: status, window list, screen reading, click by text, key combinations, paste, drawing, on-screen marks, safety check, stop and workspace switch.
+
+## Several agents and Dots
 
 ```bash
 vayu swarm server [--ensure]
 vayu swarm ls [--fields id,agent,status,stalled]
-vayu swarm spawn <id> --task "<desc>" [--agent <agent>] [--repo .]
+vayu swarm spawn <id> --task "<what to do>" [--agent <agent>] [--repo .]
 vayu swarm peek <id> [--lines 40] [--full]
 vayu swarm send <id> "<text>"
 vayu swarm keys <id> <keys>
 vayu swarm wait <id> [--timeout 60]
-vayu swarm view <id> <name> [title] [body] [--clear]
+vayu swarm view <id> <name> [title] [body] [--clear]    # herdr only
 vayu swarm stop <id> [--force]
-vayu swarm link <from> <to>
+vayu swarm link <from> <to>                             # animation between two agents
 
-vayu dot ls [--fields ...]
-vayu dot create --id <id> [--name N] [--role R] [--agent A] [--project P...] [--skill S...]
-vayu dot show <id>
-vayu dot delete <id>
-vayu dot bind <id> <project>
-vayu dot unbind <id> <project>
+vayu dot ls | show <id> | delete <id>
+vayu dot create --id <id> [--name N] [--role R] [--agent A] [--project P] [--skill S]
+vayu dot bind <id> <project> | unbind <id> <project>
 vayu dot mem ls <id> [--query Q] [--pinned] [--limit 20] [--full]
-vayu dot mem add <id> --text "<text>" [--kind fact] [--source manual] [--pin]
-vayu dot mem forget <id> <mem_id>
-vayu dot mem rebuild <id>
+vayu dot mem add <id> --text "<text>" [--kind fact] [--pin]
+vayu dot mem forget <id> <memory id> | rebuild <id>
 
 vayu server init | status | nodes | serve-hint
 ```
 
-## Voice, Live & routing
+## Voice and live mode
 
 ```bash
 vayu voice status
+vayu voice stt <file> [--provider auto|whisper|sarvam]
+vayu voice tts "<text>" --out reply.wav
 vayu voice filter "<text>"
-vayu voice stt [file] [--provider auto|whisper|sarvam]
-vayu voice tts "<text>" --out <path>
 
-vayu live start | stop | status
+vayu live start | status | stop
 vayu route status
 vayu route set [--mic-target firstmate] [--grace-ms 1800] [--speak-reply true|false]
 ```
 
-## Daemon, HUD, safety & setup
+## Background service, button, safety
 
 ```bash
 vayu daemon start [--tcp 127.0.0.1:7878] [--allow-prompt]
-vayu daemon stop | status | abort | interrupt
-vayu daemon steer "<note>"
+vayu daemon status | stop
+vayu daemon abort                    # stop what is running
+vayu daemon interrupt                # stop this turn and listen again
+vayu daemon steer "<note>"           # add a note for the current or next turn
 vayu daemon call <method> [--params '{}']
 
+vayu pair [--remote]                 # code for connecting a phone
 vayu hud status | show | hide | toggle | listen | stop
+
 vayu safety status | rules
 vayu safety check [--app X] [--title T] [--cmd Y] [--text Z]
-vayu audit [tail|compile] [--limit 20]
-
-vayu config path | show | init [--force]
-vayu warm
-vayu stream
-vayu setup [hooks] [--claude] [--codex] [--opencode] [--systemd] [--hypr] [--models] [--check]
-vayu skill [--check SKILL.md]
+vayu audit [tail|compile] [--limit 20]    # recent actions
 ```

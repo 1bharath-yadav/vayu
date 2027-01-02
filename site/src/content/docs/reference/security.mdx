@@ -1,14 +1,60 @@
 ---
-title: Security and reporting
-description: Daemon access controls, credential handling, and private vulnerability reporting.
+title: Security
+description: What needs approval, who can connect, and how to report a problem.
 ---
 
-## Daemon boundaries
+Vayu can click and type as you. Anyone who can command it can do what you can.
 
-Local Unix socket access is protected by operating-system file permissions on supported systems. TCP daemon RPC requires a bearer token on every request and permits only the remote-safe method set. Desktop window management and raw input methods are rejected over TCP. Android Fast AX and audio use loopback `127.0.0.1:7880` with constant-time bearer-token authentication (`VayuPrefs.KEY_TOKEN` matching `[daemon].auth_token`); Android SELinux denies cross-app abstract Unix sockets between Termux and the app.
+## What needs your approval
 
-Keep daemon tokens and provider credentials private. Review the [RPC reference](/vayu/reference/rpc/) before binding TCP to an interface reachable by other devices.
+Rules are under `[gate]` in the [settings](/vayu/reference/config/).
 
-## Report a vulnerability privately
+| Rule | Default |
+| --- | --- |
+| Ask first | `delete`, `remove`, `send`, `submit`, `publish`, `purchase`, `sudo`, `rm -rf` |
+| Never touch these apps | 1Password, Bitwarden, KeePassXC, pinentry |
+| Never touch windows titled | pinentry, unlock keyring, polkit, password |
+| Never touch browser pages titled | sign in, log in, two-factor, checkout, bank |
 
-Do not open a public issue for an unpatched vulnerability. Use GitHub's private vulnerability reporting for this repository and include the affected version or commit, platform, impact, and a minimal reproduction. Redact keys, tokens, screenshots, recordings, and personal data. See the repository's [security policy](https://github.com/1bharath-yadav/vayu/blob/main/SECURITY.md) for scope and disclosure guidance.
+A few key combinations that can end your session, such as `Ctrl + Alt + Delete`, always ask.
+
+The `mode` setting chooses how strict it is:
+
+| Mode | Behaviour |
+| --- | --- |
+| `smart` (default) | Asks for the actions above |
+| `manual` | Asks for every action |
+| `autonomous` | Does not ask. Blocked apps and windows stay blocked |
+
+Limits you should know:
+
+- `--yes` on a command skips confirmation prompts (`ask`), but still enforces blocked apps, blocked titles, and `allow_apps`.
+- The rules look at words and window titles. They are a seat belt, not a wall: an action worded differently can get through.
+
+```bash
+vayu safety rules
+vayu safety check --app firefox --cmd "send"
+```
+
+## Who can connect
+
+**On the same computer**, programs reach Vayu through a local socket that only your user can open.
+
+**Over the network** (only if you turn it on):
+
+- every request needs the secret token
+- `vayu pair --remote` gives a 6-digit code that works once, to hand the token to your phone
+- clicking, typing and window control are refused over the network
+- sending prompts to agents is off unless you start with `--allow-prompt`
+
+Keep the address at `127.0.0.1` unless you need another device to connect. The connection is not encrypted by Vayu, so across machines use a private network such as Tailscale. Never put it on the public internet.
+
+**On Android**, the app and Termux talk over `127.0.0.1:7880` inside the phone, and every request needs the token.
+
+## Keeping secrets
+
+Do not share your settings folder or logs without reading them. They can contain tokens and keys.
+
+## Report a vulnerability
+
+Do not open a public issue. Use GitHub's private vulnerability reporting for the repository. See [SECURITY.md](https://github.com/1bharath-yadav/vayu/blob/main/SECURITY.md).

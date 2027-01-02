@@ -1,74 +1,90 @@
 ---
-title: Windows setup
-description: Install Vayu on Windows, configure TCP RPC authentication, understand Win32 capture/input backends, and review Windows-specific settings.
+title: Windows
+description: What works on Windows, how to install and run it, and what is missing.
 ---
 
-Windows releases ship the **`vayu.exe` CLI and daemon** (`x86_64-pc-windows-msvc`). It uses native Win32 APIs with zero POSIX dependency for core screen capture, UI Automation, and input injection.
+On Windows, Vayu is a command-line program, `vayu.exe`. You use it from PowerShell or let a coding agent call it. There is no desktop app in the Windows download.
 
-## 1. Install
-
-Run the idempotent PowerShell installer (verifies SHA256 checksums and updates User `PATH`):
+## Install
 
 ```powershell
 irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
 ```
 
-Force an update or check the installed version:
+Then open a **new** terminal and run `vayu status`. Installer options are in [Install](/vayu/start/install/#windows).
+
+To read text on screen you also need Tesseract:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Check
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))) -Update
+winget install -e --id UB-Mannheim.TesseractOCR
 ```
 
-If `mise` is installed, future updates work with `mise upgrade`.
+Make sure its folder is on your `PATH`, then check with `tesseract --version`.
 
-## 2. Daemon transport & authentication
-
-Windows does not expose Unix domain sockets across CLI/UI clients, so the daemon runs over **loopback TCP** with bearer token authentication:
+## What works
 
 ```powershell
-vayu config init
+vayu observe --ascii --limit 40      # read the screen
+vayu act click-text "Save"           # click by label
+vayu act type "hello"                # type
+vayu windows                         # list windows
+vayu ask "Explain this folder" --agent codex
+vayu voice tts "Hello" --out hello.wav
+vayu mcp                             # offer Vayu's tools to a coding agent over MCP
+```
+
+Screen capture handles scaled and multiple monitors. Buttons and fields are found through Windows accessibility, with Tesseract as a second method.
+
+## What does not work
+
+| Feature | Status |
+| --- | --- |
+| Desktop app and floating button | Not in the download |
+| Running several agents (`vayu swarm`) | Not available |
+| `vayu live`, `vayu hud`, `vayu pair` | Not available from the command line |
+| `vayu daemon status`, `stop`, `abort`, `call` | Not available from the command line |
+| `vayu safety status` | Not available. `safety rules` and `safety check` work |
+| One-click install of tools inside artifacts | Not available (the scripts need a Unix shell) |
+| `vayu act paste` | Works, but may not restore your old clipboard |
+
+The commands in the middle rows talk to the background service over a Unix socket, which the Windows build does not use.
+
+## The background service
+
+You do **not** need it for `observe`, `act`, `windows` or `ask`. You need it only if another program, such as the Android app on your phone, should connect to this PC.
+
+Windows has no local socket, so you must give it a network address. `127.0.0.1` means "this PC only":
+
+```powershell
 vayu daemon start --tcp 127.0.0.1:7878
 ```
 
-Startup generates and stores a private bearer token automatically if `daemon.auth_token` is empty. Keep `--tcp` bound to `127.0.0.1` unless pairing over a private tailnet.
+On first start Vayu creates a secret token. Every request must include it. Stop the service with `Ctrl+C`.
 
-## 3. Native Windows backends
-
-| Capability | Windows backend |
-| --- | --- |
-| Screen capture (`vayu observe`) | Win32 GDI with `PER_MONITOR_AWARE_V2` DPI scaling |
-| Element grounding (`observe --ascii`) | `ax-win-uia` (UI Automation) + `tesseract` OCR hybrid |
-| Local VLM grounding (`observe --deep`) | `llama-mtmd-vlm` (`Vulkan` / `DirectML` / CPU) |
-| Mouse, keyboard, scroll, drag (`vayu act`) | Win32 `SendInput` |
-| Window list / focus / close | Win32 window enumeration |
-| File & folder pickers (`vayu-ui` source builds) | PowerShell native dialogs |
-| Voice & TTS | `sherpa-onnx` (default), `ollama`, or `sarvam` |
-
-## 4. Windows-specific settings
-
-| Setting / file | Default / path | Purpose |
-| --- | --- | --- |
-| Config file | `%APPDATA%\vayu\config.toml` | Core daemon, safety gate, voice, and live settings. |
-| `[daemon].tcp_bind` | `"127.0.0.1:7878"` (when started with `--tcp`) | Loopback TCP endpoint (`VAYU_DAEMON_TCP`). |
-| `[daemon].auth_token` | auto-generated | Bearer token required for all TCP RPC calls (`VAYU_DAEMON_TOKEN`). |
-| `[daemon].allow_tcp_prompt` | `false` | Set `true` only if remote TCP clients should call `"prompt"` RPC (`VAYU_ALLOW_TCP_PROMPT`). |
-| `[voice].stt_provider` / `[tts].provider` | `"sherpa-onnx"` | Local ONNX runtime; `ollama` and `sarvam` are also supported. |
-| `[execution].action_speed` | `"fast"` | Tune delay between `SendInput` actions (`VAYU_ACTION_SPEED`). |
-
-For optional OCR and local VLM models, install `tesseract` on `PATH` and verify with:
+To start it at every sign-in:
 
 ```powershell
-vayu setup --models
-vayu observe --ascii --limit 40
+$s = [scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1))
+& $s -Autostart
 ```
 
-## 5. Current Windows limitations
+`-Uninstall` removes the sign-in startup again.
 
-- **Release bundle:** prebuilt Windows zip ships `vayu.exe` CLI/daemon (`vayu-ui` is built from source on Windows).
-- **`vayu swarm`:** not yet available (no `herdr`/`tmux` backend on Windows).
-- **Clipboard paste (`vayu act paste`):** partial save/restore support compared to Linux `wl-copy`.
-- **Artifact dependency installer (`install_artifact_dep`):** manifest install scripts assume POSIX `sh` and return unsupported on stock Windows.
-- **Background autostart:** register `vayu daemon start --tcp 127.0.0.1:7878` in Windows Task Scheduler if you want it running at login.
+## Files and settings
 
-See [Platform support matrix](/vayu/reference/platforms/) and [Config reference](/vayu/reference/config/) for full details.
+| What | Where |
+| --- | --- |
+| Program | `%LOCALAPPDATA%\Programs\vayu\vayu.exe` |
+| Settings | `%APPDATA%\vayu\config.toml` |
+| History and logs | `%LOCALAPPDATA%\vayu` |
+
+If you have set `HOME` or `XDG_CONFIG_HOME` (common with Git Bash), Vayu uses `~/.config/vayu` instead. `vayu config path` shows which file is in use.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[daemon] tcp_bind` | empty | Address the service listens on |
+| `[daemon] auth_token` | created for you | Secret that clients must send |
+| `[daemon] allow_tcp_prompt` | `false` | Lets network clients send prompts to agents |
+| `[execution] action_speed` | `"fast"` | How quickly Vayu moves and types |
+
+See [Settings](/vayu/reference/config/) for the rest.

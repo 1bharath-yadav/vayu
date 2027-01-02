@@ -1,20 +1,20 @@
 ---
 title: Vayu
-description: Cross-platform Rust automation CLI, daemon, and Rune UI for Linux, Windows, and Android.
+description: Let your coding agent, your voice, or a script see and use your screen. Runs on Linux, Windows and Android.
 template: splash
 hero:
-  title: Control Linux, Windows, and Android from one Rust binary.
-  tagline: Grounded screen capture, safety-gated input, coding agent swarms, live permissions, voice STT/TTS, and shareable Termux/desktop artifacts. Compact TOON output by default, JSON on demand.
+  title: Let your agent see and use your screen.
+  tagline: One program for Linux, Windows and Android. It reads what is on screen, clicks and types for you, passes requests to coding agents, and asks before doing anything risky.
   image:
     file: ../../assets/vayu.svg
-    alt: Vayu Chakra emblem
+    alt: Vayu logo
   actions:
-    - text: Get started
+    - text: Install
       link: /vayu/start/install/
       icon: right-arrow
       variant: primary
-    - text: CLI reference
-      link: /vayu/reference/cli/
+    - text: First steps
+      link: /vayu/start/quickstart/
       variant: secondary
     - text: GitHub
       link: https://github.com/1bharath-yadav/vayu
@@ -26,67 +26,46 @@ import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/comp
 
 <div class="vayu-install-strip">
   <Tabs>
-    <TabItem label="Linux / Termux">
+    <TabItem label="Linux">
       ```bash
       curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
       ```
     </TabItem>
-    <TabItem label="Windows (PowerShell)">
+    <TabItem label="Windows">
       ```powershell
       irm https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install-windows.ps1 | iex
       ```
     </TabItem>
-    <TabItem label="Arch Linux (AUR)">
+    <TabItem label="Android (Termux)">
       ```bash
-      git clone https://github.com/1bharath-yadav/vayu.git
-      cd vayu/packaging/vayu-bin
-      makepkg -si
-      ```
-    </TabItem>
-    <TabItem label="From source">
-      ```bash
-      cargo build --release -p vayu-cli
-      cargo build --release --manifest-path ui/Cargo.toml
+      curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
       ```
     </TabItem>
   </Tabs>
 </div>
 
-<div class="vayu-metrics">
-  <div class="vayu-metric">
-    <strong>~11 MB APK</strong>
-    <span>Zero-Gradle Android Rune build</span>
-  </div>
-  <div class="vayu-metric">
-    <strong>v0.5.10</strong>
-    <span>Linux, Windows CLI, Termux bionic, APK</span>
-  </div>
-</div>
-
 <CardGrid>
-  <Card title="Grounded observation & input" icon="laptop">
-    Captures screens with `grim`, GDI, or Android `screencap`. Pairs accessibility trees with Tesseract OCR and `A1..H8` grid cells. Clicks text by label or runs normalized JSON batch macros.
+  <Card title="Sees the screen" icon="laptop">
+    Lists the text on screen with its position, so you or an agent can say "click Save" instead of guessing pixel numbers.
   </Card>
-  <Card title="Agents & live permissions" icon="approve-check">
-    Streams `codex`, `claude`, `opencode`, `omp`, and `agy` over native stdio bridges. Routes command approvals and multi-choice questions to the chat dock and floating HUD with persistent glob rules.
+  <Card title="Asks first" icon="approve-check">
+    Deleting, sending, paying and `sudo` need your approval. Password managers and banking pages are off limits.
   </Card>
-  <Card title="Swarm & Dots" icon="puzzle">
-    Spawns coding agent workers in isolated Git worktrees via `herdr` or `tmux`. Tracks stall states, emits HUD lightning pulses, and stores scrubbed memories per Dot.
+  <Card title="Works with your agents" icon="puzzle">
+    Codex, Claude Code, OpenCode, Oh My Pi and Antigravity. Run one, or several side by side in separate copies of your code.
   </Card>
-  <Card title="Voice & Live Reflex" icon="microphone">
-    Runs offline STT/TTS/VAD through `sherpa-onnx` and `silero-vad`, Ollama audio, or Sarvam AI cloud speech. Live mode supports Gemini Live, OpenAI Realtime, Ollama local vision, and CLI agents (`codex`, `claude`, `opencode`, `omp`, `agy`) directly in `vayu`.
+  <Card title="Listens and talks" icon="microphone">
+    Offline speech to text and text to speech, or a live conversation with a model that can see your screen.
   </Card>
 </CardGrid>
 
-## Jump to a section
+## Where to go
 
 <CardGrid>
-  <LinkCard title="Install & Update" description="Prebuilt binaries, mise, AUR vayu-bin, Termux bionic, and source builds." href="/vayu/start/install/" />
-  <LinkCard title="Quick start" description="Verify setup, run the daemon, observe a screen, and ask an agent." href="/vayu/start/quickstart/" />
-  <LinkCard title="Desktop app & HUD" description="Rune UI tabs, themes, close-to-tray lifecycle, and headless snaps." href="/vayu/guides/desktop-app/" />
-  <LinkCard title="Android & Termux" description="APK install, Self-ADB pairing, runit service, and Unicode paste." href="/vayu/guides/android-termux/" />
-  <LinkCard title="Agents & live permissions" description="Model discovery, approval dock, and permission_rules.json globs." href="/vayu/guides/agents-permissions/" />
-  <LinkCard title="Security" description="RPC access boundaries and private vulnerability reporting." href="/vayu/reference/security/" />
-  <LinkCard title="Privacy" description="Screen, command, voice, and local retention data flows." href="/vayu/reference/privacy/" />
-  <LinkCard title="CLI reference" description="All subcommands, flags, TOON/JSON modes, and exit codes." href="/vayu/reference/cli/" />
+  <LinkCard title="Install" description="Every platform, how to update and how to remove." href="/vayu/start/install/" />
+  <LinkCard title="First steps" description="Check the setup, read the screen, click, ask an agent." href="/vayu/start/quickstart/" />
+  <LinkCard title="Linux" description="Shortcuts, background service and the tools Vayu needs." href="/vayu/guides/linux-hyprland/" />
+  <LinkCard title="Windows" description="What works, what does not, and how to run it." href="/vayu/guides/windows/" />
+  <LinkCard title="Android" description="Termux, the app, and giving Vayu screen access." href="/vayu/guides/android-termux/" />
+  <LinkCard title="Safety and privacy" description="What needs approval and what leaves your device." href="/vayu/reference/security/" />
 </CardGrid>

@@ -1,94 +1,93 @@
 ---
-title: Quick start
-description: Run your first Vayu status check, screen observation, input action, and agent prompt.
+title: First steps
+description: Check your setup, read the screen, click something, ask an agent.
 ---
 
-This guide assumes you already installed `vayu` using [Install & Update](/vayu/start/install/).
+This page assumes you have [installed Vayu](/vayu/start/install/).
 
-## 1. Check readiness
-
-Run `vayu` with no arguments for the live dashboard, or probe installed runtimes and models explicitly:
+## 1. Check the setup
 
 ```bash
-vayu
 vayu status
 vayu setup --models
 ```
 
-Output defaults to compact TOON text. Add `--json` to any command for JSON.
+`status` shows your system, whether the background service is running, and which speech tools it found. `setup --models` lists the optional tools for reading the screen and for speech, and which ones you have.
 
-## 2. Initialize config and start the daemon
-
-Create `~/.config/vayu/config.toml` and start the local daemon:
-
-```bash
-vayu config init
-vayu daemon start
-vayu daemon status
-```
-
-On Linux with systemd, `vayu-bin` and `.deb` packages install `/usr/lib/systemd/user/vayu.service`. Use `systemctl --user status vayu.service` to check it.
-
-To connect a phone or remote client over TCP, start the daemon with `--tcp`. Startup creates and saves a private bearer token when one is not configured. Then run the remote pairing command from the client setup flow:
-
-```bash
-vayu daemon start --tcp 127.0.0.1:7878
-vayu pair --remote
-```
-
-TCP requests require the bearer token and are limited to remote-safe RPC methods. Keep the token private and do not bind the daemon to a public interface.
-
-## 3. Observe the screen and click by text
-
-Capture an ASCII layout map with OCR labels and `A1..H8` grid cells:
+## 2. Read the screen
 
 ```bash
 vayu observe --ascii --limit 40
+```
+
+You get a rough map of the screen and a list of what Vayu can read, each with its position. To look for one thing:
+
+```bash
 vayu observe --find "Save"
 ```
 
-Click a visible button by label in one turn:
+If you get nothing useful, the usual cause is a missing tool. On Linux and Windows, reading text needs Tesseract.
+
+## 3. Click and type
+
+Open a text editor, then:
 
 ```bash
-vayu act click-text "Save"
+vayu act click-text "File"
+vayu act press Escape
+vayu act type "hello from vayu"
 ```
 
-To test the safety gate without clicking:
+Vayu checks every click and keypress against its safety rules. To see what it would decide, without doing anything:
 
 ```bash
-vayu safety check --app "firefox" --cmd "rm -rf /tmp/test"
+vayu safety check --app firefox --cmd "rm -rf /tmp/test"
 ```
+
+It answers `ask`, because the command contains `rm -rf`.
 
 ## 4. Ask a coding agent
 
-Send a prompt to any installed CLI agent (`codex`, `claude`, `opencode`, `omp`, or `agy`):
+Install and sign in to one agent first (`codex`, `claude`, `opencode`, `omp` or `agy`), then:
 
 ```bash
-vayu ask "Summarize the layout of this repository" --agent codex
+vayu ask "What does this folder contain?" --agent codex
 ```
 
-To run inside a saved project directory with project instructions:
+If you often ask about the same folder, save it as a project:
 
 ```bash
 vayu project create --name demo --cwd "$PWD" --agent codex
-vayu ask "List failing tests" --project demo
+vayu project list
+vayu ask "Which tests fail?" --project <id from the list>
 ```
 
-## 5. Open the desktop UI
+## 5. Use the background service
 
-On Linux, launch the Rune desktop app (it attaches the floating HUD overlay and system tray by default):
+The floating button, live voice and phone pairing need the background service.
+
+- Linux and Android installers set it up for you. Check with `vayu daemon status`.
+- To run it by hand, use `vayu daemon start` in its own terminal. It keeps running until you stop it with `Ctrl+C` or `vayu daemon stop`.
+- On Windows, see the [Windows guide](/vayu/guides/windows/).
+
+## 6. Open the app
+
+On Linux:
 
 ```bash
 vayu-ui
 ```
 
-Useful flags:
+On Android, open **Vayu** from your app list.
 
-- `vayu-ui --hud-only`: run only the floating orb overlay in tray/accessory mode.
-- `vayu-ui --no-hud`: open the main window without the floating overlay.
+## If something goes wrong
 
-## Next steps
+| You see | Likely cause | What to do |
+| --- | --- | --- |
+| `vayu: command not found` | The install folder is not on your `PATH` yet | Open a new terminal |
+| `confirmation required (...)` | The safety rules want your approval | Read the reason. Add `--yes` only if you really mean it |
+| `daemon: stopped` | The background service is not running | `vayu daemon start`, or restart the service |
+| Clicks do nothing on Linux | A required tool is missing | See [the tools Vayu needs](/vayu/guides/linux-hyprland/#tools-vayu-needs) |
+| Screen reading fails on Android | Screen access is not set up | See [Android, step 3](/vayu/guides/android-termux/#3-give-vayu-screen-access) |
 
-- Configure your phone in [Android & Termux](/vayu/guides/android-termux/).
-- Review live approvals and glob rules in [Agents & live permissions](/vayu/guides/agents-permissions/).
-- Look up every flag in the [CLI reference](/vayu/reference/cli/).
+Add `--json` to any command if a script will read the output.

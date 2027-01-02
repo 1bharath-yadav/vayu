@@ -1,50 +1,48 @@
 ---
-title: Desktop app & overlay HUD
-description: Run vayu-ui on Linux, switch themes, manage the close-to-tray HUD, and take headless snapshots.
+title: Desktop app
+description: The vayu-ui window, the floating button, themes and options.
 ---
 
-`vayu-ui` is the desktop application and floating overlay HUD built on [anomalyco/rune](https://github.com/anomalyco/rune). It compiles from the same `ui/` crate as the Android library (`libvayu_ui.so`) and talks to the `vayu` daemon over Unix socket or TCP RPC.
-
-## Run modes
-
-| Command | Behavior |
-| --- | --- |
-| `vayu-ui` | Main desktop window (`1180×780`), floating overlay HUD, and system tray (`StatusNotifierItem`). |
-| `vayu-ui --hud-only` | Windowless accessory mode with only the floating orb overlay and tray lifecycle. |
-| `vayu-ui --no-hud` | Main desktop window without attaching the floating overlay. |
-| `vayu-ui --tab <name> --snap out.png` | Headless PNG render of a view (used for UI verification). |
-| `vayu-ui --theme <black\|white\|system>` | Override the active theme at startup. |
-
-Closing the main window hides to the system tray instead of killing the overlay. Use the tray **Quit** action to exit cleanly.
-
-## Views
-
-- **Chat / Swarm**: toggle in the top bar between streamed agent chat (collapsible tool and thought disclosures, settled footer with model, elapsed time, and output tokens) and the live swarm graph with lightning communication pulses. An icon toggle beside **Project** switches between Markdown (`[M↓]`) and OpenUI card rendering.
-- **Projects**: create, edit, and delete saved projects (`cwd`, instructions, default agent) with linked chat sessions.
-- **Plugins & Skills**: enable or disable built-in primary skills (`vayu-linux`, `vayu-windows`, `vayu-android`), upload local `SKILL.md` files, or remove on-demand skills.
-- **Artifacts**: browse built-in and installed artifacts, open concepts and presets, preview commands, inspect dependencies, and run batch jobs with rename templates.
-- **Settings**: organized into `Setup`, `Device`, `Agents`, `Swarm`, `Voice`, `Live`, `Safety`, `API Keys`, `Readiness`, `Shortcuts`, and `About`. Configuration changes auto-save immediately (450 ms debounce on text inputs); Save buttons remain only for API keys, device connection credentials, and creation modals.
-
-## Themes
-
-Select **System**, **Black** (warm charcoal `#111111` / `#20201F`), or **White** (warm alabaster `#F7F5F0` / `#FFFFFF`) with terracotta accent `#D97757`. Preferences persist in `UiPrefs`.
-
-## Floating HUD behavior
-
-- Uses `OverlayInput::Regions` so transparent padding around the orb stays click-through.
-- Drag the orb to any screen edge or corner; `(hud_x, hud_y)` persists between runs.
-- Text pills open based on quadrant (top-center opens below, top-right opens down-left, bottom-left opens up-right).
-- Voice waveform capsules track live mic RMS levels via `HudEvent::Level`.
-- Pending agent approvals render directly on the HUD with `Once`, `Always`, and `Deny` buttons (plus multi-choice option buttons for structured questions).
-
-## Headless verification flags
-
-Pass `--snap <out.png>` with any demo tab name:
-
-`chat`, `projects`, `plugins`, `artifacts`, `settings-about`, `settings-safety`, `settings-readiness`, `settings-apikeys`, `settings-shortcuts`, `settings-voice`, `settings-live`, `settings-agents`, `settings-swarm`, `settings-device`, `settings-setup`.
+`vayu-ui` is the Linux desktop app. The Android app uses the same screens.
 
 ```bash
-vayu-ui --tab settings-safety --theme black --snap /tmp/safety.png
-vayu-ui --hud-only --snap /tmp/hud.png
-vayu-ui --annotate-demo --snap /tmp/annotate.png
+vayu-ui
 ```
+
+It opens the main window, shows the floating button and adds an icon to the system tray. Closing the window keeps Vayu in the tray. Choose **Quit** from the tray icon to exit.
+
+## What is in the app
+
+| Screen | What you do there |
+| --- | --- |
+| Chat | Talk to an agent. Steps it takes are folded away; click one to see the details |
+| Swarm | Switch from Chat using the top bar to see your running agents |
+| Projects | Save a folder with its instructions and default agent |
+| Plugins and Skills | Turn guides for agents on or off, or add your own `SKILL.md` |
+| Artifacts | Small tools with buttons, such as a video converter. See [Artifacts](/vayu/guides/artifacts/) |
+| Settings | Agents, voice, live mode, safety rules, API keys, pairing and a readiness check |
+
+Settings save as you change them. Only API keys, connection details and new items have a Save button.
+
+## The floating button
+
+- Click to start or stop live voice.
+- Drag to any edge. The position is remembered.
+- The area around it is click-through, so it does not block what is behind it.
+- It shows a sound level while listening.
+- When an agent wants permission, **Once**, **Always** and **Deny** appear on it.
+
+## Options
+
+| Command | What it does |
+| --- | --- |
+| `vayu-ui --hud-only` | Floating button only, no window |
+| `vayu-ui --no-hud` | Window only |
+| `vayu-ui --theme black` | `black`, `white` or `system` |
+| `vayu-ui --tab chat --snap shot.png` | Saves a picture of one screen without opening a window |
+
+The `--snap` option is for checking the interface while developing. Screen names include `chat`, `projects`, `plugins`, `artifacts` and the `settings-*` pages such as `settings-safety` and `settings-voice`.
+
+## Connecting to the background service
+
+The app talks to the Vayu service. If it says the service is offline, run `vayu daemon status`, and see [First steps](/vayu/start/quickstart/#5-use-the-background-service).

@@ -1,47 +1,37 @@
 ---
-title: Platform support matrix
-description: Feature parity across Linux Hyprland, generic Wayland/X11, Windows, and Android/Termux.
+title: Platforms
+description: What works on Linux, Windows and Android.
 ---
 
-Vayu is standalone on every platform (zero external `oa` delegation).
-
-| Feature / Command | Linux (Hyprland) | Linux (Wayland / X11) | Windows | Android (unprivileged) | Android (Self-ADB / Shizuku / root) |
+| Feature | Linux (Hyprland) | Linux (other Wayland, X11) | Windows | Android without screen access | Android with screen access |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| `status` / `config` / `warm` / `stream` | Yes | Yes | Yes | Yes | Yes |
-| `daemon start` | Unix + TCP | Unix + TCP | TCP only | `$TMPDIR/vayu.sock` + TCP | `$TMPDIR/vayu.sock` + TCP |
-| `ask` (`codex`, `claude`, `opencode`, `omp`, `agy`) | Yes | Yes | Yes | Yes (`omp`/`agy` desktop-only) | Yes (`omp`/`agy` desktop-only) |
-| `observe` (`--raw`, `--dhash`, `--save`, `--cell`) | `grim-ppm` | `grim-ppm` / `scrot` | Win32 GDI | OS blocked | `screencap-raw` / `-p` |
-| `observe --ascii` (AX + OCR) | `tesseract` | `tesseract` | `ax-win-uia` + `tesseract` | Fast AX :7880 (bearer-auth) | Fast AX :7880 (bearer-auth) + `tesseract` |
-| `observe --deep` (VLM fallback) | OpenVINO / `llama-mtmd-vlm` | `llama-mtmd-vlm` | `llama-mtmd-vlm` | OS blocked | `llama-mtmd-vlm` |
-| `act click / dblclick / drag / scroll` | Hyprland IPC + `ydotool` | `ydotool` / `xdotool` | `SendInput` | OS blocked | `input tap/swipe` |
-| `act type / press / combo` | `wtype` / `ydotool` | `xdotool` | `SendInput` | OS blocked | `input text/keyevent/keycombination` |
-| `act paste` (save/restore) | `wl-copy` | `xclip` | Partial | Clipboard only (`termux-api`) | `termux-api` + `KEYCODE_PASTE` |
-| `act click-text "<label>"` | OCR | OCR | `ax-win-uia` + OCR | Fast AX :7880 (bearer-auth) | Fast AX :7880 (bearer-auth) + OCR |
-| `windows` / `workspace` / `window` | Hyprland IPC | `wmctrl` | Win32 (`windows` / `focus` / `close`) | No | No |
-| `swarm` (`herdr` / `tmux` + worktrees) | Yes | Yes | No | `tmux` | `tmux` |
-| `voice` (`sherpa-onnx` / `ollama` / `sarvam`) | Yes | Yes | Yes | Yes | Yes |
-| Desktop UI (`vayu-ui`) | Packaged | Packaged | Not in release zip yet | — | — |
-| Android APK (`dev.vayu.bubble`) | — | — | — | Yes | Yes |
+| Settings and status | Yes | Yes | Yes | Yes | Yes |
+| Ask a coding agent | Yes | Yes | Yes | Yes | Yes |
+| Speech to text, text to speech | Yes | Yes | Yes | Yes | Yes |
+| Take a screenshot | Yes | Yes | Yes | No | Yes |
+| List text on screen | Yes | Yes | Yes | Yes, with accessibility on | Yes |
+| Click, type, scroll | Yes | Yes | Yes | No | Yes |
+| Click by label | Yes | Yes | Yes | Yes, with accessibility on | Yes |
+| Paste and restore clipboard | Yes | Yes | Partly | Copy only | Yes |
+| List and switch windows | Yes | Yes | List, focus, close | No | No |
+| Several agents at once | Yes | Yes | No | Yes (`tmux`) | Yes (`tmux`) |
+| Live mode | Yes | Yes | Not from the command line | In the app | In the app |
+| Background service | Local and network | Local and network | Network only | Local and network | Local and network |
+| App | Desktop app | Desktop app | None in the download | Phone app | Phone app |
 
-Windows releases currently bundle `vayu.exe` CLI/daemon (`vayu-0.5.10-x86_64-pc-windows-msvc.zip`). Linux `.tar.gz`, `.deb`, and AUR `vayu-bin` bundle both `vayu` and `vayu-ui`.
+"Screen access" means Wireless debugging, Shizuku or root. See [Android](/vayu/guides/android-termux/#3-give-vayu-screen-access).
 
-## Platform setup guides
+Agents: `omp` does not run on Android. `agy` has no official Android package.
 
-Use the platform guide for installer flags, OS-level permissions, keybindings, and platform-specific settings:
+## How each platform does it
 
-- **[Linux & Hyprland](/vayu/guides/linux-hyprland/)** — `vayu.conf` sourced from `hyprland.conf` (plus Hyprland 0.57+ Lua note), `systemd --user vayu.service`, Wayland/X11 dependencies, and `ui.json`.
-- **[Windows](/vayu/guides/windows/)** — `install-windows.ps1`, TCP daemon auth, Win32 GDI/UIA/`SendInput` backends, `%APPDATA%\vayu\config.toml`, and current gaps.
-- **[Android & Termux](/vayu/guides/android-termux/)** — bionic CLI, `dev.vayu.bubble` APK, `runit` daemon, Self-ADB wireless pairing, and Termux defaults.
-
-## Per-platform settings summary
-
-| Setting | Linux (Hyprland / Wayland / X11) | Windows | Android / Termux |
+| | Linux | Windows | Android |
 | --- | --- | --- | --- |
-| **Config path** | `~/.config/vayu/config.toml` (`$XDG_CONFIG_HOME`) | `%APPDATA%\vayu\config.toml` | `~/.config/vayu/config.toml` |
-| **Daemon socket / bind** | `$XDG_RUNTIME_DIR/vayu.sock` (optional `--tcp`) | Loopback TCP (`daemon.tcp_bind`, bearer token) | `$TMPDIR/vayu.sock` (optional `--tcp`) |
-| **Daemon supervisor** | `systemd --user` (`vayu.service`) | Manual / Task Scheduler | `termux-services` (`runit` / `sv`) |
-| **Keybindings / WM config** | `~/.config/hypr/vayu.conf` (sourced from `hyprland.conf`) | — | — |
-| **Default voice agent backend** | `"omp"` | `"omp"` | `"codex"` |
-| **Voice / TTS runtime** | `sherpa-onnx` (default), `ollama`, `sarvam` | `sherpa-onnx` (default), `ollama`, `sarvam` | `sherpa-onnx` `v1.13.8` pin, `sarvam` |
-| **Screen & input route** | `grim` + `ydotool` / `wtype` (`scrot` + `xdotool` on X11) | Win32 GDI + `ax-win-uia` + `SendInput` | `self-adb` → `shizuku-rish` → `root-su` → `direct-sh` |
-| **UI state / HUD position** | `~/.config/vayu/ui.json` (`hud_x`, `hud_y`) | `%APPDATA%\vayu\ui.json` (source builds) | Android SharedPreferences (`dev.vayu.bubble`) |
+| Screenshot | `grim` (Wayland), `scrot` (X11) | Built-in Windows graphics | `screencap` |
+| Input | `ydotool`, `wtype`, `xdotool` | Built-in Windows input | `input` |
+| Finding items | Tesseract | Windows accessibility and Tesseract | Accessibility and Tesseract |
+| Keeps the service running | `systemd` | Sign-in startup (optional) | `termux-services` |
+| Settings file | `~/.config/vayu/config.toml` | `%APPDATA%\vayu\config.toml` | `~/.config/vayu/config.toml` |
+| Default voice agent | `omp` | `omp` | `codex` |
+
+Vayu does not use the Linux accessibility system (AT-SPI); it reads text from the picture.

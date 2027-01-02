@@ -1,33 +1,41 @@
-# Agent Bridge Gap Analysis & Architecture
+# How Vayu connects to agents: choices and open gaps
 
-Comparison between **native stdio adapters + `ConfirmBroker`** (chosen path for Vayu), **OpenCode Server** (`opencode serve` HTTP/SSE + SQLite DB), and **Full ACP v1/v2 Spec**.
+## The decision
 
-*Verdict:* Native stdio adapters (`codex app-server`, `omp`/`agy`/`opencode` JSON-RPC, Claude `stream-json` + `--permission-prompt-tool stdio`) routed through Vayu's `ConfirmBroker` deliver full streaming, live mid-chat permissions, and swarm-friendly execution with **zero extra Node/TS bridge processes**.
+Vayu starts each agent's own program (`codex app-server`, the `acp` mode of Oh My Pi, Antigravity and OpenCode, and Claude Code's `stream-json` mode) and talks to it over standard input and output. Approval requests all go through one broker in the background service.
 
-## 18-Gap Comparison Matrix
+Two alternatives were considered:
 
-| # | Gap | Native Stdio Bridge + `ConfirmBroker` | OpenCode Server (`opencode serve`) | Full ACP v1 / v2 Spec | Vayu Target / Status |
-| :-: | --- | --- | --- | --- | --- |
-| **1** | **Session lifecycle** | Ephemeral per-process; ad-hoc resume flags | SQLite `session` + `part` tables; `fork`, `summarize` | `session/list`, `session/load`, `session/fork` (v2) | Vayu `sessions/*.json` + `session_id` tracking |
-| **2** | **Mid-turn steering** | Single-flight pipe; blocks or drops input | `POST /session/:id/prompt_async` between tool steps | Codex `turn/steer`; ACP v1 cancel → re-prompt | Wire `daemon::steer` queue + Codex `turn/steer` |
-| **3** | **Structured elicitation** | Binary `allow` / `deny` only | `question.asked` / `POST /question/:id/reply` (multi-choice + free-text) | v1 lacks text inputs; needs MCP `elicitation/create` or v2 `_meta` | Built (`kind: "question"` + `options` card in chat UI & HUD; Codex `requestUserInput`) |
-| **4** | **Client-delegated tools** | Agent runs `fs` & `bash` directly on CLI host | Server-local tools + remote MCP | `fs/read_text_file`, `fs/write_text_file`, `terminal/*` | Skip (daemon runs on host) |
-| **5** | **Live diffs & undo** | Raw `Edit`/`Write` args only; no rollback | Git snapshots + `FileDiff` + `/revert` & `/unrevert` | `tool_call_update` `diff` blocks; no undo RPC | Phase 2 |
-| **6** | **Granular tool cancel** | Whole-turn cancel (`session/cancel` / `SIGINT`) | Abort single tool/subagent while turn continues | `session/cancel` turn-scoped; `terminal/kill` process-scoped | Turn-level cancel |
-| **7** | **Reconnect & replay** | Stateless pipe loses in-flight state on reload | SSE `/event` + SQLite message state | `session/load` replay; no SSE `Last-Event-ID` | Built (`event_ring` + `resume_from_seq` in `cli/daemon_broker.rs`) |
-| **8** | **Approval concurrency** | Deadlock risk if keyed only by `session_id` | SQLite `(sessionID, permissionID)` + `permission.replied` SSE | 1:1 JSON-RPC request ID per client | Built (`ConfirmBroker` first-writer-wins + TTL); key by unique `req_id` |
-| **9** | **`allow_always` scoping** | Split-brain across agent stores; lost on restart | Persistent wildcard glob rules (`bash: "git *"`, `edit: "src/**"`) | Agent-owned in v1 | Built (`cli/agent_permissions.rs`, `<state_dir>/permission_rules.json`, RPC `list_`/`delete_permission_rule`) |
-| **10** | **Live mode switching** | Fragmented (`--permission-mode`, sandbox flags) | Per-message `agent: "plan" \| "build"` with tool matrices | `session/set_mode` (`availableModes`) | Pass mode dynamically per turn/spawn (`plan`/`build`/`full`) |
-| **11** | **Dynamic model/effort** | Restart or per-wire hacks | Per-message `{ model, variant }` hot-swap | v2 `session/set_config_option` | Codex `turn/start` override; Claude/ACP restart when changed |
-| **12** | **Commands & skills** | Static prompt injection unless scanned | `GET /command` + `.opencode/` + `~/.agents/skills/` | `available_commands_update` | Vayu skills + slash registry |
-| **13** | **Multimodal inputs** | 3 incompatible encodings | Normalized `FilePartInput` (`image/*`, `pdf`, `audio/*`) | Capability-negotiated `ContentBlock` | Staging exists; normalize per adapter |
-| **14** | **MCP forwarding** | Startup-only, different flags per CLI | Dynamic `POST /mcp`, OAuth, `mcp.tools.changed` SSE | `mcpServers` on `session/new` (+ v2 `mcp/*`) | Skip live proxy tunneling |
-| **15** | **Subagent trees** | Child steps hidden or flat | First-class `session.parentID` tree | Flat `tool_call` (`kind: "task"`) | Vayu uses `swarm` (`herdr`/`tmux`) |
-| **16** | **Crash / orphan cleanup** | `child.kill()` leaves background shells alive | PGID supervision + SQLite recovery | Client owns subprocess lifecycle | Built (`configure_process_group`, `kill_child_group`, `drain_stderr_bg` in `cli/agent_stream.rs`) |
-| **17** | **Backpressure / truncation** | Huge tool output risks RAM/UI choke | ~2000-line / 50 KB cap, spools full output to disk | Unbounded NDJSON frames | Truncate inline tool titles/outputs in `AgentEvent` |
-| **18** | **Sandboxing / trust** | CLIs inherit bridge UID/env | Per-agent tool rules + path traversal guards | Capability flags only | Built (`SafetyPolicy` + OpenCode single-auth bearer TCP) |
+| Option | Why not |
+| --- | --- |
+| Run `opencode serve` and talk HTTP to it | Another long-running server, its own database, and it only covers OpenCode |
+| Implement the full Agent Client Protocol (v1 and v2) | Still changing, and not every agent supports it |
 
-## Priority Order (80/20)
-1. **Tier 1 (Core reliability & live UI):** Inbound permission routing (`ConfirmBroker` + `allow_once` / `allow_always` / `reject`), persistent `allow_always` glob rule store, structured choice/question prompt card, `killpg` process-group cleanup + async `stderr` drain, and full-permission swarm defaults.
-2. **Tier 2 (Quality of life):** `codex` `turn/steer` mid-turn steering, live `plan`/`build`/`full` mode switching, tool output truncation, `claude` persistent `stream-json` adapter.
-3. **Skip:** Client-delegated `fs/*`/`terminal/*`, nested ACP subagent trees (covered by `swarm`), live MCP tunneling.
+## State, compared with those alternatives
+
+| # | Topic | In Vayu now | State |
+| :-: | --- | --- | --- |
+| 1 | Keeping and resuming chats | Session files under `sessions/` | Done |
+| 2 | Changing the request mid-task | `daemon steer` queues a note; true mid-turn input for Codex is not wired | Partial |
+| 3 | Questions with several answers | Cards in chat and on the floating button | Done |
+| 4 | Running the agent's file and shell tools ourselves | The agent runs them itself on the same machine | Not planned |
+| 5 | Seeing and undoing file changes | Only the raw edit is shown | Planned |
+| 6 | Cancelling one tool call | Only the whole turn can be cancelled | Limited |
+| 7 | Reconnecting without losing output | Events are kept and replayed (`resume_from_seq`) | Done |
+| 8 | Two people answering one approval | First answer wins; requests expire | Done |
+| 9 | Remembering "allow always" | `permission_rules.json`, editable in Settings | Done |
+| 10 | Switching between plan and build modes | Set when the agent starts | Partial |
+| 11 | Changing model during a chat | Codex per turn; others restart | Partial |
+| 12 | Commands and skills | Vayu's own skill list | Done |
+| 13 | Images and files as input | Staged, but each agent takes them differently | Partial |
+| 14 | Passing MCP servers to agents | Not forwarded live | Not planned |
+| 15 | Agents starting sub-agents | Use `swarm` instead | Covered elsewhere |
+| 16 | Leftover background processes | Each agent has its own process group, which is killed on stop | Done |
+| 17 | Very large tool output | Titles and output are shortened in events | Partial |
+| 18 | Limiting what an agent can do | Safety rules, approvals and token-protected network access | Done |
+
+## What to do next
+
+1. Send new input into a running Codex turn (`turn/steer`).
+2. Switch between plan, build and full-access modes without restarting.
+3. Show file changes as diffs, then add undo.

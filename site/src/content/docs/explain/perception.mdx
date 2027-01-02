@@ -1,28 +1,18 @@
 ---
-title: Perception & coordinates
-description: How Vayu maps physical, logical, encoded, and normalized [0..1000] coordinate spaces without drifting across DPI scales.
+title: How clicks land in the right place
+description: Screen scaling, and how Vayu turns what it sees into a position.
 ---
 
-Monitors change scale (`1.0`, `1.25`, `1.5`, `2.0`), rotate, or sit at non-zero virtual origins. Vayu derives every click coordinate from live `CapturedFrame` metadata instead of hardcoded scale factors.
+A screen has more than one kind of "position". A 1920 by 1080 laptop screen scaled to 125% behaves, for clicking, like a 1536 by 864 one. A screenshot has the first size; the mouse uses the second. Mixing them up makes every click miss, and the error grows toward the bottom right.
 
-## Coordinate spaces
+Vayu asks the system for both sizes each time it captures, so changing scale, rotating or adding a monitor does not need any setting.
 
-| Space | Units | Used for |
-| --- | --- | --- |
-| Physical | Hardware pixels (`1920×1080`) | Raw frame buffer, OCR boxes, `crop_norm_rect()` |
-| Logical | Compositor points (`1536×864` @ `1.25`) | `click()`, `drag()`, `scroll()`, AX trees |
-| Origin | Virtual desktop `(x, y)` | Multi-monitor offset (`origin + logical`) |
-| Encoded | Aspect-ratio-preserving (`<= 1024 px`) | Outgoing live JPEG bytes |
-| Normalized | Full-screen y-first `[0..1000]` | Gemini Live tool contract and border ruler labels |
+## Clicking by label
 
-Raw `CapturedFrame` pixels are never mutated. Coordinate overlays are drawn only on outgoing JPEG copies **after** `tile_hashes()` so local OCR stays clean and static grid lines never cause false dirty frames.
+`vayu act click-text "Save"` asks the system which items are on screen (Android and Windows), or reads the text from a picture (Linux, and as a fallback elsewhere). An exact word wins over a partial match. If two items match equally well, Vayu says so and does not guess.
 
-## Key fixes
+## How a live model aims
 
-- **Hyprland cursor IPC:** `ydotool mousemove --absolute` passes through `libinput` pointer acceleration and drifted past screen center. Vayu uses Hyprland Lua IPC (`hl.dsp.cursor.move({x=X, y=Y})`, fallback `movecursor X Y`) for 0 px error across quadrants.
-- **Wheel flag separation:** `ydotool mousemove --wheel -- dx dy` prevents negative deltas from being parsed as CLI flags.
-- **Safe drag release:** `LinuxBackend::drag()` always releases button `0x80` even if the second move returns an error.
-- **Two-stage live targeting:** Labeled controls call `click_text(label)` first (exact > word > substring ranking; returns `ambiguous: true` on ties). Unlabeled icons call `zoom_region(ymin, xmin, ymax, xmax)`, read full-screen `[0..1000]` border labels, and click the center.
-- **Crosshair verification:** After `post_action_delay_ms` (default `200 ms`), Vayu captures a forced frame with a magenta crosshair ring around the exact click point and returns it before completing the tool call.
+The model sees a smaller picture with ruler marks from 0 to 1000 along the edges. It answers with a position on those rulers, which Vayu turns into a real screen position. For small icons it can first ask for a zoomed view. After a click it gets a new picture with a mark where the click landed.
 
-Read the full root-cause writeup and benchmark commands in `docs/perception-and-coordinates.md`.
+More detail and the problems that led to this design: [docs/perception-and-coordinates.md](https://github.com/1bharath-yadav/vayu/blob/main/docs/perception-and-coordinates.md).

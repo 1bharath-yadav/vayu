@@ -1,40 +1,35 @@
 ---
-title: Models & runtimes catalog
-description: Runtimes and default speech models defined in ops/models.json across Linux, Windows, and Android.
+title: Models and tools
+description: The speech models and optional tools Vayu knows how to use.
 ---
 
-`ops/models.json` is the single catalog consumed by the CLI, CI validation, and both desktop and Android Setup tabs. Custom models can be imported inside the matching Inference artifact (`sherpa-onnx-studio`, `ollama-studio`, `whisper-cpp-studio`).
+Vayu needs no AI model for reading the screen, clicking or typing. Models are only for speech and for some optional features. The list lives in `ops/models.json`, and the app's setup screen uses it.
 
-## Default models
+## Default speech models
 
-| Slot | ID | Label | Runtime | Size | Platforms |
-| --- | --- | --- | --- | --- | --- |
-| `stt` | `parakeet-tdt-0.6b-v3` | Parakeet TDT 0.6B v3 int8 | `sherpa-onnx` | ~640 MB | linux, windows, android |
-| `tts` | `kokoro-82m-int8` | Kokoro 82M int8 | `sherpa-onnx` | 92 MB | linux, windows, android |
-| `omni_stt_tts` | `lfm3-omni:latest` | LFM3 Omni (Ollama) | `ollama` | ~1.4 GB | linux, windows, android |
+| Used for | Model | Runs in | Download size |
+| --- | --- | --- | --- |
+| Speech to text | Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`) | `sherpa-onnx` | about 640 MB |
+| Text to speech | Kokoro 82M (`kokoro-82m-int8`) | `sherpa-onnx` | 92 MB |
+| Both in one | `lfm3-omni:latest` | `ollama` | about 1.4 GB |
 
-## Runtimes
+These run on Linux, Windows and Android. You can add other models in the **Artifacts** screen (`sherpa-onnx-studio`, `ollama-studio`, `whisper-cpp-studio`).
 
-| ID | Title | Kind | Size | Platforms |
-| --- | --- | --- | --- | --- |
-| `sherpa-onnx` | `sherpa-onnx v1.13.8` | `stt+tts+vad+denoise` | 16 MB | linux, windows, android |
-| `llama-cpp` | `llama.cpp (Vulkan / CPU)` | `stt+tts+vlm+llm` | ~40 MB | linux, windows, android |
-| `openvino` | `OpenVINO (Iris Xe)` | `vision+ocr` | ~180 MB | linux |
-| `tesseract` | `Tesseract OCR` | `ocr` | ~3 MB | linux, windows, android |
-| `ollama` | `Ollama` | `vlm+audio+llm` | Host | linux, windows, android |
-| `uv` | `uv` | `python` | ~15 MB | linux, windows, android |
-| `ffmpeg` | `FFmpeg` | `media` | ~45 MB | linux, windows, android |
-| `yt-dlp` | `yt-dlp` | `media` | ~4 MB | linux, windows, android |
-| `termux-api` | `Termux:API` | `os` | ~3 MB | android |
-| `vayu-cli` | `Vayu CLI` | `cli` | ~4 MB | linux, windows, android |
-| `omp` | `omp (Oh My Pi)` | `agent` | ~45 MB | linux, windows |
-| `codex` | `codex` | `agent` | ~35 MB | linux, windows, android |
-| `claude` | `claude` | `agent` | ~180 MB | linux, windows, android |
-| `opencode` | `opencode` | `agent` | ~114 MB | linux, windows, android |
-| `agy` | `agy (Antigravity CLI)` | `agent` | ~95 MB | linux, windows |
+## Optional tools
 
-## Platform notes
+| Tool | Used for | Size | Platforms |
+| --- | --- | --- | --- |
+| `tesseract` | Reading text on screen | about 3 MB | All |
+| `sherpa-onnx` 1.13.8 | Speech, voice detection, noise removal | 16 MB | All |
+| `llama.cpp` | Running local models, including vision | about 40 MB | All |
+| `ollama` | A local model server | Separate install | All |
+| `openvino` | Faster icon finding on Intel graphics | about 180 MB | Linux |
+| `ffmpeg` | Media tools | about 45 MB | All |
+| `yt-dlp` | Downloading media | about 4 MB | All |
+| `uv` | Installing Python-based tools | about 15 MB | All |
+| `termux-api` | Clipboard, battery, torch | about 3 MB | Android |
 
-- **Termux `opencode`:** Installed via the official Termux package (`pkg install -y opencode`).
-- **Termux `sherpa-onnx`:** Pinned to `v1.13.8` because `v2.0+` removed bundled `espeak-ng` data.
-- **OpenVINO:** Linux-only. On Android and Windows, `vayu observe --deep` falls back to `llama-mtmd-cli` when a multimodal GGUF + `mmproj` pair is present in `~/.local/share/vayu/models/`.
+## Notes
+
+- **Android:** stay on `sherpa-onnx` 1.13.8. Version 2 and later no longer ship the pronunciation data that some voices need.
+- **Local vision on Android and Windows:** `vayu observe --deep` uses `llama.cpp` if you put a vision model and its `mmproj` file in `~/.local/share/vayu/models/`. Small models can describe a screen but are poor at giving exact positions.
