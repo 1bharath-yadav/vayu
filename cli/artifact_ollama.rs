@@ -188,11 +188,14 @@ pub(super) fn whisper_cpp_studio() -> ArtifactManifest {
         origin: "vayu-core".into(),
         platforms: vec!["linux".into(), "windows".into(), "android".into()],
         requires: ArtifactRequires {
-            bins: vec!["whisper-cli".into(), "python3".into()],
+            bins: vec!["whisper-cli".into(), "python3".into(), "model:ggml-tiny.bin".into()],
             versions: BTreeMap::new(),
             install_hint: "Supported model format: GGML .bin (ggml-tiny.bin, ggml-base.bin, ggml-small.bin, ggml-large-v3-turbo.bin).".into(),
             install_cmd: "echo 'Install whisper.cpp via your package manager or Setup'".into(),
-            install_cmds: BTreeMap::new(),
+            install_cmds: BTreeMap::from([(
+                "model:ggml-tiny.bin".into(),
+                "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin".into(),
+            )]),
         },
         scopes: ArtifactScopes { projects: false, roots: vec!["media:pick".into(), "downloads".into()], network: "none".into() },
         fields: vec![

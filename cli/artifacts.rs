@@ -169,14 +169,31 @@ pub fn builtin_artifacts() -> Vec<ArtifactManifest> {
     crate::artifact_builtins::builtin_artifacts()
 }
 
+fn is_dep_installed(name: &str) -> bool {
+    if let Some(rel) = name.strip_prefix("model:") {
+        let rel = rel.trim();
+        if rel.is_empty() || rel.contains("..") {
+            return false;
+        }
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_else(|_| ".".into());
+        return std::path::PathBuf::from(home)
+            .join(".local/share/vayu/models")
+            .join(rel)
+            .exists();
+    }
+    has_binary(name)
+}
+
 pub fn bin_status_map(m: &ArtifactManifest) -> BTreeMap<String, bool> {
     let mut map = BTreeMap::new();
     for b in &m.requires.bins {
-        map.insert(b.clone(), has_binary(b));
+        map.insert(b.clone(), is_dep_installed(b));
     }
     for a in &m.actions {
         if !a.bin.trim().is_empty() {
-            map.entry(a.bin.clone()).or_insert_with(|| has_binary(&a.bin));
+            map.entry(a.bin.clone()).or_insert_with(|| is_dep_installed(&a.bin));
         }
     }
     map
@@ -186,7 +203,7 @@ pub fn bin_status_map(m: &ArtifactManifest) -> BTreeMap<String, bool> {
 pub fn bin_version_map(m: &ArtifactManifest) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for (bin, ok) in bin_status_map(m) {
-        if !ok {
+        if !ok || bin.starts_with("model:") {
             continue;
         }
         if matches!(bin.as_str(), "sv" | "pkg" | "termux-wake-lock" | "termux-wake-unlock") {

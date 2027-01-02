@@ -246,7 +246,21 @@ pub fn inference_artifacts() -> Vec<ArtifactManifest> {
 }
 
 fn sherpa_onnx_studio() -> ArtifactManifest {
-    let sherpa_install = "mkdir -p \"$HOME/.local/share/vayu/models\" && echo 'Install sherpa-onnx via Setup or GitHub release v1.13.8'";
+    let sherpa_install = if cfg!(target_os = "android") {
+        "pkg install -y curl tar bzip2 && mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-android-aarch64-termux-shared.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f \"${TMPDIR:-$PREFIX/tmp}/sherpa.tar.bz2\" && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-version sherpa-onnx-offline-denoiser; do printf '#!/bin/sh\\nLD_LIBRARY_PATH=\"$HOME/.local/opt/sherpa-onnx/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" exec \"$HOME/.local/opt/sherpa-onnx/bin/%s\" \"$@\"\\n' \"$b\" > \"$HOME/.local/bin/$b\" && chmod +x \"$HOME/.local/bin/$b\"; done"
+    } else {
+        "mkdir -p \"$HOME/.local/opt/sherpa-onnx\" \"$HOME/.local/bin\" \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/sherpa.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-linux-x64-shared.tar.bz2 && tar -xjf /tmp/sherpa.tar.bz2 -C \"$HOME/.local/opt/sherpa-onnx\" --strip-components=1 && rm -f /tmp/sherpa.tar.bz2 && for b in sherpa-onnx-offline sherpa-onnx-offline-tts sherpa-onnx-vad sherpa-onnx-version sherpa-onnx-offline-denoiser; do ln -sf \"$HOME/.local/opt/sherpa-onnx/bin/$b\" \"$HOME/.local/bin/$b\"; done"
+    };
+    let dl_tar = |url: &str| {
+        format!(
+            "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${{TMPDIR:-/tmp}}/vayu-model.tar.bz2\" {url} && tar -xjf \"${{TMPDIR:-/tmp}}/vayu-model.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${{TMPDIR:-/tmp}}/vayu-model.tar.bz2\""
+        )
+    };
+    let parakeet_cmd = dl_tar("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2");
+    let whisper_cmd = dl_tar("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2");
+    let kokoro_cmd = dl_tar("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2");
+    let piper_cmd = dl_tar("https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2");
+    let silero_cmd = "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx";
     ArtifactManifest {
         id: "sherpa-onnx-studio".into(),
         name: "Sherpa ONNX".into(),
@@ -257,14 +271,29 @@ fn sherpa_onnx_studio() -> ArtifactManifest {
         origin: "vayu-core".into(),
         platforms: vec!["linux".into(), "windows".into(), "android".into()],
         requires: ArtifactRequires {
-            bins: vec!["sherpa-onnx-offline".into(), "sherpa-onnx-offline-tts".into(), "sherpa-onnx-vad".into(), "python3".into()],
+            bins: vec![
+                "sherpa-onnx-offline".into(),
+                "sherpa-onnx-offline-tts".into(),
+                "sherpa-onnx-vad".into(),
+                "python3".into(),
+                "model:sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8".into(),
+                "model:sherpa-onnx-whisper-tiny".into(),
+                "model:kokoro-int8-multi-lang-v1_0".into(),
+                "model:vits-piper-en_US-ryan-medium".into(),
+                "model:silero_vad.onnx".into(),
+            ],
             versions: BTreeMap::from([("sherpa-onnx-offline".into(), "1.13.8".into())]),
-            install_hint: "Install sherpa-onnx v1.13.8. Formats: .tar.bz2/.tar.gz archive, .onnx file, or model dir with tokens.txt.".into(),
+            install_hint: "Install sherpa-onnx v1.13.8 and at least one STT + TTS model below (into ~/.local/share/vayu/models/).".into(),
             install_cmd: sherpa_install.into(),
             install_cmds: BTreeMap::from([
                 ("sherpa-onnx-offline".into(), sherpa_install.into()),
                 ("sherpa-onnx-offline-tts".into(), sherpa_install.into()),
                 ("sherpa-onnx-vad".into(), sherpa_install.into()),
+                ("model:sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8".into(), parakeet_cmd),
+                ("model:sherpa-onnx-whisper-tiny".into(), whisper_cmd),
+                ("model:kokoro-int8-multi-lang-v1_0".into(), kokoro_cmd),
+                ("model:vits-piper-en_US-ryan-medium".into(), piper_cmd),
+                ("model:silero_vad.onnx".into(), silero_cmd.into()),
             ]),
         },
         scopes: ArtifactScopes { projects: false, roots: vec!["media:pick".into(), "downloads".into()], network: "none".into() },

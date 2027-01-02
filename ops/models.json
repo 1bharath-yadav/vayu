@@ -252,16 +252,92 @@
       "label": "Kokoro 82M int8",
       "size": "92 MB",
       "size_mb": 92,
-      "source": "k2-fsa/sherpa-onnx (kokoro-int8-multi-lang-v1_1)",
+      "source": "k2-fsa/sherpa-onnx (kokoro-int8-multi-lang-v1_0)",
       "languages": ["en", "multi"],
       "platforms": ["linux", "windows", "android"],
       "recommended_on": ["linux", "windows", "android"],
-      "match": "kokoro-int8-multi-lang",
+      "match": "kokoro-int8-multi-lang-v1_0",
       "install_cmds": {
-        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/kokoro.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 && tar -xjf /tmp/kokoro.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/kokoro.tar.bz2",
-        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\""
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/kokoro.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 && tar -xjf /tmp/kokoro.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/kokoro.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\""
       },
-      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\""
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/kokoro.tar.bz2\""
+    },
+    {
+      "id": "whisper-tiny-int8",
+      "slot": "stt",
+      "runtime": "sherpa-onnx",
+      "kind": "stt",
+      "label": "Whisper Tiny int8 (Multilingual)",
+      "size": "~110 MB",
+      "size_mb": 110,
+      "source": "k2-fsa/sherpa-onnx (sherpa-onnx-whisper-tiny)",
+      "languages": ["en", "te", "hi", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["android"],
+      "match": "sherpa-onnx-whisper-tiny",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/wt.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf /tmp/wt.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/wt.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\""
+      },
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/wt.tar.bz2\""
+    },
+    {
+      "id": "piper-en-us-ryan-medium",
+      "slot": "tts",
+      "runtime": "sherpa-onnx",
+      "kind": "tts",
+      "label": "Piper Ryan (en_US medium)",
+      "size": "~63 MB",
+      "size_mb": 63,
+      "source": "k2-fsa/sherpa-onnx (vits-piper-en_US-ryan-medium)",
+      "languages": ["en"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": [],
+      "match": "vits-piper-en_US-ryan-medium",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o /tmp/piper.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2 && tar -xjf /tmp/piper.tar.bz2 -C \"$HOME/.local/share/vayu/models\" && rm -f /tmp/piper.tar.bz2",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\""
+      },
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\" https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2 && tar -xjf \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\" -C \"$HOME/.local/share/vayu/models\" && rm -f \"${TMPDIR:-$PREFIX/tmp}/piper.tar.bz2\""
+    },
+    {
+      "id": "silero-vad",
+      "slot": "vad",
+      "runtime": "sherpa-onnx",
+      "kind": "vad",
+      "label": "Silero VAD",
+      "size": "~1.8 MB",
+      "size_mb": 2,
+      "source": "k2-fsa/sherpa-onnx (silero_vad.onnx)",
+      "languages": ["multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": ["linux", "windows", "android"],
+      "match": "silero_vad.onnx",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+      },
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/silero_vad.onnx\" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+    },
+    {
+      "id": "whisper-ggml-tiny",
+      "slot": "stt",
+      "runtime": "whisper-cpp",
+      "kind": "stt",
+      "label": "whisper.cpp GGML Tiny",
+      "size": "~75 MB",
+      "size_mb": 75,
+      "source": "ggerganov/whisper.cpp (ggml-tiny.bin)",
+      "languages": ["en", "te", "hi", "multi"],
+      "platforms": ["linux", "windows", "android"],
+      "recommended_on": [],
+      "match": "ggml-tiny.bin",
+      "install_cmds": {
+        "linux": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+        "android": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
+      },
+      "install_cmd": "mkdir -p \"$HOME/.local/share/vayu/models\" && curl -fsSL -o \"$HOME/.local/share/vayu/models/ggml-tiny.bin\" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
     },
     {
       "id": "lfm3-omni:latest",

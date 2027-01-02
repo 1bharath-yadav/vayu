@@ -445,6 +445,7 @@ impl AgentWorker {
                 Ok(Ok(t)) => t.trim().to_string(),
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, audio_ms, "live agent STT failed");
+                    let _ = worker.ev_tx.send(LiveEvent::Error(format!("STT failed: {e}")));
                     return;
                 }
                 Err(e) => {
