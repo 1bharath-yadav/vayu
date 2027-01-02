@@ -472,8 +472,9 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          # Tag is already pushed before publish runs; omitting target_commitish avoids 403
+          # when main advances during the build (e.g. commits pushed mid-run).
           tag_name: v${{ needs.plan.outputs.version }}
-          target_commitish: ${{ needs.tag.outputs.sha || github.sha }}
           generate_release_notes: false
           body_path: /tmp/RELEASE_NOTES.md
           files: artifacts/*
