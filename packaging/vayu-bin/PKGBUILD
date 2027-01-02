@@ -2,7 +2,7 @@
 
 _pkgname=vayu
 pkgname="${_pkgname}-bin"
-pkgver=0.5.13 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
+pkgver=0.5.14 # renovate: datasource=github-releases depName=1bharath-yadav/vayu
 pkgrel=1
 pkgdesc="Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune desktop app & overlay HUD"
 arch=('x86_64' 'aarch64')
