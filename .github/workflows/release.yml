@@ -438,10 +438,10 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: .release-artifacts
           merge-multiple: true
       - name: Generate checksums
-        working-directory: artifacts
+        working-directory: .release-artifacts
         run: |
           sha256sum * > SHA256SUMS.txt
           b2sum * > B2SUMS.txt
@@ -477,7 +477,7 @@ jobs:
           tag_name: v${{ needs.plan.outputs.version }}
           generate_release_notes: false
           body_path: /tmp/RELEASE_NOTES.md
-          files: artifacts/*
+          files: .release-artifacts/*
 
   # Disabled: AUR registrations are closed. Re-enable once AUR SSH access is configured.
   # publish-aur:
