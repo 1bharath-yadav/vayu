@@ -169,7 +169,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: ProjectCmd,
     },
-    /// Manage plugins & skills (built-in primary + on-demand skills.sh/local)
+    /// Manage plugins & skills (built-in UI plugins + on-demand skills.sh/local)
     Skills {
         #[command(subcommand)]
         action: SkillsCmd,

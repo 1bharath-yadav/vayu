@@ -238,7 +238,7 @@ pub fn build_context_snapshot(
     let mut layers: Vec<Value> = Vec::new();
     let skills_preamble = scrub_str(&crate::skills::build_skills_context(&platform, ""));
     if !skills_preamble.trim().is_empty() {
-        layers.push(layer_json("skills-preamble", "Skills Preamble (Primary)", "skills.json", "primary", &skills_preamble, false));
+        layers.push(layer_json("skills-preamble", "Skills Preamble", "skills.json", "skills", &skills_preamble, false));
     }
     if state.cfg.swarm.role.eq_ignore_ascii_case("firstmate") {
         let fm_note = vayu_swarm::SwarmManager::new(state.cfg.swarm.clone())

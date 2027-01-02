@@ -52,8 +52,7 @@ impl DesktopState {
             ProjectItem { id: "p1".into(), name: "vayu".into(), cwd: "~/projects/vayu".into(), instructions: "Keep files <= 700 lines".into(), default_agent: "codex".into(), session_count: 8 },
         ];
         self.skills = vec![
-            SkillItem { id: "vayu-core".into(), name: "Vayu Core".into(), description: "Cross-platform observe, act, voice, and swarm".into(), tier: "primary".into(), source: "builtin".into(), enabled: true },
-            SkillItem { id: "vayu-linux".into(), name: "Vayu Linux".into(), description: "Hyprland, grim, ydotool, OpenVINO".into(), tier: "on_demand".into(), source: "builtin".into(), enabled: true },
+            SkillItem { id: "ui-openui".into(), name: "OpenUI Lang Renderer".into(), description: "Pluggable native UI renderer for streaming ```openui blocks (Markdown stays primary).".into(), tier: "ui".into(), source: "builtin".into(), enabled: false },
         ];
         self.workers = vec![
             WorkerNode { id: "codex-01".into(), agent: "codex".into(), status: "working".into(), session_id: "demo-1".into(), parent_id: String::new(), task: "Refactor parser tests".into(), stalled: false },

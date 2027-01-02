@@ -1,5 +1,6 @@
 //! Managed Plugins / Skills store (`~/.local/state/vayu/skills.json` + `skills/<id>/SKILL.md`).
-//! - Primary built-in skills are curated per platform, ON by default, and toggleable ON/OFF.
+//! - Built-in UI plugins (e.g. `ui-openui`) toggle runtime prompt/renderer behavior.
+//! - Platform guidance lives in `~/.agents/skills/vayu-{android,windows,linux}/SKILL.md`.
 //! - On-demand skills (downloaded from `skills.sh` or uploaded locally) load dynamically
 //!   when relevant to the user's prompt so we never bloat agent context.
 
@@ -19,7 +20,7 @@ pub struct SkillEntry {
     pub id: String,
     pub name: String,
     pub description: String,
-    /// `"primary"` (curated built-ins, always injected when enabled) or `"on_demand"`.
+    /// `"ui"` (built-in UI plugins) or `"on_demand"` (installed skills).
     pub tier: String,
     /// `"builtin"` | `"skills.sh"` | `"local"`.
     pub source: String,
@@ -125,78 +126,8 @@ fn builtin_ui_plugins() -> Vec<SkillEntry> {
     }]
 }
 
-pub fn builtin_skills(platform: &str) -> Vec<SkillEntry> {
-    let full_path = existing_platform_skill_path(platform);
-    let mut skills = match platform {
-        "android" => vec![
-            SkillEntry {
-                id: "vayu-android-apps".into(),
-                name: "App Launch & Fuzzy Search".into(),
-                description: "Open apps via am start/monkey and fuzzy-search installed packages with adb.".into(),
-                tier: "primary".into(),
-                source: "builtin".into(),
-                origin: "vayu-core".into(),
-                tags: vec!["android".into(), "apps".into(), "adb".into(), "launch".into(), "am".into()],
-                enabled: true,
-                path: full_path.clone(),
-                prompt_rule: "Open Android apps directly: `adb -s 127.0.0.1:5555 shell monkey -p <pkg> -c android.intent.category.LAUNCHER 1` or `am start -n <pkg>/<activity>` (via `rish`/`su` if needed). If package name is unknown, fuzzy-search installed apps first: `adb -s 127.0.0.1:5555 shell pm list packages | grep -i <query>`. Common: com.whatsapp, com.android.chrome, com.google.android.youtube, com.android.settings, org.telegram.messenger, com.instagram.android, com.spotify.music.".into(),
-            },
-            SkillEntry {
-                id: "vayu-android-observe".into(),
-                name: "Screen Grounding & Input".into(),
-                description: "Observe UI via Fast AX :7880 + Tesseract OCR and tap/swipe/type via vayu act.".into(),
-                tier: "primary".into(),
-                source: "builtin".into(),
-                origin: "vayu-core".into(),
-                tags: vec!["android".into(), "observe".into(), "ocr".into(), "tap".into(), "click".into()],
-                enabled: true,
-                path: full_path.clone(),
-                prompt_rule: "Observe & control screen: `vayu observe` (Fast AX :7880 + Tesseract OCR; `--find <text>` or `--no-ax` for WebViews), `vayu act click <x> <y>`, `vayu act drag <x1> <y1> <x2> <y2>`, `vayu act type \"...\"`, `vayu act paste \"...\"`. Always attempt `vayu`/`adb` before claiming you cannot control the phone.".into(),
-            },
-            SkillEntry {
-                id: "vayu-android-nav".into(),
-                name: "System Navigation & Shortcuts".into(),
-                description: "Navigate fast with home/back/recents keys and Android 12+ keyboard combos.".into(),
-                tier: "primary".into(),
-                source: "builtin".into(),
-                origin: "vayu-core".into(),
-                tags: vec!["android".into(), "navigation".into(), "shortcuts".into(), "keys".into()],
-                enabled: true,
-                path: full_path,
-                prompt_rule: "Prefer fast keys over clicking: `vayu act press home|back|recents|search|enter|vol_up|vol_down|play_pause`, `vayu act combo ctrl+l|ctrl+t|ctrl+w|ctrl+f|ctrl+c|ctrl+v|alt+tab`.".into(),
-            },
-        ],
-        "windows" => vec![
-            SkillEntry {
-                id: "vayu-windows-core".into(),
-                name: "Windows Control & UIA".into(),
-                description: "Inspect windows, observe via UIA/OCR, and act via vayu on Windows.".into(),
-                tier: "primary".into(),
-                source: "builtin".into(),
-                origin: "vayu-core".into(),
-                tags: vec!["windows".into(), "uia".into(), "observe".into(), "act".into()],
-                enabled: true,
-                path: full_path,
-                prompt_rule: "You are on Windows via `vayu`. Use `vayu windows`, `vayu observe`, and `vayu act` to inspect and control apps directly; prefer keyboard shortcuts.".into(),
-            },
-        ],
-        _ => vec![
-            SkillEntry {
-                id: "vayu-linux-core".into(),
-                name: "Linux Desktop Control".into(),
-                description: "Manage windows/workspaces, observe via OpenVINO/OCR, and act via vayu.".into(),
-                tier: "primary".into(),
-                source: "builtin".into(),
-                origin: "vayu-core".into(),
-                tags: vec!["linux".into(), "wayland".into(), "observe".into(), "act".into()],
-                enabled: true,
-                path: full_path,
-                prompt_rule: "You are on Linux via `vayu`. Use `vayu windows`, `vayu workspace`, `vayu observe`, `vayu act`, and shell/app commands to control the desktop directly; prefer shortcuts.".into(),
-            },
-        ],
-    };
-    skills.extend(builtin_ui_plugins());
-    skills
+pub fn builtin_skills(_platform: &str) -> Vec<SkillEntry> {
+    builtin_ui_plugins()
 }
 
 pub fn list_skills_at(base: &Path, platform: &str) -> Vec<SkillEntry> {
@@ -347,8 +278,8 @@ pub fn build_skills_context_at(base: &Path, platform: &str, prompt: &str) -> Str
     let mut lines = Vec::new();
     lines.push(format!("Runtime platform: {platform}. Reply concisely."));
 
-    // Primary enabled skills (and explicitly enabled UI plugins) inject their concise rule lines.
-    for s in all.iter().filter(|s| (s.tier == "primary" || s.tier == "ui") && s.enabled) {
+    // Enabled UI plugins inject their concise rule lines.
+    for s in all.iter().filter(|s| s.tier == "ui" && s.enabled) {
         if !s.prompt_rule.is_empty() {
             lines.push(format!("- [{}] {}", s.name, s.prompt_rule));
         }
@@ -429,8 +360,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         let initial = list_skills_at(&dir, "android");
-        assert!(initial.len() >= 4);
-        assert!(initial.iter().filter(|s| s.tier == "primary").all(|s| s.enabled));
+        assert_eq!(initial.len(), 1);
+        assert!(initial.iter().all(|s| s.tier != "primary"));
         let openui = initial.iter().find(|s| s.id == "ui-openui").expect("ui-openui plugin present");
         assert_eq!(openui.tier, "ui");
         assert!(!openui.enabled);
@@ -439,12 +370,9 @@ mod tests {
         set_skill_enabled_at(&dir, "android", "ui-openui", true).unwrap();
         let ctx_on = build_skills_context_at(&dir, "android", "show metrics");
         assert!(ctx_on.contains("UI plugin `openui` is active"));
-
-        // Disable one built-in and verify it disappears from context.
-        set_skill_enabled_at(&dir, "android", "vayu-android-nav", false).unwrap();
-        let ctx = build_skills_context_at(&dir, "android", "open whatsapp");
-        assert!(ctx.contains("com.whatsapp"));
-        assert!(!ctx.contains("Prefer fast keys"));
+        set_skill_enabled_at(&dir, "android", "ui-openui", false).unwrap();
+        let ctx_off2 = build_skills_context_at(&dir, "android", "show metrics");
+        assert!(!ctx_off2.contains("UI plugin `openui` is active"));
 
         // Install an on-demand skill and verify keyword-matched inlining.
         let body = "---\nname: firebase-test\ndescription: Debug Firebase crashlytics reports\n---\nCheck stack traces first.";
@@ -467,7 +395,7 @@ mod tests {
         assert!(unmatched.contains("firebase-crashlytics"));
 
         // Built-ins cannot be deleted, custom skills can.
-        assert!(delete_skill_at(&dir, "android", "vayu-android-apps").is_err());
+        assert!(delete_skill_at(&dir, "android", "ui-openui").is_err());
         assert!(delete_skill_at(&dir, "android", "firebase-crashlytics").unwrap());
 
         let _ = std::fs::remove_dir_all(&dir);
