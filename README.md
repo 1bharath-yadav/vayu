@@ -69,7 +69,7 @@ git clone https://github.com/1bharath-yadav/vayu.git
 cd vayu/packaging/vayu-bin && makepkg -si
 
 # Debian or Ubuntu: download the .deb from the releases page, then
-sudo apt install ./vayu_0.5.11_amd64.deb
+sudo apt install ./vayu_0.5.12_amd64.deb
 ```
 
 Vayu also needs a few ordinary Linux tools to see and control the screen. The installer tells you which ones are missing. See [Linux](site/src/content/docs/guides/linux-hyprland.mdx#tools-vayu-needs).
@@ -93,7 +93,7 @@ You need two pieces: the command inside [Termux](https://github.com/termux/termu
    ```bash
    curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/install.sh | bash
    ```
-3. Install `vayu-0.5.11-android.apk` from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest).
+3. Install `vayu-0.5.12-android.apk` from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest).
 4. In the app, open **Settings → Setup → Perception**, tap **Start**, and pair with **Wireless debugging**. Without this step Android does not let any app read or tap the screen.
 
 The step-by-step version, with fixes for common problems, is in [Android](site/src/content/docs/guides/android-termux.mdx).
