@@ -25,14 +25,13 @@ Vayu uses ordinary system programs to capture the screen and send input.
 | Mouse and keyboard | `ydotool`, `wtype` | `xdotool` |
 | Pasting text | `wl-copy` (package `wl-clipboard`) | `xclip` |
 | Listing and switching windows | built in on Hyprland | `wmctrl` |
-| Reading text on screen | `tesseract` | `tesseract` |
 | File pickers in the app | `zenity` or `kdialog` | `zenity` or `kdialog` |
 | Running several agents | `herdr` or `tmux` | `herdr` or `tmux` |
 
 On Arch, for Wayland:
 
 ```bash
-sudo pacman -S --needed grim ydotool wtype wl-clipboard tesseract tesseract-data-eng tmux
+sudo pacman -S --needed grim ydotool wtype wl-clipboard tmux
 ```
 
 `ydotool` needs its own small service running. If clicks do nothing, check that first:

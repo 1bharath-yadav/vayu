@@ -1,6 +1,6 @@
 # Artifacts: full reference
 
-An artifact is a folder that puts buttons and forms on top of command-line tools. There is a short introduction in the [guide](../site/src/content/docs/guides/artifacts.mdx).
+An artifact is a folder that puts a reusable GUI (form, presets, live progress, batch runner, and optional custom `ui.html`) on top of any command-line tool — replacing separate single-purpose apps with one folder inside Vayu. In the app, **Create** drafts a manifest in Chat, **Import** installs a pasted bundle, **Preview** shows the exact `argv[]` command, **Run** executes it directly, and **Automate** sends the configured action + parameters to Chat for chaining or scheduling. See the [guide](../site/src/content/docs/guides/artifacts.mdx) for a quick overview.
 
 ## Files
 
@@ -131,18 +131,29 @@ window.vayu.openFile(path)
 window.vayu.shareFile([path1, path2])
 ```
 
-## Included artifacts
+## Artifacts by type
 
-| ID | What it does |
-| --- | --- |
-| `termux-home` | Kernel, memory, storage, addresses, ports, services, package list, backup and restore, cleanup |
-| `ffmpeg-studio` | 6 tasks with 4 presets each; accepts shared video and audio |
-| `audio-cleaner` | Noise removal with `sherpa-onnx` and FFmpeg |
-| `yt-dlp-grab` | Download video or M4A audio with a format picker; accepts shared links |
-| `pocket-projects` | Git status and history, `cargo check` and `cargo test` |
-| `sherpa-onnx-studio` | Speech to text, text to speech (54 Kokoro voices, Piper), voice detection, model import |
-| `ollama-studio` | Ollama speech input and output, model inspection and import |
-| `whisper-cpp-studio` | Transcribe `flac`, `mp3`, `ogg` and `wav`; import models |
+### Device Sync & Sharing
+- **`lan-sync`** *(Discover, `artifacts/lan-sync/`)* — replaces standalone apps like KDE Connect and LocalSend with clipboard sync, file transfers, device ring, notifications, and remote media controls over Wi-Fi or hotspot (`TCP/UDP 47777`, 6-digit PIN pairing, `share_accept: ["*/*"]`).
+
+### Media & Downloads
+- **`ffmpeg-studio`** — 6 tasks with 4 presets each; accepts shared video and audio.
+- **`audio-cleaner`** — noise removal with `sherpa-onnx` and FFmpeg.
+- **`yt-dlp-grab`** — download video or M4A audio with a format picker; accepts shared links.
+
+### Speech & Local AI Setup
+- **`sherpa-onnx-studio`** — speech to text, text to speech (54 Kokoro voices, Piper), voice detection, and model import.
+- **`ollama-studio`** — Ollama speech input and output, model inspection, and import.
+- **`whisper-cpp-studio`** — transcribe `flac`, `mp3`, `ogg`, and `wav`; import models.
+
+### Agent Memory & Context
+- **`context-engineering`** — edit, toggle, and manage live context packs.
+- **`memory-studio`** — browse, search, pin, add, forget, and rebuild persistent Dot memory.
+- **`live-agent-studio`** — configure live voice agent profiles and prompts.
+
+### Dev & System Control
+- **`termux-home`** — kernel, memory, storage, addresses, ports, services, package list, backup/restore, and cleanup.
+- **`pocket-projects`** — Git status/history, `cargo check`, and `cargo test`.
 
 ## Not built yet
 

@@ -42,8 +42,7 @@ Setting up Shizuku:
 
 1. Install and start [Shizuku](https://shizuku.rikka.app/guide/setup/).
 2. In Shizuku, choose **Use Shizuku in terminal apps** and copy `rish` and `rish_shizuku.dex` into Termux (for example `$PREFIX/bin`, then `chmod +x`).
-3. `pkg install -y tesseract`
-4. Check with `rish -c "wm size"`, then `vayu observe --ascii`.
+3. Check with `rish -c "wm size"`, then `vayu observe --raw --dhash`.
 
 ## Port 7878 on a phone
 
@@ -59,10 +58,7 @@ Only one thing can hold it. Either the service runs in Termux, or `adb reverse` 
 | `silero-vad` | Yes | Yes | Yes | Voice detection |
 | `moonshine` | Yes | Yes | Yes | Small English speech to text |
 | `whisper-cli` | Optional | Optional | Optional | Speech to text only |
-| `tesseract` | Yes | Yes | Yes | Text recognition |
-| `rapidocr` | Yes | Yes | Experimental | Better on interface text than Tesseract |
 | `llama.cpp` vision | Yes | Yes | Yes | For `observe --deep`; needs a model and its `mmproj` |
-| OpenVINO icon models | Yes | No | No | Linux only |
 
 Check what is ready with `vayu setup --models` and `vayu voice status`.
 

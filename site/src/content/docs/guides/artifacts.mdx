@@ -1,42 +1,71 @@
 ---
 title: Artifacts
-description: Small tools with buttons, built on commands you already have.
+description: Replace separate desktop and phone apps with small folders that run on tools you already have inside Vayu.
 ---
 
-An artifact is a folder that turns a command-line tool into a form with buttons. For example, a video converter that runs `ffmpeg` for you. You can share the folder with someone else.
+An artifact puts a real interface on top of commands you already have on Linux, Windows, or Android. Instead of installing and keeping memory-heavy single-purpose apps running in the background, each workflow lives as a small folder inside Vayu:
 
-## Included artifacts
+- `artifact.json` (required, up to 128 KB) — declares required tools, fields, tasks (**concepts**), presets, and argument lists.
+- `ui.html` and static assets (optional, up to 512 KB each) — a custom web interface served on `127.0.0.1:7881` when a form is not enough.
 
-| Name | What it does |
-| --- | --- |
-| `termux-home` | Phone dashboard: memory, storage, network, services, backup and cleanup |
-| `ffmpeg-studio` | Convert, cut and compress video and audio |
-| `audio-cleaner` | Remove noise from speech recordings |
-| `yt-dlp-grab` | Download video or audio, choosing the format |
-| `pocket-projects` | Check a Git repository and run `cargo` checks |
-| `sherpa-onnx-studio` | Offline speech models and voices |
-| `ollama-studio` | Ollama speech models |
-| `whisper-cpp-studio` | Transcribe audio with Whisper |
+## What you can do with an artifact
 
-Open them from **Artifacts** in the app. On Android, sharing a video, audio file or link to Vayu offers the artifacts that accept it.
+- **Run forms without shell quoting.** Pick files, folders, options, and toggles; Vayu calls the program directly with an `argv[]` list and streams live progress (`lines`, `ffmpeg`, `yt-dlp`, or `json`).
+- **Preview before running.** **Preview** shows the exact command arguments before anything executes.
+- **Save presets.** Turn a working set of flags into a one-click button stored in `~/.local/state/vayu/artifacts/presets/`.
+- **Batch multiple files.** Run the same action across many inputs with `{name}`, `{stem}`, `{preset}`, `{index}`, and `{ext}` output templates.
+- **Automate with an agent.** **Automate** sends the current action, output folder, and parameters straight to Chat so an agent can chain steps, schedule repeats, or turn the workflow into a script.
+- **Install missing tools.** **Deps** checks required binaries and runs the manifest's declared install command only when you click **Install**.
+- **Share across machines.** Artifacts are plain folders with no build step; copy one to `~/.local/state/vayu/artifacts/<id>/` or paste it into **Import**. On Android, sharing a video, audio file, or URL to Vayu offers artifacts matching `share_accept`.
 
-## Safety rules for artifacts
+## Types of artifacts
 
-- Programs are started directly, never through a shell, so a file name cannot turn into a command.
-- Every program an artifact runs must be listed in its manifest.
-- Install commands are listed in the manifest. They run only when you press **Install**.
-- File paths containing `..` are refused.
+Artifacts fall into a few practical groups depending on what they replace or manage.
 
-An artifact runs with your user's rights. There is no sandbox and no signature check, so **install artifacts only from people you trust**, and read `artifact.json` first.
+### Device Sync & Sharing
 
-## Make your own
+Replace memory-heavy background apps like **KDE Connect** and **LocalSend** with one installable folder from **Artifacts → Discover**:
 
-A folder with:
+- **LAN Sync (`lan-sync`):** clipboard sync, file transfers, device ring, notifications, and remote media controls between Linux, Windows, and Android over Wi-Fi or hotspot (`TCP/UDP 47777`, 6-digit PIN pairing, accepts any shared file). Source: [`artifacts/lan-sync/`](https://github.com/1bharath-yadav/vayu/tree/main/artifacts/lan-sync).
 
-- `artifact.json` (required, up to 128 KB)
-- `ui.html` and other files (optional, up to 512 KB each)
+### Media & Downloads
 
-Installed artifacts live in `~/.local/state/vayu/artifacts/<name>/`.
+Replace standalone converters, downloaders, and audio cleaners:
+
+- **FFmpeg Studio (`ffmpeg-studio`):** convert, cut, compress, and inspect video and audio with 6 tasks and presets; accepts shared media on Android.
+- **Audio Cleaner (`audio-cleaner`):** remove background noise from speech recordings using `sherpa-onnx` and FFmpeg.
+- **Media Grabber (`yt-dlp-grab`):** download video or audio with a live format picker; accepts shared links on Android.
+
+### Speech & Local AI Setup
+
+Set up, inspect, and import speech models and voices without memorizing CLI flags:
+
+- **Sherpa-ONNX Studio (`sherpa-onnx-studio`):** offline speech to text, text to speech (54 Kokoro voices and Piper), voice activity detection, and model import.
+- **Ollama Studio (`ollama-studio`):** Ollama speech input/output, model inspection, and import.
+- **Whisper.cpp Studio (`whisper-cpp-studio`):** transcribe `flac`, `mp3`, `ogg`, and `wav` files and import Whisper models.
+
+### Agent Memory & Context
+
+Tune how Vayu talks, what context it sees, and what it remembers:
+
+- **Context Engineering (`context-engineering`):** edit, enable, and disable live context packs.
+- **Memory Studio (`memory-studio`):** browse, search, pin, add, forget, and rebuild persistent Dot memory.
+- **Live Agent Studio (`live-agent-studio`):** configure live voice agent profiles and prompts.
+
+### Dev & System Control
+
+Operate projects and device maintenance from one place instead of separate dashboards:
+
+- **Termux Home (`termux-home`):** Android/Termux dashboard for memory, storage, network, services, packages, backup/restore, and cleanup.
+- **Pocket Projects (`pocket-projects`):** check Git status/history and run `cargo check` and `cargo test`.
+
+## Create your own
+
+Build an artifact for any workflow you would otherwise install another app for — PDF splitting and merging, batch image resizing, encrypted backups, service/container panels, API test clients, or database dumps. Helper scripts in the same folder are referenced with `{artifact_dir}` (no separate installer or build step).
+
+**Fastest way:** open **Artifacts** and click **Create**. Vayu opens a Chat prompt asking an agent to write the `artifact.json` manifest (concepts, presets, and parameterized `argv[]` actions) for the tool you describe.
+
+**By hand:** put `artifact.json` (and optional `ui.html`) in `~/.local/state/vayu/artifacts/<id>/`, or paste the manifest into **Artifacts → Import**.
 
 ```json
 {
@@ -44,11 +73,11 @@ Installed artifacts live in `~/.local/state/vayu/artifacts/<name>/`.
   "name": "My Tool",
   "description": "Makes a video smaller",
   "category": "Media",
-  "platforms": ["linux", "android"],
+  "platforms": ["linux", "windows", "android"],
   "share_accept": ["video/*"],
   "requires": {
     "bins": ["ffmpeg"],
-    "install_cmds": { "ffmpeg": "pkg install -y ffmpeg" }
+    "install_cmds": { "ffmpeg": "sudo pacman -S ffmpeg" }
   },
   "fields": [
     { "id": "input", "label": "Video", "kind": "file", "group": "core", "required": true },
@@ -80,10 +109,16 @@ Installed artifacts live in `~/.local/state/vayu/artifacts/<name>/`.
 }
 ```
 
-Field types: `file`, `folder`, `project`, `text`, `number`, `select`, `toggle`, `extra_flags`.
+- **Field kinds:** `file`, `folder`, `project`, `text`, `number`, `select`, `toggle`, `extra_flags`
+- **Progress parsers:** `lines`, `ffmpeg`, `yt-dlp`, `json`
+- **Custom HTML UIs:** call `window.vayu.invoke()`, `preview()`, `streamJob()`, `cancel()`, `savePreset()`, `storage()`, and `cleanStorage()` from `ui.html`.
 
-Progress types: `lines`, `ffmpeg`, `yt-dlp`, `json`.
+## Safety rules
 
-Names for batch output: `{name}`, `{stem}`, `{preset}`, `{index}`, `{ext}`.
+- Programs execute directly via `argv[]`, never through a shell, so filenames cannot inject commands.
+- Every action's binary must be listed in `requires.bins`.
+- Install commands run only when you explicitly click **Install**.
+- Paths containing `..` are rejected.
+- Artifacts run with your user's permissions — there is no sandbox or signature verification, so read `artifact.json` and install only artifacts you trust.
 
-The full list of fields, the web address routes and the JavaScript functions for `ui.html` are in [docs/artifacts.md](https://github.com/1bharath-yadav/vayu/blob/main/docs/artifacts.md).
+Full manifest schema, loopback HTTP routes, and JavaScript API: [docs/artifacts.md](https://github.com/1bharath-yadav/vayu/blob/main/docs/artifacts.md).
