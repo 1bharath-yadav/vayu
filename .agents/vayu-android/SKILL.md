@@ -7,6 +7,8 @@ description: Android / Termux routes — wireless debugging ADB (`127.0.0.1:5555
 
 No `focus_window` or `switch_workspace`. One best route per job — do not duplicate what Vayu already handles (screen capture, taps, typing, TTS, mic). Try Fast AX `click_text` (`127.0.0.1:7880`, bearer auth: `GET /dump`, `POST /gesture`) before tapping `[0..1000]` grid coords; `zoom_region` + `click` for unlabeled icons.
 
+For screen actions, emit the tool call immediately — no filler ("opening", "tapping", "still working", "almost there"), never repeat the same sentence twice, and never claim done or "system error" without a real tool result or fresh frame.
+
 ## Wireless Debugging (`adb`)
 Shell prefix: `adb -s 127.0.0.1:5555 shell`. Check `adb devices` if calls fail.
 
