@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import java.net.Socket
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
@@ -129,7 +130,11 @@ class AudioLoopbackBridge private constructor(
 
             val track = try {
                 val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    // Android hardware AEC only cancels playback routed as USAGE_VOICE_COMMUNICATION.
+                    .setUsage(
+                        if (useAec) AudioAttributes.USAGE_VOICE_COMMUNICATION
+                        else AudioAttributes.USAGE_MEDIA
+                    )
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
                 val fmt = AudioFormat.Builder()
@@ -140,6 +145,7 @@ class AudioLoopbackBridge private constructor(
                 AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(fmt)
+                    .setSessionId(if (useAec) record.audioSessionId else AudioManager.AUDIO_SESSION_ID_GENERATE)
                     .setBufferSizeInBytes(outBufBytes)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
