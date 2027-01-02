@@ -432,6 +432,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -442,14 +446,36 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           b2sum * > B2SUMS.txt
           ls -lh
+      - name: Generate changelog
+        env:
+          CUR: v${{ needs.plan.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          PREV="$(git describe --tags --abbrev=0 "${CUR}^" 2>/dev/null || true)"
+          RANGE="${CUR}"
+          [[ -n "$PREV" ]] && RANGE="${PREV}..${CUR}"
+          {
+            echo "## Changelog"
+            echo
+            git log --no-merges --pretty=format:'%s (%h)' "$RANGE" \
+              | grep -v '^chore(release): bump version' \
+              | sed 's/ \[skip ci\]//g; s/^/- /' \
+              || echo "- No notable changes."
+            if [[ -n "$PREV" ]]; then
+              echo
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${PREV}...${CUR}"
+            fi
+          } > /tmp/RELEASE_NOTES.md
+          cat /tmp/RELEASE_NOTES.md
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.plan.outputs.version }}
           target_commitish: ${{ needs.tag.outputs.sha || github.sha }}
-          generate_release_notes: true
-          body: |
-            Release artifacts for Linux (`x86_64`, `aarch64` `.tar.gz` and `.deb`, including `vayu` CLI and `vayu-ui`), Termux/Android bionic (`aarch64-linux-android.tar.gz`, no `glibc-runner` needed), Windows (`x86_64` `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk`), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
+          generate_release_notes: false
+          body_path: /tmp/RELEASE_NOTES.md
           files: artifacts/*
 
   # Disabled: AUR registrations are closed. Re-enable once AUR SSH access is configured.
