@@ -24,7 +24,14 @@ Pipes, chains and changes ask confirmation; 15 s limit.
 - Battery: `powershell -NoProfile -Command "Get-CimInstance Win32_Battery"`
 - Brightness: `powershell -NoProfile -Command "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,80)"`
 - Volume: `powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).SendKeys([string][char]175)"` (174 down, 173 mute)
-- Files: `fd -i --max-results 20 "<pattern>" <dir>`; text: `rg -i -m 20 "<regex>" <path>`
+
+## Fuzzy & Regex First (never dump full lists or guess exact names)
+Use `fzf --filter="<q>"` (partial/typos, non-interactive), `rg -i` / `fd -i`, or PowerShell `-match` (regex), capped:
+- **Windows:** `vayu windows --json | jq -r '.windows[]|"\(.id) \(.app) — \(.title)"' | fzf --filter="<q>" | head -n 10`
+- **Apps:** `powershell -NoProfile -Command "Get-StartApps | Where-Object Name -match '<regex>' | Select-Object -First 10"`
+- **Files / text:** `fd -i --max-results 20 "<pat>" <dir>` | `rg -i -m 20 "<regex>" <path>`
+- **Processes / services:** `powershell -NoProfile -Command "Get-Process | Where-Object ProcessName -match '<regex>' | Select-Object -First 15"` | `Get-Service | Where-Object DisplayName -match '<regex>' | Select-Object -First 15`
+- **Wi-Fi / packages:** `netsh wlan show networks | rg -i "<q>"` | `winget list | rg -i "<pat>"`
 
 ## `delegate_task`
 Downloads (`yt-dlp -f "bv*+ba/b" <url>`), `ffmpeg` conversion, installs, large searches.

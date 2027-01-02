@@ -23,7 +23,6 @@ optdepends=(
   'kdialog: KDE file and folder picker fallback'
   'libxkbcommon: Rune desktop app and overlay keyboard handling'
   'python: live format extraction for yt-dlp and Termux Home probes'
-  'tesseract: local OCR fallback'
   'tmux: fallback swarm multiplexer backend'
   'vulkan-icd-loader: Rune GPU-rendered desktop app and overlay'
   'wayland: Wayland layer-shell overlay and capture'

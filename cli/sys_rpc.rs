@@ -78,7 +78,6 @@ pub fn probe_readiness(_cfg: &Config) -> Value {
             ("grim", "Screen capture (grim)", "grim", "sudo pacman -S grim"),
             ("ydotool", "Pointer control (ydotool)", "ydotool", "sudo pacman -S ydotool"),
             ("wtype", "Wayland typing (wtype)", "wtype", "sudo pacman -S wtype"),
-            ("tesseract", "OCR engine (tesseract)", "tesseract", "sudo pacman -S tesseract"),
             ("pipewire", "Audio capture (pw-record)", "pw-record", "Install pipewire"),
         ] {
             let ok = bin_exists(bin);

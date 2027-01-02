@@ -270,11 +270,11 @@ mod tests {
         ];
         let vision = vec![
             // Contained inside AX[0]: suppresses duplicate and fills missing label.
-            UiElement { id: 0, label: "Submit".into(), x: 150, y: 125, w: 120, h: 40, source: "tesseract-tsv".into() },
+            UiElement { id: 0, label: "Submit".into(), x: 150, y: 125, w: 120, h: 40, source: "llama-mtmd-vlm".into() },
             // High IoU duplicate of AX[1]: keeps AX box and label.
-            UiElement { id: 1, label: "Sav".into(), x: 102, y: 302, w: 118, h: 58, source: "tesseract-tsv".into() },
+            UiElement { id: 1, label: "Sav".into(), x: 102, y: 302, w: 118, h: 58, source: "llama-mtmd-vlm".into() },
             // Disjoint canvas element: promoted.
-            UiElement { id: 2, label: "Play".into(), x: 600, y: 800, w: 100, h: 100, source: "tesseract-tsv".into() },
+            UiElement { id: 2, label: "Play".into(), x: 600, y: 800, w: 100, h: 100, source: "llama-mtmd-vlm".into() },
         ];
         let merged = merge_ax_and_vision(ax, vision);
         assert_eq!(merged.len(), 3);
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!((merged[0].x, merged[0].w), (100, 300));
         assert_eq!(merged[1].label, "Save");
         assert_eq!(merged[2].label, "Play");
-        assert_eq!(merged[2].source, "tesseract-tsv");
+        assert_eq!(merged[2].source, "llama-mtmd-vlm");
     }
 
     #[test]

@@ -181,9 +181,9 @@ report_missing_tools() {
   [[ "$DEPS" -eq 1 ]] || return 0
   local want=() missing=() tool
   if [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
-    want=(grim wtype ydotool wl-copy tesseract)
+    want=(grim wtype ydotool wl-copy)
   elif [[ -n "${DISPLAY:-}" ]]; then
-    want=(scrot xdotool wmctrl xclip tesseract)
+    want=(scrot xdotool wmctrl xclip)
   else
     return 0
   fi
@@ -193,7 +193,7 @@ report_missing_tools() {
   pkgs="${pkgs/wl-copy/wl-clipboard}"
   warn "Vayu needs these to see and control your screen: ${missing[*]}"
   if command -v pacman >/dev/null 2>&1; then say "  sudo pacman -S --needed ${pkgs}"
-  elif command -v apt-get >/dev/null 2>&1; then say "  sudo apt install ${pkgs/tesseract/tesseract-ocr}"
+  elif command -v apt-get >/dev/null 2>&1; then say "  sudo apt install ${pkgs}"
   elif command -v dnf >/dev/null 2>&1; then say "  sudo dnf install ${pkgs}"
   fi
 }

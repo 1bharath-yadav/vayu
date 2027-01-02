@@ -281,7 +281,14 @@ pub(super) fn render_runner(s: &DesktopState, art: &ArtifactItem) -> El {
                     let is_dir = kind == "folder";
                     r = r.child(secondary_pill(format!("pk-{fid}"), if is_dir { "Folder" } else { "File" }, text_col())
                         .on_press(move |st: &mut DesktopState| {
-                            st.send_rpc(if is_dir { RpcCmd::PickFolder { target: pk.clone() } } else { RpcCmd::PickFile { target: pk.clone() } });
+                            let cur = st.param_edits.get(&pk).map(|e| e.text.clone())
+                                .or_else(|| st.params_draft.get(&pk).cloned());
+                            crate::file_picker::open_picker(
+                                st,
+                                if is_dir { crate::ui_overlays::FilePickerMode::Folder } else { crate::ui_overlays::FilePickerMode::File },
+                                pk.clone(),
+                                cur.as_deref(),
+                            );
                         }));
                 }
                 col().w_full().min_w(0.0).gap(4.0).child(crate::theme::lbl(label, 12.0, muted())).child(r)
@@ -303,7 +310,8 @@ pub(super) fn render_runner(s: &DesktopState, art: &ArtifactItem) -> El {
                         .grow(1.0)
                         .on_edit(|st: &mut DesktopState| &mut st.output_dir_edit))
                     .child(secondary_pill("out-dir-pick", "Folder", text_col()).on_press(|st: &mut DesktopState| {
-                        st.send_rpc(RpcCmd::PickFolder { target: "output_dir".into() });
+                        let cur = st.output_dir_edit.text.clone();
+                        crate::file_picker::open_picker(st, crate::ui_overlays::FilePickerMode::Folder, "output_dir", Some(&cur));
                     })))
                 .child(crate::theme::lbl(if is_ytdlp {
                     format!("→ {}/<title>.{}", s.output_dir_edit.text.trim(), act_meta.as_ref().and_then(|a| a.get("output_ext")).and_then(Value::as_str).unwrap_or("mp4"))

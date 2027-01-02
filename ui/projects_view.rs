@@ -59,7 +59,8 @@ pub fn render_projects_view(s: &DesktopState) -> El {
                             .on_edit(|st: &mut DesktopState| &mut st.proj_cwd),
                     ))
                     .child(secondary_pill("proj-pick-cwd", "Browse", text_col()).on_press(|st: &mut DesktopState| {
-                        st.send_rpc(RpcCmd::PickFolder { target: "proj_cwd".into() });
+                        let cur = st.proj_cwd.text.clone();
+                        crate::file_picker::open_picker(st, crate::ui_overlays::FilePickerMode::Folder, "proj_cwd", Some(&cur));
                     }))),
                 settings_row(None, None, "Instructions", "Optional system instructions for turns", muted(), el().w(260.0).child(
                     input_box(&s.proj_inst, "proj-inst-in", "Instructions", "Optional")

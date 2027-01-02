@@ -10,8 +10,7 @@ pub mod ocr;
 
 pub use adapters::{
     PerceptionAdapterInfo, find_vlm_gguf_pair, find_vlm_gguf_pair_in, observe_next_hint,
-    parse_rapidocr_json, parse_vlm_elements_json, probe_perception_adapters, run_llama_mtmd_vlm,
-    run_rapidocr_uv,
+    parse_vlm_elements_json, probe_perception_adapters, run_llama_mtmd_vlm,
 };
 
 pub use diff::{
@@ -29,4 +28,4 @@ pub use fusion::{
     parse_android_uiautomator_xml, parse_windows_uia_json,
 };
 pub use grid_overlay::{GridOverlaySpec, draw_coordinate_grid, pick_grid_step};
-pub use ocr::{GroundedElement, enrich_elements, parse_tesseract_tsv, run_tesseract_ocr};
+pub use ocr::{GroundedElement, enrich_elements};

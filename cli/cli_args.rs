@@ -10,7 +10,7 @@ pub use crate::cli_args_ext::*;
     name = "vayu",
     version,
     disable_version_flag = true,
-    about = "Cross-platform desktop & mobile automation CLI (AXI/TOON)"
+    about = "Control the screen, windows, voice, live sessions, overlays, agents, and swarms"
 )]
 pub struct Cli {
     /// Output machine-readable JSON instead of compact TOON
@@ -50,7 +50,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: WindowCmd,
     },
-    /// Capture screen/window with grounded OCR, A1..H8 cell, dHash, ASCII map, or PNG save
+    /// Capture screen/window with [0..1000] grid, A1..H8 cell, dHash, ASCII map, or PNG save (AX where available)
     Observe {
         #[arg(long, default_value = "screen")]
         target: String,
@@ -77,16 +77,16 @@ pub enum Commands {
         /// Maximum elements to return
         #[arg(long, default_value_t = 60)]
         limit: usize,
-        /// Wait until text substring appears in OCR (bounded polling)
+        /// Wait until text substring appears in AX elements (bounded polling)
         #[arg(long)]
         wait_text: Option<String>,
         /// Timeout in milliseconds for `--wait-text`
         #[arg(long, default_value_t = 5000)]
         timeout_ms: u64,
-        /// Skip OCR grounding and return raw capture metadata only
+        /// Return raw capture metadata only (skip AX/VLM)
         #[arg(long)]
         raw: bool,
-        /// Skip Android/Windows accessibility tree fast path (force vision/OCR only)
+        /// Skip Android/Windows accessibility tree fast path
         #[arg(long)]
         no_ax: bool,
     },
@@ -230,6 +230,8 @@ pub enum Commands {
     },
     /// Run built-in stdio JSON-RPC 2.0 MCP server for external coding agents
     Mcp,
+    /// Update Vayu directly via mise
+    Update,
 }
 
 #[derive(Subcommand)]
@@ -332,7 +334,7 @@ pub enum ActCmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Find a visible element by label (Fast AX / OCR) and click its center in one turn
+    /// Find a visible element by label via native AX (Android/Windows) and click its center
     ClickText {
         text: String,
         #[arg(long, default_value = "left")]

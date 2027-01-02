@@ -51,22 +51,6 @@
       "install_cmd": "echo 'Install openvino + intel-compute-runtime via uv venv or system packages (see docs/platforms.md)'"
     },
     {
-      "id": "tesseract",
-      "group": "Inferences",
-      "title": "Tesseract OCR",
-      "badge": "PKG",
-      "size": "~3 MB",
-      "kind": "ocr",
-      "probe_bin": "tesseract",
-      "platforms": ["linux", "windows", "android"],
-      "recommended_on": ["linux", "android"],
-      "install_cmds": {
-        "linux": "command -v pacman >/dev/null && sudo pacman -S --needed --noconfirm tesseract tesseract-data-eng || sudo apt install -y tesseract-ocr",
-        "android": "pkg install -y tesseract"
-      },
-      "install_cmd": "pkg install -y tesseract"
-    },
-    {
       "id": "ollama",
       "group": "Inferences",
       "title": "Ollama",

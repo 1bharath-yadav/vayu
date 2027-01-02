@@ -658,6 +658,30 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
             }
             Ok((out, vec![]))
         }
+        Commands::Update => {
+            let mise = vayu_core::env::find_binary("mise").ok_or_else(|| {
+                VayuError::NotFound(
+                    "mise not found on PATH — install from https://mise.jdx.dev or use ops/install.sh".into(),
+                )
+            })?;
+            let mut cmd = mise_update_command(&mise);
+            let out = cmd.output()?;
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if !out.status.success() {
+                let detail = if !stderr.is_empty() { stderr } else { stdout };
+                return Err(VayuError::Runtime(format!("mise upgrade failed: {detail}")));
+            }
+            Ok((
+                json!({
+                    "ok": true,
+                    "method": "mise",
+                    "target": MISE_VAYU_TOOL,
+                    "output": stdout,
+                }),
+                vec!["Restart the daemon (`vayu daemon stop && vayu daemon start`) if running".into()],
+            ))
+        }
         Commands::Mcp => {
             crate::mcp::run_stdio(&cfg)?;
             std::process::exit(0);
@@ -680,5 +704,33 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
             }
         }
         _ => unreachable!(),
+    }
+}
+
+const MISE_VAYU_TOOL: &str = "github:1bharath-yadav/vayu";
+
+fn mise_update_command(mise_bin: &std::path::Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new(mise_bin);
+    cmd.args(["upgrade", MISE_VAYU_TOOL])
+        .env("MISE_USE_VERSIONS_HOST", "0")
+        .env("MISE_MINIMUM_RELEASE_AGE", "0s");
+    cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mise_update_command_sets_zero_release_age_and_target() {
+        let cmd = mise_update_command(std::path::Path::new("mise"));
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, ["upgrade", "github:1bharath-yadav/vayu"]);
+        let envs: Vec<_> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?, v?.to_str()?)))
+            .collect();
+        assert!(envs.contains(&("MISE_USE_VERSIONS_HOST", "0")));
+        assert!(envs.contains(&("MISE_MINIMUM_RELEASE_AGE", "0s")));
     }
 }

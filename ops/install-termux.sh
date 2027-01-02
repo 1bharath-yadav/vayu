@@ -102,7 +102,7 @@ pkg_install() {
 install_packages() {
   [[ "$DEPS" -eq 1 ]] || return 0
   command -v pkg >/dev/null 2>&1 || { warn "'pkg' not found; skipped packages"; return 0; }
-  local want=(curl:curl tar:tar adb:android-tools tesseract:tesseract jq:jq git:git tmux:tmux rg:ripgrep fd:fd fzf:fzf)
+  local want=(curl:curl tar:tar adb:android-tools jq:jq git:git tmux:tmux rg:ripgrep fd:fd fzf:fzf)
   if [[ "$FULL" -eq 1 ]]; then want+=(ffmpeg:ffmpeg wget:wget unzip:unzip zip:zip tree:tree ssh:openssh); fi
   if [[ "$WITH_API" -eq 1 ]]; then want+=(termux-clipboard-set:termux-api); fi
   if [[ "$SERVICE" -eq 1 ]]; then want+=(sv:termux-services); fi

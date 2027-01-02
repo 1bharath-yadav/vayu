@@ -1,33 +1,53 @@
 ---
 name: vayu-android
-description: Android / Termux live-voice routes — URIs, Intents and Termux API first, then click_text, coordinates last.
+description: Android / Termux routes — wireless debugging ADB (`127.0.0.1:5555`), fuzzy/regex lookup, unique Termux:API actions, URIs, and intents.
 ---
 
 # Vayu — Android
 
-No `focus_window` or `switch_workspace`. In apps and WebViews try Fast AX `click_text` before coordinate taps; `zoom_region` + `click` only for unlabeled icons.
+No `focus_window` or `switch_workspace`. One best route per job — do not duplicate what Vayu already handles (screen capture, taps, typing, TTS, mic). Try Fast AX `click_text` (`127.0.0.1:7880`, bearer auth: `GET /dump`, `POST /gesture`) before tapping `[0..1000]` grid coords; `zoom_region` + `click` for unlabeled icons.
 
-## Keys
-`press_key`: home | back | recents | Enter. `open_app` launches by name or package; swipe up (`drag`) for the drawer only if that fails.
-Keyevents: home 3, back 4, recents 187, paste 279, enter 66, play/pause 85, next 87, prev 88, vol up/down 24/25, mute 164. Send via `run_command`: `adb -s 127.0.0.1:5555 shell input keyevent <N>`. Paste: `input keyevent 279`. Notifications: `cmd statusbar expand-notifications` / `collapse`.
+## Wireless Debugging (`adb`)
+Shell prefix: `adb -s 127.0.0.1:5555 shell`. Check `adb devices` if calls fail.
 
-## `open_app` URIs (one call)
-- WhatsApp: `https://wa.me/<countrycode+number>?text=<urlencoded>`, then `click_text` "Send" after confirmation. Calls: open chat, `click_text` "Voice call" / "Video call".
-- YouTube: `https://www.youtube.com/results?search_query=<urlencoded>`, then tap the result.
-- Dialer: `tel:+<number>`
+## Fuzzy & Regex First (never dump full lists or guess exact names)
+Use `fzf --filter="<q>"` (partial/typos, non-interactive) or `rg -i` / `fd -i` (regex), capped with `head`:
+- **App package:** `adb -s 127.0.0.1:5555 shell cmd package list packages -3 | sed 's/^package://' | fzf --filter="<name>" | head -n 10`
+- **Contacts:** `termux-contact-list | jq -r '.[]|"\(.name): \(.number)"' | fzf --filter="<name>" | head -n 10`
+- **SMS:** `termux-sms-list -l 50 | jq -r '.[]|"\(.number): \(.body)"' | rg -i -m 10 "<pat>"`
+- **Call log:** `termux-call-log -l 50 | jq -r '.[]|"\(.name // "?") (\(.phone_number)) \(.type)"' | fzf --filter="<name>" | head -n 10`
+- **Notifications:** `termux-notification-list | jq -r '.[]|"\(.packageName): \(.title) — \(.content)"' | rg -i -m 10 "<pat>"`
+- **Files:** `fd -i "<pat>" /sdcard/Download | head -n 15` (`~/storage/*` appears only after `termux-setup-storage`)
+- **Settings key:** `adb -s 127.0.0.1:5555 shell settings list <system|global|secure> | rg -i "<key>" | head -n 15`
 
-## Termux API (`run_command`)
-Battery `termux-battery-status` | Wi-Fi `termux-wifi-connectioninfo` | volume `termux-volume` (set: `termux-volume music 12`) | torch `termux-torch on|off` | call `termux-telephony-call <number>` | SMS `termux-sms-list -l 5`; send `termux-sms-send -n <number> "<text>"` (confirm) | notifications `termux-notification-list`
-Contacts (never dump all): `termux-contact-list | jq -r '.[]|"\(.name): \(.number)"' | fzf --filter="<name>" | head -n 10`
-Pipes and changes ask confirmation; 15 s limit.
+## Keys, Media & Window Queries
+- `press_key`: `home` | `back` | `recents` | `Enter`. `open_app` launches by name/package; swipe up (`drag`) only if that fails.
+- Keyevents (`adb -s 127.0.0.1:5555 shell input keyevent <N>`): home `3`, back `4`, recents `187`, enter `66`, paste `279`, vol+ `24`, vol- `25`, mute `164`. Paste: `input keyevent 279`.
+- Media (no `media` binary on Android 17): `adb -s 127.0.0.1:5555 shell cmd media_session dispatch play-pause|next|previous`.
+- Focused app: `adb -s 127.0.0.1:5555 shell "dumpsys activity activities | grep -m 1 ResumedActivity"`.
+- Shade: `adb -s 127.0.0.1:5555 shell cmd statusbar expand-notifications` / `collapse`.
+- Screen info: `adb -s 127.0.0.1:5555 shell wm size` / `wm density`.
 
-## `am start` (`run_command`)
-- Alarm: `am start -a android.intent.action.SET_ALARM --ei android.intent.extra.alarm.HOUR 6 --ei android.intent.extra.alarm.MINUTES 30 --ez android.intent.extra.alarm.SKIP_UI true`
-- Timer: `am start -a android.intent.action.SET_TIMER --ei android.intent.extra.alarm.LENGTH 600 --ez android.intent.extra.alarm.SKIP_UI true`
-- Camera: `am start -a android.media.action.STILL_IMAGE_CAMERA`
-- Settings: `am start -a android.settings.<WIFI|BLUETOOTH|DISPLAY|SOUND>_SETTINGS`
+## `open_app` URIs & `am start`
+- WhatsApp: `https://wa.me/<cc+number>?text=<urlencoded>` (confirm before **Send**). YouTube: `https://www.youtube.com/results?search_query=<urlencoded>`. Dialer: `tel:+<number>`.
+- Prefer `adb -s 127.0.0.1:5555 shell am start ...` (faster than Termux's `am` wrapper):
+  - Alarm: `SET_ALARM --ei android.intent.extra.alarm.HOUR <H> --ei android.intent.extra.alarm.MINUTES <M> --ez android.intent.extra.alarm.SKIP_UI true` (`-a android.intent.action.SET_ALARM`)
+  - Timer: `SET_TIMER --ei android.intent.extra.alarm.LENGTH <sec> --ez android.intent.extra.alarm.SKIP_UI true` (`-a android.intent.action.SET_TIMER`)
+  - Camera: `-a android.media.action.STILL_IMAGE_CAMERA`
+  - Settings: `-a android.settings.<WIFI|BLUETOOTH|DISPLAY|SOUND>_SETTINGS` or `android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS`
+
+## Termux:API
+- **Status:** `termux-battery-status` | `termux-wifi-connectioninfo` (`<unknown ssid>` if disconnected or Location off) | `termux-telephony-deviceinfo` | `termux-location -p network` | `termux-sensor -l` (or `-s <name> -n 1`)
+- **Controls:** `termux-wifi-enable true|false` | `termux-brightness <0-255>` | `termux-volume` (`termux-volume music 12`) | `termux-torch on|off` | `termux-vibrate -d 300` | `termux-toast "<msg>"`
+- **Comms (confirm sends/calls):** `termux-telephony-call <num>` | `termux-sms-send -n <num> "<text>"` | `termux-notification -t "<title>" -c "<body>" --id <id>` / `termux-notification-remove <id>`
+- **Files & IR:** `termux-download <url>` | `termux-share <file>` | `termux-media-scan <path>` | `termux-job-scheduler` | `termux-infrared-frequencies` / `termux-infrared-transmit -f <hz> <pattern>`
+- **Fallbacks & extras:**
+  - Non-ASCII paste (Telugu, Hindi, emoji): `termux-clipboard-set "<text>"` then `adb -s 127.0.0.1:5555 shell input keyevent 279` (wrap `termux-clipboard-get` in `timeout 5`; hangs in background on Android 10+).
+  - Notifications fallback (if `termux-notification-list` hangs without Notification access): `adb -s 127.0.0.1:5555 shell "dumpsys notification --noredact | grep -i -A2 'android.title='" | head -n 30`.
+  - System TTS / audio / media: `termux-tts-engines` (wrap in `timeout 5`) | `termux-tts-speak "<text>"` | `termux-microphone-record -f out.m4a -l 5` | `termux-media-player play|pause|stop <file>`.
+  - Camera / radio / UI / storage: `termux-camera-info` | `termux-camera-photo -c 0 out.jpg` | `termux-wifi-scaninfo` | `termux-telephony-cellinfo` | `termux-usb` | `termux-fingerprint` | `termux-dialog` | `termux-wallpaper` | `termux-storage-get <out>`.
+- Pipes and state changes ask confirmation; 15 s limit.
 
 ## Other
-- `type_text` handles Telugu/Unicode by clipboard paste; never `adb shell input text` for non-ASCII. URL-encode URI text.
-- Shared files: `~/storage/shared`, `~/storage/downloads` (after `termux-setup-storage`).
-- `delegate_task`: `yt-dlp` downloads, `ffmpeg`, installs, large searches.
+- `type_text` handles Telugu/Unicode; never `input text` for non-ASCII (use `termux-clipboard-set` + `keyevent 279` fallback). URL-encode URI text.
+- `delegate_task`: `yt-dlp`, `ffmpeg`, installs, large searches.

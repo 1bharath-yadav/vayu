@@ -327,7 +327,7 @@ fn render_plus_menu(s: &DesktopState) -> El {
                         st.show_toast("Start Live session first");
                         return;
                     }
-                    st.send_rpc(RpcCmd::PickFile { target: "live_attach".into() });
+                    crate::file_picker::open_picker(st, crate::ui_overlays::FilePickerMode::File, "live_attach", None);
                 }),
         )
         .child(

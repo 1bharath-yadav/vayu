@@ -320,10 +320,22 @@ impl DesktopState {
         self.params_draft.clear();
         self.param_edits.clear();
         if let Some(art) = self.artifacts.iter().find(|a| a.id == id).cloned() {
-            if art.concepts().is_empty()
-                && let Some(first_a) = art.actions().first().and_then(|a| a.get("id")).and_then(Value::as_str)
-            {
-                self.selected_action_id = first_a.to_string();
+            if art.concepts().is_empty() {
+                if let Some(first_a) = art.actions().first().and_then(|a| a.get("id")).and_then(Value::as_str) {
+                    self.selected_action_id = first_a.to_string();
+                }
+                for f in art.fields() {
+                    let fid = f.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let kind = f.get("kind").and_then(Value::as_str).unwrap_or("text");
+                    let def = f.get("default").and_then(Value::as_str).unwrap_or("").to_string();
+                    if !fid.is_empty() && !self.params_draft.contains_key(&fid) && !def.is_empty() {
+                        self.params_draft.insert(fid.clone(), def.clone());
+                    }
+                    if !fid.is_empty() && !matches!(kind, "toggle" | "select") {
+                        let cur = self.params_draft.get(&fid).cloned().unwrap_or(def);
+                        self.param_edits.entry(fid).or_insert_with(|| TextEdit::new(&cur));
+                    }
+                }
             }
             if art.has_html {
                 self.send_rpc(RpcCmd::GetArtifact(art.id));

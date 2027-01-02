@@ -191,7 +191,7 @@ function Invoke-VayuInstall {
     }
 
     if (-not $NoDeps) {
-        $tools = @(@{ Bin = "tesseract"; Id = "UB-Mannheim.TesseractOCR" })
+        $tools = @()
         if ($WithTools) {
             $tools += @{ Bin = "rg"; Id = "BurntSushi.ripgrep.MSVC" }, @{ Bin = "fd"; Id = "sharkdp.fd" },
                       @{ Bin = "fzf"; Id = "junegunn.fzf" }, @{ Bin = "jq"; Id = "jqlang.jq" }

@@ -151,7 +151,7 @@ const AGENT_SPEECH_RULES: &str = "\
 Reply in 1–2 short plain English sentences unless the user asked for another language; no markdown, code or diffs. \
 For slow or background work, first say \"I am starting that right now.\" on its own line, then call `delegate_task` \
 (if you lack that tool, run it detached) and end the turn. No sleeps or full dumps. \
-Without live tools, act with `vayu act combo|click-text|type`, `vayu window focus <id>` or (Linux) `vayu workspace switch <n>`; \
+Without live tools, act with `vayu act combo|click|type` (`click-text` on Android/Windows AX), `vayu window focus <id>` or (Linux) `vayu workspace switch <n>`; \
 prefer a shortcut over clicking. Check the focused window before closing anything. \
 Confirm destructive, payment or send actions first. Say done only after a fresh screenshot shows it.\n";
 

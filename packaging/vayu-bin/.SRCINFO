@@ -18,7 +18,6 @@ pkgbase = vayu-bin
 	optdepends = kdialog: KDE file and folder picker fallback
 	optdepends = libxkbcommon: Rune desktop app and overlay keyboard handling
 	optdepends = python: live format extraction for yt-dlp and Termux Home probes
-	optdepends = tesseract: local OCR fallback
 	optdepends = tmux: fallback swarm multiplexer backend
 	optdepends = vulkan-icd-loader: Rune GPU-rendered desktop app and overlay
 	optdepends = wayland: Wayland layer-shell overlay and capture

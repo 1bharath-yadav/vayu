@@ -151,53 +151,8 @@ pub fn rank_text_matches(
     hits
 }
 
-/// Extract word-level Tesseract boxes (`level == 5`) so single-word labels like `"Tools"`
-/// snap strictly to the word box instead of the center of a grouped chip row.
-fn run_tesseract_words(png_path: &std::path::Path) -> Vec<vayu_perception::UiElement> {
-    let Ok(out) = std::process::Command::new("tesseract")
-        .env("OMP_THREAD_LIMIT", "1")
-        .arg(png_path)
-        .arg("stdout")
-        .args(["--psm", "11", "--oem", "1", "tsv"])
-        .output()
-    else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let tsv = String::from_utf8_lossy(&out.stdout);
-    tsv.lines()
-        .skip(1)
-        .filter_map(|line| {
-            let cols: Vec<&str> = line.split('\t').collect();
-            if cols.len() < 12 || cols[0] != "5" {
-                return None;
-            }
-            let conf: f32 = cols[10].parse().ok()?;
-            let text = cols[11].trim();
-            if conf < 30.0 || text.is_empty() {
-                return None;
-            }
-            let x: i32 = cols[6].parse().ok()?;
-            let y: i32 = cols[7].parse().ok()?;
-            let w: u32 = cols[8].parse().ok()?;
-            let h: u32 = cols[9].parse().ok()?;
-            Some(vayu_perception::UiElement {
-                id: 0,
-                label: text.to_string(),
-                x,
-                y,
-                w,
-                h,
-                source: "ocr-word".into(),
-            })
-        })
-        .collect()
-}
-
-/// Return all ranked matches for `query` (AX first, then OCR word-level for single words or
-/// grouped lines for multi-word queries), scaled dynamically to logical display coordinates.
+/// Return ranked native accessibility-tree matches for `query` (Android Fast AX / Windows UIA).
+/// No OCR is run: platforms without AX return `NotFound` so callers click `[0..1000]` grid coords.
 pub fn locate_text_candidates(
     backend: &dyn PlatformBackend,
     query: &str,
@@ -215,34 +170,12 @@ pub fn locate_text_candidates(
         if !hits.is_empty() {
             return Ok(hits);
         }
+        return Err(VayuError::NotFound(format!("no AX element matching '{query}'")));
     }
-    let frame = backend.capture_frame(CaptureTarget::Screen)?;
-    let png = vayu_perception::encode_png(&frame)?;
-    let tmp = vayu_core::config::writable_temp_dir().join(format!(
-        "vayu-ct-{}-{}.png",
-        std::process::id(),
-        crate::sessions::now_ms()
-    ));
-    std::fs::write(&tmp, &png)?;
-    let is_single_word = !needle.contains(char::is_whitespace);
-    let phys_map = Some((frame.physical_size, frame.logical_size, frame.origin));
-    let mut hits = if is_single_word {
-        let words = run_tesseract_words(&tmp);
-        rank_text_matches(&words, "ocr-word", query, phys_map, frame.logical_size, near_norm)
-    } else {
-        Vec::new()
-    };
-    if hits.is_empty() {
-        let ocr = vayu_perception::run_tesseract_ocr(&tmp, frame.width(), frame.height())
-            .or_else(|_| vayu_perception::run_rapidocr_uv(&tmp))
-            .unwrap_or_default();
-        hits = rank_text_matches(&ocr, "ocr", query, phys_map, frame.logical_size, near_norm);
-    }
-    let _ = std::fs::remove_file(&tmp);
-    if hits.is_empty() {
-        return Err(VayuError::NotFound(format!("no visible element matching '{query}'")));
-    }
-    Ok(hits)
+    Err(VayuError::NotFound(format!(
+        "no accessibility tree on {} (OCR removed) — click [0..1000] grid coordinates directly",
+        backend.name()
+    )))
 }
 
 /// Convenience wrapper returning the top-ranked match (used by `vayu act click-text`).

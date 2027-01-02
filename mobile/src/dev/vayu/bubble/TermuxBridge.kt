@@ -84,14 +84,14 @@ object TermuxBridge {
     }
 
     /**
-     * Silently probe installed Termux binaries, model files, tessdata, and live Ollama tags.
+     * Silently probe installed Termux binaries, model files, and live Ollama tags.
      * Result arrives asynchronously in `TermuxProbeReceiver` via `PendingIntent` callback.
      */
     fun probeEnvironment(context: Context, requestId: Int = 7001): Boolean {
         if (!isTermuxInstalled(context)) return false
         val extraBins = CatalogStore.runtimes.map { it.probeBin }.distinct().joinToString(" ")
         val checkBins = (listOf(
-            "sherpa-onnx-offline", "llama-mtmd-cli", "llama-cli", "tesseract",
+            "sherpa-onnx-offline", "llama-mtmd-cli", "llama-cli",
             "ollama", "whisper-cli", "uv", "termux-clipboard-set", "vayu",
             "omp", "codex", "claude", "opencode", "agy", "rish",
         ) + extraBins.split(" ").filter { it.isNotBlank() }).distinct().joinToString(" ")
@@ -107,7 +107,6 @@ object TermuxBridge {
             for f in ${'$'}(ls -1 "${'$'}HOME/.local/share/vayu/models" 2>/dev/null || true); do
               files="${'$'}{files}\"${'$'}f\",";
             done
-            if [ -f "${'$'}PREFIX/share/tessdata/tel.traineddata" ]; then files="${'$'}{files}\"tel.traineddata\","; fi
             files="${'$'}{files%,}"
             ollama=""
             if command -v curl >/dev/null 2>&1; then

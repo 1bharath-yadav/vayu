@@ -1,14 +1,12 @@
-//! Cross-platform perception adapter discovery, `oa` deep-arg forwarding,
-//! `uv`-managed RapidOCR execution, and `llama.cpp` multimodal (`llama-mtmd-cli`) VLM grounding
-//! (Linux Iris Xe OpenVINO, Windows DirectML/Vulkan, Android/Termux Vulkan/OpenCL/NEON).
+//! Cross-platform perception adapter discovery and optional `llama.cpp` multimodal
+//! (`llama-mtmd-cli`) VLM grounding. Default observation uses direct screenshots + grids
+//! (and native AX trees on Android/Windows) with zero OCR overhead.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
-use vayu_core::env::{
-    find_binary as find_bin, has_binary as has_bin, model_roots, vayu_venv_python, venv_has_module,
-};
+use vayu_core::env::{find_binary as find_bin, model_roots};
 use vayu_core::{Result, VayuError};
 
 use crate::layout::UiElement;
@@ -114,8 +112,6 @@ fn has_any_gguf_in(roots: &[PathBuf]) -> bool {
 
 /// Probe which perception adapters and vision models are usable on the current host.
 pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
-    let has_rapidocr = venv_has_module("rapidocr_onnxruntime");
-    let has_tess = has_bin("tesseract");
     let has_mtmd = find_bin("llama-mtmd-cli").is_some();
     let has_llama = find_bin("llama-cli").is_some() || find_bin("llama-server").is_some();
     let vlm_pair = find_vlm_gguf_pair();
@@ -157,34 +153,6 @@ pub fn probe_perception_adapters() -> Vec<PerceptionAdapterInfo> {
             note: llama_note,
         },
         PerceptionAdapterInfo {
-            id: "rapidocr-uv".into(),
-            kind: "ocr".into(),
-            available: has_rapidocr,
-            accelerator: if cfg!(target_os = "windows") {
-                "ONNX Runtime (DirectML/CPU)"
-            } else {
-                "ONNX Runtime (CPU)"
-            }
-            .into(),
-            note: if has_rapidocr {
-                "Loaded from ~/.local/share/vayu/venv".into()
-            } else {
-                "Optional: `uv pip install rapidocr-onnxruntime` into ~/.local/share/vayu/venv"
-                    .into()
-            },
-        },
-        PerceptionAdapterInfo {
-            id: "tesseract".into(),
-            kind: "ocr".into(),
-            available: has_tess,
-            accelerator: "CPU".into(),
-            note: if has_tess {
-                "Native TSV OCR ready".into()
-            } else {
-                "Install: `pkg install -y tesseract` (Termux) / `pacman -S tesseract` (Arch)".into()
-            },
-        },
-        PerceptionAdapterInfo {
             id: "raw-grid".into(),
             kind: "capture+dhash".into(),
             available: true,
@@ -201,29 +169,10 @@ pub fn observe_next_hint() -> String {
         return "Use `vayu act click-text \"<label>\"` for 1-turn clicks or `--deep` for VLM"
             .into();
     }
-    if cfg!(target_os = "android") && !has_bin("tesseract") {
-        return "Enable Fast AX in Vayu Device tab or `pkg install -y tesseract`".into();
+    if cfg!(target_os = "android") {
+        return "Enable Fast AX in Vayu Device tab or click [0..1000] grid coordinates".into();
     }
-    "Use `vayu act click-text \"<label>\"` for 1-turn clicks, or `vayu act click <x> <y>`".into()
-}
-
-/// Parse JSON array emitted by the RapidOCR `uv`-venv helper: `[[x,y,w,h,text], ...]`.
-pub fn parse_rapidocr_json(raw: &str) -> Result<Vec<UiElement>> {
-    let rows: Vec<(i32, i32, u32, u32, String)> = serde_json::from_str(raw.trim())?;
-    Ok(rows
-        .into_iter()
-        .enumerate()
-        .filter(|(_, (_, _, w, h, t))| *w > 0 && *h > 0 && !t.trim().is_empty())
-        .map(|(i, (x, y, w, h, label))| UiElement {
-            id: i + 1,
-            label,
-            x,
-            y,
-            w,
-            h,
-            source: "rapidocr".into(),
-        })
-        .collect())
+    "Use `vayu act click <x> <y>` with the screenshot [0..1000] grid (or `click-text` on Windows/Android AX)".into()
 }
 
 /// Parse VLM UI-grounding JSON (`[{"label":"...","box":[x1,y1,x2,y2]}]`), tolerating markdown fences.
@@ -350,49 +299,9 @@ pub fn run_llama_mtmd_vlm(png_path: &Path, width: u32, height: u32) -> Result<Ve
     parse_vlm_elements_json(&String::from_utf8_lossy(&out.stdout), width, height)
 }
 
-/// Run RapidOCR from `~/.local/share/vayu/venv` when installed.
-pub fn run_rapidocr_uv(png_path: &Path) -> Result<Vec<UiElement>> {
-    let py = vayu_venv_python().ok_or_else(|| {
-        VayuError::Unsupported("rapidocr venv not found at ~/.local/share/vayu/venv".into())
-    })?;
-    let script = "\
-import json, sys
-from rapidocr_onnxruntime import RapidOCR
-ocr = RapidOCR()
-res, _ = ocr(sys.argv[1])
-out = []
-for box, text, _score in (res or []):
-    xs = [p[0] for p in box]; ys = [p[1] for p in box]
-    x1, y1, x2, y2 = int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))
-    out.append([x1, y1, max(1, x2 - x1), max(1, y2 - y1), str(text)])
-print(json.dumps(out))
-";
-    let out = Command::new(py)
-        .args(["-c", script])
-        .arg(png_path)
-        .output()
-        .map_err(VayuError::Io)?;
-    if !out.status.success() {
-        return Err(VayuError::Runtime(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        ));
-    }
-    parse_rapidocr_json(&String::from_utf8_lossy(&out.stdout))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_rapidocr_json_boxes() {
-        let sample = r#"[[10,20,80,24,"Settings"],[0,0,0,10,"skip"]]"#;
-        let elems = parse_rapidocr_json(sample).unwrap();
-        assert_eq!(elems.len(), 1);
-        assert_eq!(elems[0].label, "Settings");
-        assert_eq!(elems[0].source, "rapidocr");
-    }
-
     #[test]
     fn parses_vlm_normalized_and_fenced_json() {
         let raw = "```json\n[{\"label\":\"Self-ADB\",\"box\":[100,500,400,560]}]\n```";

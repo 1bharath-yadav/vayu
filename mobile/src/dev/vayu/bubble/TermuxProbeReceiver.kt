@@ -119,9 +119,8 @@ class TermuxProbeReceiver : BroadcastReceiver() {
                 }
             }
 
-            // Map discovered model files + tessdata + ollama tags -> model IDs.
+            // Map discovered model files + ollama tags -> model IDs.
             val installedModels = mutableSetOf<String>()
-            if (bins.contains("tesseract")) installedModels.add("tesseract-eng")
             CatalogStore.models.forEach { m ->
                 val hit = files.any { f -> f == m.match || f.contains(m.match, ignoreCase = true) } ||
                     ollama.any { t -> t.equals(m.match, ignoreCase = true) }

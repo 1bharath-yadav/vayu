@@ -65,7 +65,6 @@ use vayu_core::{CaptureTarget, MouseButton, Result, VayuError, emit_error};
 use vayu_perception::{
     cell_to_bounds, compute_dhash, encode_png, enrich_elements, is_ax_sparse, merge_ax_and_vision,
     observe_next_hint, parse_accessibility_payload, render_ascii_map, run_llama_mtmd_vlm,
-    run_rapidocr_uv, run_tesseract_ocr,
 };
 use vayu_platform::default_backend;
 
@@ -260,25 +259,22 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 // Stage 2: Capture frame via shared CaptureCoordinator (suspends vayu-annotate on Linux).
                 let frame = capture::capture_from_cli(backend.as_ref(), cap.clone(), auth_tok)?;
                 let hash_val = dhash.then(|| format!("{:016x}", compute_dhash(&frame)));
-                let need_vision = !raw && (
-                    deep
-                    || ax_elements.is_empty()
-                    || is_ax_sparse(&ax_elements, frame.width(), frame.height())
-                    || ax_elements.iter().any(|e| e.label.trim().is_empty())
-                );
-                let png_bytes = if save.is_some() || need_vision {
+                // Default observe uses direct screenshot + [0..1000] grid (and native AX when available);
+                // only encode a PNG to disk for `--save` or explicit `--deep` VLM grounding.
+                let need_vlm = !raw && deep;
+                let png_bytes = if save.is_some() || need_vlm {
                     encode_png(&frame)?
                 } else {
                     Vec::new()
                 };
-                let temp_png = if save.is_none() && need_vision {
+                let temp_png = if save.is_none() && need_vlm {
                     let p = vayu_core::config::writable_temp_dir().join(format!("vayu-obs-{}.png", std::process::id()));
                     let _ = std::fs::write(&p, &png_bytes);
                     Some(p)
                 } else {
                     None
                 };
-                let ocr_path = if let Some(path) = save.as_ref() {
+                let vlm_path = if let Some(path) = save.as_ref() {
                     std::fs::write(path, &png_bytes)?;
                     Some(path.as_path())
                 } else {
@@ -286,40 +282,17 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                 };
                 let mut vision_elements = Vec::new();
                 let mut ocr_note = None;
-                let mut vision_provider = if raw { "raw" } else { "none" };
-                if need_vision
-                    && let Some(p) = ocr_path
+                let mut vision_provider = if raw { "raw" } else { "raw-grid" };
+                if need_vlm
+                    && let Some(p) = vlm_path
                 {
-                    if deep {
-                        match run_llama_mtmd_vlm(p, frame.width(), frame.height()) {
-                            Ok(found) => {
-                                vision_elements = found;
-                                vision_provider = "llama-mtmd-vlm";
-                            }
-                            Err(vlm_err) => {
-                                ocr_note = Some(vlm_err.to_string());
-                            }
+                    match run_llama_mtmd_vlm(p, frame.width(), frame.height()) {
+                        Ok(found) => {
+                            vision_elements = found;
+                            vision_provider = "llama-mtmd-vlm";
                         }
-                    }
-                    if vision_elements.is_empty() {
-                        match run_tesseract_ocr(p, frame.width(), frame.height()) {
-                            Ok(found) => {
-                                vision_elements = found;
-                                vision_provider = "tesseract-tsv";
-                                ocr_note = None;
-                            }
-                            Err(e) => match run_rapidocr_uv(p) {
-                                Ok(found) => {
-                                    vision_elements = found;
-                                    vision_provider = "rapidocr-uv";
-                                    ocr_note = None;
-                                }
-                                Err(_) => {
-                                    if ocr_note.is_none() {
-                                        ocr_note = Some(e.to_string());
-                                    }
-                                }
-                            },
+                        Err(vlm_err) => {
+                            ocr_note = Some(vlm_err.to_string());
                         }
                     }
                 }

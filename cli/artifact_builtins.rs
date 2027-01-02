@@ -290,7 +290,6 @@ stack = [
         item("gtcrn_simple.onnx", *mod_ok("gtcrn_simple.onnx")),
         item("silero_vad.onnx", *mod_ok("silero_vad.onnx")),
         item("llama-mtmd-cli", *bin_ver("llama-mtmd-cli"), "llama-cpp"),
-        item("tesseract", *bin_ver("tesseract"), "tesseract"),
         item("ollama", *bin_ver("ollama"), "ollama"),
     ]},
     {"group": "Agents", "items": [

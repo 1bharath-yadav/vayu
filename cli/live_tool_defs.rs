@@ -80,20 +80,6 @@ pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
             }),
         ),
         (
-            "click_text".into(),
-            "Preferred click tool for ANY visible button, tab, menu, toggle, or label. Snaps via local AX/OCR exact-match to pixel center at any scale. If ambiguous:true is returned with candidates, re-call with near_y/near_x in [0..1000] to pick the exact one.".into(),
-            json!({
-                "type": "OBJECT",
-                "properties": {
-                    "label": { "type": "STRING" },
-                    "near_y": { "type": "NUMBER" },
-                    "near_x": { "type": "NUMBER" },
-                    "button": { "type": "STRING" }
-                },
-                "required": ["label"]
-            }),
-        ),
-        (
             "delegate_task".into(),
             "Offload a multi-step coding/build/file task asynchronously to an agent CLI.".into(),
             json!({
@@ -211,6 +197,22 @@ pub fn live_tools_for_platform(platform: &str) -> Vec<(String, String, Value)> {
             }),
         ));
     }
+    if plat == "android" || plat == "windows" {
+        tools.push((
+            "click_text".into(),
+            "Click a visible button, tab, menu, toggle, or label via the native accessibility tree (AX). If ambiguous:true is returned with candidates, re-call with near_y/near_x in [0..1000].".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "label": { "type": "STRING" },
+                    "near_y": { "type": "NUMBER" },
+                    "near_x": { "type": "NUMBER" },
+                    "button": { "type": "STRING" }
+                },
+                "required": ["label"]
+            }),
+        ));
+    }
     if plat != "android" {
         tools.push((
             "focus_window".into(),
@@ -284,18 +286,6 @@ pub fn live_tools_compact_for_platform(platform: &str) -> Vec<(String, String, V
             }),
         ),
         (
-            "click_text".into(),
-            "Click visible text label via AX/OCR.".into(),
-            json!({
-                "type": "OBJECT",
-                "properties": {
-                    "label": { "type": "STRING" },
-                    "button": { "type": "STRING" }
-                },
-                "required": ["label"]
-            }),
-        ),
-        (
             "click".into(),
             "Click [0..1000] screen coords.".into(),
             json!({
@@ -358,6 +348,20 @@ pub fn live_tools_compact_for_platform(platform: &str) -> Vec<(String, String, V
             }),
         ),
     ];
+    if plat == "android" || plat == "windows" {
+        tools.push((
+            "click_text".into(),
+            "Click visible text label via native AX.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": {
+                    "label": { "type": "STRING" },
+                    "button": { "type": "STRING" }
+                },
+                "required": ["label"]
+            }),
+        ));
+    }
     if plat == "linux" || plat == "windows" {
         tools.push((
             "focus_window".into(),
@@ -413,23 +417,27 @@ mod tests {
     #[test]
     fn compact_tools_strictly_gate_by_platform() {
         let lin = compact_names("linux-hyprland");
-        assert_eq!(lin.len(), 11);
+        assert_eq!(lin.len(), 10);
         assert!(lin.iter().any(|n| n == "focus_window"));
         assert!(lin.iter().any(|n| n == "switch_workspace"));
         assert!(lin.iter().any(|n| n == "press_key"));
+        assert!(!lin.iter().any(|n| n == "click_text"));
 
         let win = compact_names("windows");
         assert_eq!(win.len(), 10);
         assert!(win.iter().any(|n| n == "focus_window"));
+        assert!(win.iter().any(|n| n == "click_text"));
         assert!(!win.iter().any(|n| n == "switch_workspace"));
 
         let android = compact_names("android");
         assert_eq!(android.len(), 9);
+        assert!(android.iter().any(|n| n == "click_text"));
         assert!(!android.iter().any(|n| n == "focus_window"));
         assert!(!android.iter().any(|n| n == "switch_workspace"));
 
         let unknown = compact_names("macos");
-        assert_eq!(unknown.len(), 9);
+        assert_eq!(unknown.len(), 8);
+        assert!(!unknown.iter().any(|n| n == "click_text"));
         assert!(!unknown.iter().any(|n| n == "focus_window"));
         assert!(!unknown.iter().any(|n| n == "switch_workspace"));
     }

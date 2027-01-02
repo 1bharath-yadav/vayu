@@ -78,22 +78,6 @@ fn is_model_installed(item: &Value) -> bool {
     if needle.is_empty() {
         return false;
     }
-    if item.get("runtime").and_then(Value::as_str) == Some("tesseract") {
-        if needle == "tesseract-eng" {
-            return has_binary("tesseract");
-        }
-        for dir in ["/usr/share/tessdata", "/usr/share/tesseract-ocr/5/tessdata"] {
-            if PathBuf::from(dir).join(needle).is_file() {
-                return true;
-            }
-        }
-        if let Ok(prefix) = std::env::var("PREFIX")
-            && PathBuf::from(prefix).join("share/tessdata").join(needle).is_file()
-        {
-            return true;
-        }
-        return false;
-    }
     let dir = models_dir();
     if let Ok(rd) = std::fs::read_dir(&dir) {
         let lower = needle.to_ascii_lowercase();

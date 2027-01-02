@@ -26,16 +26,56 @@ fn format_size(b: u64) -> String {
     }
 }
 
+fn expand_home(raw: &str, home: Option<&str>) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~"
+        && let Some(h) = home
+    {
+        return PathBuf::from(h);
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\"))
+        && let Some(h) = home
+    {
+        return PathBuf::from(h).join(rest);
+    }
+    PathBuf::from(trimmed)
+}
+
+fn resolve_initial_dir(initial: Option<&str>, home: Option<&str>) -> Option<String> {
+    let raw = initial?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let p = expand_home(raw, home);
+    if p.is_dir() {
+        return Some(p.to_string_lossy().into_owned());
+    }
+    // Walk up when given a file path or not-yet-created nested path (e.g. ~/.local/share/vayu/models/x.onnx).
+    let mut cur = p.parent();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        if dir.is_dir() {
+            return Some(dir.to_string_lossy().into_owned());
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
 pub fn load_dir(st: &mut DesktopState, path: &str) {
-    let p = PathBuf::from(path);
-    st.overlays.file_picker.cwd = path.to_string();
+    let home = std::env::var("HOME").ok();
+    let p = expand_home(path, home.as_deref());
+    let show_hidden = st.overlays.file_picker.show_hidden;
+    st.overlays.file_picker.cwd = p.to_string_lossy().into_owned();
     st.overlays.file_picker.search.clear();
     match std::fs::read_dir(&p) {
         Ok(rd) => {
             let mut entries = Vec::new();
             for item in rd.flatten() {
                 let name = item.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
+                if !show_hidden && name.starts_with('.') {
                     continue;
                 }
                 let meta = item.metadata().ok();
@@ -56,13 +96,13 @@ pub fn load_dir(st: &mut DesktopState, path: &str) {
 }
 
 pub fn open_picker(st: &mut DesktopState, mode: FilePickerMode, target: impl Into<String>, initial_dir: Option<&str>) {
-    let start = initial_dir
-        .filter(|s| !s.trim().is_empty() && Path::new(s).is_dir())
-        .map(String::from)
+    let home = std::env::var("HOME").ok();
+    let start = resolve_initial_dir(initial_dir, home.as_deref())
         .or_else(|| {
             let out = default_output_dir();
-            Path::new(&out).is_dir().then_some(out)
+            resolve_initial_dir(Some(&out), home.as_deref())
         })
+        .or_else(|| home.filter(|h| Path::new(h).is_dir()))
         .unwrap_or_else(|| {
             let cfg = config_dir();
             if cfg.is_dir() { cfg.to_string_lossy().into_owned() } else { "/".into() }
@@ -79,6 +119,7 @@ fn commit_picked(st: &mut DesktopState, path: String) {
     match target.as_str() {
         "cfg_outdir" => {
             st.cfg_outdir = rune::TextEdit::new(&path);
+            st.output_dir_edit = rune::TextEdit::new(&path);
             st.prefs.output_dir = path;
             st.prefs.save();
             st.show_toast("Output folder updated");
@@ -104,8 +145,12 @@ pub fn render_file_picker(s: &DesktopState, window_w: f32, ui_ctx: UiContext) ->
     let q = fp.search.text.trim().to_ascii_lowercase();
 
     let parent = Path::new(&fp.cwd).parent().map(|p| p.to_string_lossy().into_owned());
+    let parent_hdr = parent.clone();
     let home_dir = std::env::var("HOME").ok().filter(|h| Path::new(h).is_dir());
+    let downloads_dir = home_dir.as_ref().map(|h| PathBuf::from(h).join("Downloads")).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned());
+    let models_dir = home_dir.as_ref().map(|h| PathBuf::from(h).join(".local/share/vayu/models")).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned());
     let app_dir = config_dir().to_string_lossy().into_owned();
+    let show_hidden = fp.show_hidden;
 
     let mut chips = row().w_full().flex_wrap().gap(6.0).px(12.0).py(8.0);
     if let Some(par) = parent {
@@ -114,7 +159,21 @@ pub fn render_file_picker(s: &DesktopState, window_w: f32, ui_ctx: UiContext) ->
     if let Some(h) = home_dir {
         chips = chips.child(secondary_pill("fp-home", "Home", text_col()).on_press(move |st: &mut DesktopState| load_dir(st, &h)));
     }
+    if let Some(dl) = downloads_dir {
+        chips = chips.child(secondary_pill("fp-dl", "Downloads", text_col()).on_press(move |st: &mut DesktopState| load_dir(st, &dl)));
+    }
+    if let Some(md) = models_dir {
+        chips = chips.child(secondary_pill("fp-models", "Models", text_col()).on_press(move |st: &mut DesktopState| load_dir(st, &md)));
+    }
     chips = chips.child(secondary_pill("fp-app", "App data", text_col()).on_press(move |st: &mut DesktopState| load_dir(st, &app_dir)));
+    chips = chips.child(
+        secondary_pill("fp-hidden", if show_hidden { "Hidden: on" } else { "Hidden" }, if show_hidden { accent() } else { muted() })
+            .on_press(|st: &mut DesktopState| {
+                st.overlays.file_picker.show_hidden = !st.overlays.file_picker.show_hidden;
+                let cwd = st.overlays.file_picker.cwd.clone();
+                load_dir(st, &cwd);
+            }),
+    );
     #[cfg(target_os = "android")]
     {
         chips = chips.child(secondary_pill("fp-sd", "Storage", text_col()).on_press(|st: &mut DesktopState| load_dir(st, "/storage/emulated/0")));
@@ -198,7 +257,13 @@ pub fn render_file_picker(s: &DesktopState, window_w: f32, ui_ctx: UiContext) ->
         .border(1.0, divider())
         .child(
             row().w_full().h(48.0).px(12.0).gap(8.0).center_y()
-                .child(icon(&IC_BACK, 16.0).color(muted()))
+                .child(
+                    el().key("fp-back").role("button").w(30.0).h(30.0).radius(8.0).center()
+                        .child(icon(&IC_BACK, 16.0).color(if parent_hdr.is_some() { text_col() } else { muted() }))
+                        .on_press(move |st: &mut DesktopState| {
+                            if let Some(par) = parent_hdr.clone() { load_dir(st, &par); }
+                        }),
+                )
                 .child(col().grow(1.0).min_w(0.0).gap(1.0)
                     .child(lbl_b(title, 14.5, white()))
                     .child(lbl(fp.cwd.clone(), 10.8, muted())))
@@ -244,4 +309,31 @@ pub fn render_file_picker(s: &DesktopState, window_w: f32, ui_ctx: UiContext) ->
         .px(12.0)
         .child(card)
         .on_press(|st: &mut DesktopState| st.overlays.file_picker.open = false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_home_tilde_and_walks_up_from_file_path() {
+        let dir = std::env::temp_dir().join(format!("vayu-fp-test-{}", std::process::id()));
+        let sub = dir.join(".local/share/models");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("model.onnx");
+        std::fs::write(&file, b"x").unwrap();
+
+        let home = dir.to_string_lossy();
+        assert_eq!(expand_home("~/.local/share/models", Some(&home)), sub);
+        assert_eq!(
+            resolve_initial_dir(Some("~/.local/share/models/model.onnx"), Some(&home)),
+            Some(sub.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            resolve_initial_dir(Some("~/.local/share/models/missing/sub.onnx"), Some(&home)),
+            Some(sub.to_string_lossy().into_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -221,17 +221,12 @@ fn dispatch_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value> {
                     .collect();
                 return Ok(json!({ "dhash": dhash, "elements": vals }));
             }
-            let tmp = vayu_core::config::writable_temp_dir().join(format!(
-                "vayu-mcp-{}-{}.png",
-                std::process::id(),
-                crate::sessions::now_ms()
-            ));
-            let png = vayu_perception::encode_png(&frame)?;
-            std::fs::write(&tmp, &png)?;
-            let els = vayu_perception::run_tesseract_ocr(&tmp, frame.width(), frame.height())
-                .or_else(|_| vayu_perception::run_rapidocr_uv(&tmp))
+            let els = backend
+                .dump_accessibility_raw()
+                .ok()
+                .flatten()
+                .map(|(fmt, payload)| vayu_perception::parse_accessibility_payload(&fmt, &payload))
                 .unwrap_or_default();
-            let _ = std::fs::remove_file(&tmp);
             let vals: Vec<_> = els.into_iter().take(limit).collect();
             Ok(json!({ "dhash": dhash, "width": frame.width(), "height": frame.height(), "elements": vals }))
         }

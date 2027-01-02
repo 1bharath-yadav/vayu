@@ -62,7 +62,7 @@ impl SettingsSubTab {
             Self::Device => &["device", "daemon", "endpoint", "socket", "token", "output", "folder", "storage", "cleanup"],
             Self::Safety => &["safety", "gate", "confirm", "strict", "smart", "speed", "warm", "observe", "fullscreen"],
             Self::Setup => &["setup", "models", "catalog", "install", "runtime", "download", "weights"],
-            Self::Readiness => &["readiness", "permissions", "doctor", "health", "grim", "ydotool", "wtype", "tesseract", "pipewire"],
+            Self::Readiness => &["readiness", "permissions", "doctor", "health", "grim", "ydotool", "wtype", "pipewire"],
             Self::About => &["about", "version", "diagnostics", "export", "config", "autostart", "startup", "systemd"],
         }
     }

@@ -50,6 +50,7 @@ pub struct FilePickerState {
     pub search: TextEdit,
     pub entries: Vec<FileEntry>,
     pub err: String,
+    pub show_hidden: bool,
 }
 
 impl Default for FilePickerState {
@@ -62,6 +63,7 @@ impl Default for FilePickerState {
             search: TextEdit::new(""),
             entries: Vec::new(),
             err: String::new(),
+            show_hidden: false,
         }
     }
 }
