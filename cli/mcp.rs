@@ -217,7 +217,7 @@ fn dispatch_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value> {
                 let vals: Vec<_> = hits
                     .into_iter()
                     .take(limit)
-                    .map(|h| json!({ "provider": h.provider, "label": h.label, "x": h.x, "y": h.y, "norm_x": h.norm_x, "norm_y": h.norm_y }))
+                    .map(|h| json!({ "provider": h.provider, "label": vayu_core::scrub::sanitize_prompt_text(&h.label), "x": h.x, "y": h.y, "norm_x": h.norm_x, "norm_y": h.norm_y }))
                     .collect();
                 return Ok(json!({ "dhash": dhash, "elements": vals }));
             }
@@ -227,7 +227,14 @@ fn dispatch_tool(cfg: &Config, name: &str, args: &Value) -> Result<Value> {
                 .flatten()
                 .map(|(fmt, payload)| vayu_perception::parse_accessibility_payload(&fmt, &payload))
                 .unwrap_or_default();
-            let vals: Vec<_> = els.into_iter().take(limit).collect();
+            let vals: Vec<_> = els
+                .into_iter()
+                .take(limit)
+                .map(|mut e| {
+                    e.label = vayu_core::scrub::sanitize_prompt_text(&e.label);
+                    e
+                })
+                .collect();
             Ok(json!({ "dhash": dhash, "width": frame.width(), "height": frame.height(), "elements": vals }))
         }
         "vayu_act_click_text" => {

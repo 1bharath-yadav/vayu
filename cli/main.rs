@@ -405,13 +405,13 @@ fn run(cli: Cli) -> Result<(serde_json::Value, Vec<String>)> {
                         json!({
                             "id": g.id,
                             "kind": g.kind,
-                            "label": g.label,
+                            "label": vayu_core::scrub::sanitize_prompt_text(&g.label),
                             "cell": g.cell,
                             "x": g.x,
                             "y": g.y,
                             "w": g.w,
                             "h": g.h,
-                            "neighbor": g.neighbor,
+                            "neighbor": vayu_core::scrub::sanitize_prompt_text(&g.neighbor),
                         })
                     })
                     .collect();

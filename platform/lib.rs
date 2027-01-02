@@ -3,6 +3,7 @@
 use std::sync::Mutex;
 use vayu_core::{CaptureTarget, CapturedFrame, MouseButton, Result, VayuError, WindowInfo};
 
+pub mod adb_socket;
 pub mod android;
 pub mod hyprland;
 #[cfg(target_os = "linux")]

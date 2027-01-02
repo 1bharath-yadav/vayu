@@ -262,6 +262,18 @@ impl AndroidBackend {
     /// Shizuku (`rish`), root (`su -c`), or direct `sh -c`.
     pub fn run_android_cmd(shell_cmd: &str) -> Result<Vec<u8>> {
         let mut last_err = String::new();
+        // 0. Fast path: direct ADB server TCP socket (no `adb` subprocess spawn).
+        if let Some(res) = crate::adb_socket::exec_raw("127.0.0.1:5555", shell_cmd) {
+            match res {
+                Ok(out) => return Ok(out),
+                Err(e) => {
+                    let msg = e.to_string();
+                    if !msg.contains("not found") && !msg.contains("no devices") {
+                        last_err = format!("adb-sock: {msg}");
+                    }
+                }
+            }
+        }
         // 1. Prefer Termux self-ADB pinned on 127.0.0.1:5555 (zero extra app; survives Wi-Fi drops).
         if Self::has_tool("adb") {
             match Command::new("adb")
@@ -447,7 +459,21 @@ impl AndroidBackend {
             "vol_up" | "volume_up" => "24",
             "vol_down" | "volume_down" => "25",
             "mute" => "164",
-            "play_pause" | "media_play_pause" => "85",
+            "dpad_center" | "dpad-center" | "select" | "ok" => "23",
+            "play_pause" | "media_play_pause" | "play-pause" => "85",
+            "media_play" | "media-play" | "play" => "126",
+            "media_pause" | "media-pause" | "pause" => "127",
+            "media_next" | "media-next" | "next" => "87",
+            "media_prev" | "media-prev" | "prev" | "previous" => "88",
+            "rewind" => "89",
+            "fast_forward" | "fast-forward" => "90",
+            "channel_up" | "channel-up" => "166",
+            "channel_down" | "channel-down" => "167",
+            "captions" => "175",
+            "guide" => "172",
+            "info" => "165",
+            "sleep" => "223",
+            "wakeup" => "224",
             "copy" => "278",
             "paste" => "279",
             "cut" => "277",
@@ -522,14 +548,31 @@ impl AndroidBackend {
         !text.is_ascii()
     }
 
+    /// Returns true when Android shell output indicates a Binder/clipboard failure.
+    pub fn has_android_shell_error(output: &str) -> bool {
+        let low = output.to_ascii_lowercase();
+        low.contains("failure calling service")
+            || low.contains("no shell command implementation")
+            || low.contains("broken pipe")
+            || low.contains("failed transaction")
+            || low.contains("securityexception")
+    }
+
+    /// Splits an ASCII line into `input text` chunks of at most 12 chars (keeping `%s` intact).
     pub fn build_type_cmds(text: &str) -> Vec<String> {
+        const MAX_CHUNK: usize = 12;
         let mut cmds = Vec::new();
         let lines: Vec<&str> = text.split('\n').collect();
         for (i, line) in lines.iter().enumerate() {
             let clean = line.trim_end_matches('\r');
-            if !clean.is_empty() {
-                let escaped = clean.replace(' ', "%s").replace('\'', "'\\''");
+            let chars: Vec<char> = clean.chars().collect();
+            let mut pos = 0;
+            while pos < chars.len() {
+                let end = (pos + MAX_CHUNK).min(chars.len());
+                let slice: String = chars[pos..end].iter().collect();
+                let escaped = slice.replace(' ', "%s").replace('\'', "'\\''");
                 cmds.push(format!("input text '{escaped}'"));
+                pos = end;
             }
             if i + 1 < lines.len() {
                 cmds.push("input keyevent 66".into());
@@ -559,20 +602,17 @@ impl AndroidBackend {
         Ok(())
     }
 
-    fn paste_unicode_text(text: &str) -> Result<()> {
-        let prev = Command::new("termux-clipboard-get")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .output()
+    fn paste_via_clipboard(text: &str) -> Result<()> {
+        // Prefer `cmd clipboard set-text` over ADB (fast, zero Termux:API hang); fall back to termux-clipboard-set.
+        // Never call `termux-clipboard-get` here — it hangs in the background on Android 10+.
+        let escaped = text.replace('\'', "'\\''");
+        let cmd_ok = Self::run_android_cmd(&format!("cmd clipboard set-text '{escaped}'"))
             .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok());
-        Self::set_termux_clipboard(text)?;
-        Self::run_android_cmd("input keyevent 279")?;
-        if let Some(old) = prev {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            let _ = Self::set_termux_clipboard(&old);
+            .is_some_and(|out| !Self::has_android_shell_error(&String::from_utf8_lossy(&out)));
+        if !cmd_ok {
+            Self::set_termux_clipboard(text)?;
         }
+        Self::run_android_cmd("input keyevent 279")?;
         Ok(())
     }
 
@@ -693,10 +733,22 @@ impl PlatformBackend for AndroidBackend {
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
-        if Self::is_unicode_text(text) {
-            return Self::paste_unicode_text(text);
+        if text.contains('\t') {
+            return Err(VayuError::InvalidArgs(
+                "horizontal tab (\\t) is unsupported by Android input text; use press_key(\"tab\") instead".into(),
+            ));
         }
-        for cmd in Self::build_type_cmds(text) {
+        if Self::is_unicode_text(text) {
+            return Self::paste_via_clipboard(text);
+        }
+        // Prefer clipboard paste for 16+ char single-line ASCII, falling back to paced 12-char chunks.
+        if !text.contains('\n') && text.len() >= 16 && Self::paste_via_clipboard(text).is_ok() {
+            return Ok(());
+        }
+        for (idx, cmd) in Self::build_type_cmds(text).into_iter().enumerate() {
+            if idx > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
             Self::run_android_cmd(&cmd)?;
         }
         Ok(())

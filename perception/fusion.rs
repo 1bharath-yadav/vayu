@@ -91,6 +91,37 @@ pub fn parse_android_uiautomator_xml(xml: &str) -> Vec<UiElement> {
             source: "ax-android".into(),
         });
     }
+    // Recover labels on empty clickable containers from a contained text node or identical-bounds overlay
+    // without altering bounds or emitting duplicate nodes.
+    let texts: Vec<(i32, i32, u32, u32, String)> = out
+        .iter()
+        .filter(|e| !e.label.is_empty())
+        .map(|e| (e.x, e.y, e.w, e.h, e.label.clone()))
+        .collect();
+    for el in &mut out {
+        if !el.label.is_empty() {
+            continue;
+        }
+        let ex2 = el.x + el.w as i32;
+        let ey2 = el.y + el.h as i32;
+        if let Some((_, _, _, _, exact)) = texts
+            .iter()
+            .find(|(tx, ty, tw, th, _)| *tx == el.x && *ty == el.y && *tw == el.w && *th == el.h)
+        {
+            el.label = exact.clone();
+            continue;
+        }
+        let mut contained = texts.iter().filter(|(tx, ty, tw, th, _)| {
+            let tx2 = *tx + *tw as i32;
+            let ty2 = *ty + *th as i32;
+            *tx >= el.x && *ty >= el.y && tx2 <= ex2 && ty2 <= ey2
+        });
+        if let Some((_, _, _, _, only)) = contained.next()
+            && contained.next().is_none()
+        {
+            el.label = only.clone();
+        }
+    }
     out
 }
 
@@ -251,6 +282,19 @@ mod tests {
         assert_eq!(els[1].label, "Settings");
         assert_eq!(els[2].label, "");
         assert_eq!(els[0].source, "ax-android");
+    }
+
+    #[test]
+    fn recovers_wrapped_child_label_on_empty_android_container() {
+        let xml = r#"
+<hierarchy>
+  <node text="" content-desc="" clickable="true" enabled="true" bounds="[0,100][500,200]" />
+  <node text="Wi-Fi" content-desc="" clickable="false" enabled="true" bounds="[40,120][200,180]" />
+</hierarchy>"#;
+        let els = parse_android_uiautomator_xml(xml);
+        assert_eq!(els.len(), 2);
+        assert_eq!(els[0].label, "Wi-Fi");
+        assert_eq!((els[0].x, els[0].y, els[0].w, els[0].h), (0, 100, 500, 100));
     }
 
     #[test]

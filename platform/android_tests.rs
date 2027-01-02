@@ -132,6 +132,22 @@
             AndroidBackend::build_type_cmds("hi there\nworld"),
             vec!["input text 'hi%sthere'", "input keyevent 66", "input text 'world'"]
         );
+        // Long ASCII lines split cleanly into <= 12-char chunks.
+        assert_eq!(
+            AndroidBackend::build_type_cmds("abcdefghijklmnopqr"),
+            vec!["input text 'abcdefghijkl'", "input text 'mnopqr'"]
+        );
+        // Media/TV/DPAD keys mapped cleanly.
+        assert_eq!(AndroidBackend::android_keycode("dpad_center").as_deref(), Some("23"));
+        assert_eq!(AndroidBackend::android_keycode("media_next").as_deref(), Some("87"));
+        assert_eq!(AndroidBackend::android_keycode("channel_up").as_deref(), Some("166"));
+        assert_eq!(AndroidBackend::android_keycode("sleep").as_deref(), Some("223"));
+        // Binder/clipboard errors detected cleanly.
+        assert!(AndroidBackend::has_android_shell_error("cmd: Failure calling service clipboard: Broken pipe (-32)"));
+        assert!(AndroidBackend::has_android_shell_error("No shell command implementation."));
+        assert!(!AndroidBackend::has_android_shell_error("OK"));
+        // Horizontal tab refused upfront.
+        assert!(matches!(AndroidBackend::new().type_text("a\tb"), Err(VayuError::InvalidArgs(_))));
     }
 
     #[test]
