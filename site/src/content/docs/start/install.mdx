@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/1bharath-yadav/vayu/main/ops/instal
 | `--check` | Shows your version and the latest one. Changes nothing. |
 | `--update` | Reinstalls even if you already have the latest version. |
 | `--uninstall` | Removes Vayu. Your settings stay. |
-| `--version 0.5.12` | Installs that release. |
+| `--version 0.5.13` | Installs that release. |
 | `--method tarball` | Downloads the release archive into your home folder (the default). |
 | `--method deb` | Installs the `.deb` package (Debian and Ubuntu, needs `sudo`). |
 | `--method mise` | Installs through `mise`. |
@@ -80,10 +80,10 @@ Package installs do not edit files in your home folder, so add the [Hyprland sho
 
 ### Debian and Ubuntu package
 
-Download `vayu_0.5.12_amd64.deb` (or `arm64`) from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest), then:
+Download `vayu_0.5.13_amd64.deb` (or `arm64`) from the [releases page](https://github.com/1bharath-yadav/vayu/releases/latest), then:
 
 ```bash
-sudo apt install ./vayu_0.5.12_amd64.deb
+sudo apt install ./vayu_0.5.13_amd64.deb
 systemctl --user enable --now vayu.service
 ```
 
@@ -113,7 +113,7 @@ $s = [scriptblock]::Create((irm https://raw.githubusercontent.com/1bharath-yadav
 | `-Check` | Shows your version and the latest one. Changes nothing. |
 | `-Update` | Reinstalls even if you already have the latest version. |
 | `-Uninstall` | Removes Vayu, its `PATH` entry and its sign-in startup. Your settings stay. |
-| `-Version 0.5.12` | Installs that release. |
+| `-Version 0.5.13` | Installs that release. |
 | `-Method zip` or `mise` | Chooses how to install. |
 | `-Prefix <folder>` | Installs somewhere else. |
 | `-Autostart` | Starts the background service now and at every sign-in. |
@@ -155,7 +155,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 On Windows:
 
 ```powershell
-(Get-FileHash .\vayu-0.5.12-x86_64-pc-windows-msvc.zip).Hash
+(Get-FileHash .\vayu-0.5.13-x86_64-pc-windows-msvc.zip).Hash
 ```
 
 Compare the result with the line for that file in `SHA256SUMS.txt`.
