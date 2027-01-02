@@ -1,6 +1,6 @@
 pkgbase = vayu-bin
 	pkgdesc = Cross-platform standalone Rust desktop & mobile automation CLI, daemon, and Rune desktop app & overlay HUD
-	pkgver = 0.5.10
+	pkgver = 0.5.11
 	pkgrel = 1
 	url = https://github.com/1bharath-yadav/vayu
 	install = vayu-bin.install
@@ -31,9 +31,9 @@ pkgbase = vayu-bin
 	conflicts = vayu
 	options = !strip
 	options = !debug
-	source_x86_64 = vayu-0.5.10-x86_64-unknown-linux-gnu.tar.gz::https://github.com/1bharath-yadav/vayu/releases/download/v0.5.10/vayu-0.5.10-x86_64-unknown-linux-gnu.tar.gz
-	b2sums_x86_64 = a587aae74402c26afb62a333daf6eadc37d9ba9dacdbc7a5318878882864dfebd7aea7da900cd664d5894fdefcaad61d64f7902ba3456803e25e49fcf843f721
-	source_aarch64 = vayu-0.5.10-aarch64-unknown-linux-gnu.tar.gz::https://github.com/1bharath-yadav/vayu/releases/download/v0.5.10/vayu-0.5.10-aarch64-unknown-linux-gnu.tar.gz
-	b2sums_aarch64 = 45f030167823a1648c84740a98f99c085864fb63a33a1f89ff6259ffc3d54767aa8e68bc3fa0d5ef42bb074aa760eda30fffcc0ef009116a9876bcb5c432da97
+	source_x86_64 = vayu-0.5.11-x86_64-unknown-linux-gnu.tar.gz::https://github.com/1bharath-yadav/vayu/releases/download/v0.5.11/vayu-0.5.11-x86_64-unknown-linux-gnu.tar.gz
+	b2sums_x86_64 = 7fc5e1ab821e09cadbe6cad5fcfbfb3be2cf92ea10c9b0ce2de6fbb15dfe31f9711c78e5e985558498d98c36dc0a5b3c1948ad4077c8e751b15f6e28757eb910
+	source_aarch64 = vayu-0.5.11-aarch64-unknown-linux-gnu.tar.gz::https://github.com/1bharath-yadav/vayu/releases/download/v0.5.11/vayu-0.5.11-aarch64-unknown-linux-gnu.tar.gz
+	b2sums_aarch64 = 950454a334c6c4af4bee94788f8b682e6d1b8c4b17126f773576ce3750998807ecefce43519c07995d2e707bb0e64f8fdc34e9128e7d7aafa8a0f7268f3d4609
 
 pkgname = vayu-bin
