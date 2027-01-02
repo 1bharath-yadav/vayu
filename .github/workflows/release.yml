@@ -118,6 +118,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: verify-backend
+      - name: Install audio build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
       - name: Syntax, tests, and SKILL.md check
         run: |
           bash -n ops/*.sh mobile/build.sh
@@ -167,7 +171,7 @@ jobs:
   build-linux:
     name: Linux (${{ matrix.arch }})
     needs: [plan, tag]
-    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || (needs.plan.outputs.do_tag == 'false' && needs.tag.result == 'skipped'))
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -255,7 +259,7 @@ jobs:
   build-termux:
     name: Termux bionic (aarch64-linux-android)
     needs: [plan, tag]
-    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || (needs.plan.outputs.do_tag == 'false' && needs.tag.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -298,7 +302,7 @@ jobs:
   build-windows:
     name: Windows (${{ matrix.arch }})
     needs: [plan, tag]
-    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || (needs.plan.outputs.do_tag == 'false' && needs.tag.result == 'skipped'))
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -340,7 +344,7 @@ jobs:
   build-android:
     name: Android APK (Rune, zero-Gradle)
     needs: [plan, tag]
-    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || needs.tag.result == 'skipped')
+    if: always() && needs.plan.result == 'success' && (needs.tag.result == 'success' || (needs.plan.outputs.do_tag == 'false' && needs.tag.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -423,7 +427,7 @@ jobs:
       needs.build-termux.result == 'success' &&
       needs.build-windows.result == 'success' &&
       needs.build-android.result == 'success' &&
-      (needs.tag.result == 'success' || needs.tag.result == 'skipped')
+      (needs.tag.result == 'success' || (needs.plan.outputs.do_tag == 'false' && needs.tag.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
