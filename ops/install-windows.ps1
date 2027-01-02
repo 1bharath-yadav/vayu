@@ -125,7 +125,9 @@ function Invoke-VayuInstall {
     } elseif ($UseMise) {
         if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { throw "mise is not installed; use -Method zip." }
         $spec = if ($Version) { $Ver } else { "latest" }
+        & mise settings set minimum_release_age 0s 2>$null | Out-Null
         $env:MISE_USE_VERSIONS_HOST = "0"
+        $env:MISE_MINIMUM_RELEASE_AGE = "0s"
         & mise use -g "github:$Repo[asset_pattern=vayu-*-$Target.zip,bin=vayu.exe]@$spec"
         if ($LASTEXITCODE -ne 0) { throw "mise could not install Vayu; use -Method zip." }
     } else {

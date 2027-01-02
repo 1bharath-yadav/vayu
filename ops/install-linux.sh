@@ -148,7 +148,8 @@ mise_manages_vayu() {
 
 install_mise() {
   command -v mise >/dev/null 2>&1 || die "mise is not installed (see https://mise.jdx.dev), or use --method tarball"
-  MISE_USE_VERSIONS_HOST=0 mise use -g \
+  mise settings set minimum_release_age 0s >/dev/null 2>&1 || true
+  MISE_USE_VERSIONS_HOST=0 MISE_MINIMUM_RELEASE_AGE=0s mise use -g \
     "github:${REPO}[asset_pattern=vayu-*-${TARGET}.tar.gz,bin=vayu]@${REQ_VER:-latest}"
 }
 
