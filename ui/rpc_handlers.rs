@@ -81,6 +81,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let _ = ev_tx.send(UiEvent::LiveConfig {
                     live: r.get("live").cloned().unwrap_or(json!({})),
                     keys: r.get("keys").cloned().unwrap_or(json!({})),
+                    base_urls: r.get("base_urls").cloned().unwrap_or(json!({})),
                     running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
                     camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                     feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
@@ -216,7 +217,8 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                 let notes = r.get("notes").and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
                     .unwrap_or_default();
-                let _ = ev_tx.send(UiEvent::SessionHistory { session_id: id, title, pinned, summary, notes, turns });
+                let turn_meta = parse_turn_meta(&r);
+                let _ = ev_tx.send(UiEvent::SessionHistory { session_id: id, title, pinned, summary, notes, turns, turn_meta });
             }
         }
         RpcCmd::DeleteSession(id) => {
@@ -258,7 +260,8 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                                 Some((arr.first()?.as_str()?.to_string(), arr.get(1)?.as_str().unwrap_or("").to_string()))
                             }).collect()
                         }).unwrap_or_default();
-                        let _ = ev_tx.send(UiEvent::SessionHistory { session_id: sid, title, pinned, summary: sum, notes, turns });
+                        let turn_meta = parse_turn_meta(&rec);
+                        let _ = ev_tx.send(UiEvent::SessionHistory { session_id: sid, title, pinned, summary: sum, notes, turns, turn_meta });
                     }
                     let _ = ev_tx.send(UiEvent::Toast("Memory updated".into()));
                 }
@@ -281,6 +284,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let _ = ev_tx.send(UiEvent::LiveConfig {
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        base_urls: r.get("base_urls").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
                         camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
@@ -298,6 +302,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let _ = ev_tx.send(UiEvent::LiveConfig {
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        base_urls: r.get("base_urls").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
                         camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
@@ -318,6 +323,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let _ = ev_tx.send(UiEvent::LiveConfig {
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        base_urls: r.get("base_urls").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
                         camera_on: r.get("camera_on").and_then(Value::as_bool).unwrap_or(false),
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
@@ -373,6 +379,7 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
                     let _ = ev_tx.send(UiEvent::LiveConfig {
                         live: r.get("live").cloned().unwrap_or(json!({})),
                         keys: r.get("keys").cloned().unwrap_or(json!({})),
+                        base_urls: r.get("base_urls").cloned().unwrap_or(json!({})),
                         running: r.get("running").and_then(Value::as_bool).unwrap_or(false),
                         camera_on: on,
                         feature_live_ws: r.get("feature_live_ws").and_then(Value::as_bool).unwrap_or(false),
@@ -923,3 +930,12 @@ pub(super) fn handle_cmd(ep: &str, tok: &str, cmd: RpcCmd, ev_tx: &Sender<UiEven
     }
 }
 
+
+/// Per-turn provider/model labels; empty for daemons or sessions that predate them.
+fn parse_turn_meta(record: &Value) -> Vec<String> {
+    record
+        .get("turn_meta")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|v| v.as_str().unwrap_or_default().to_string()).collect())
+        .unwrap_or_default()
+}

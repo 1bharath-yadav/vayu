@@ -158,12 +158,14 @@ pub struct DesktopState {
     pub swarm_edits: BTreeMap<String, TextEdit>,
     pub live_config: Value,
     pub live_keys: Value,
+    pub live_base_urls: Value,
     pub live_running: bool,
     pub live_camera_on: bool,
     pub live_feature_ws: bool,
     pub live_edits: BTreeMap<String, TextEdit>,
     pub live_edits_dirty: bool,
     pub live_key_in: BTreeMap<String, TextEdit>,
+    pub live_base_url_in: BTreeMap<String, TextEdit>,
     pub autosave_at: BTreeMap<&'static str, f64>,
     pub cfg_endpoint: TextEdit,
     pub cfg_token: TextEdit,
@@ -335,12 +337,14 @@ impl DesktopState {
                 "duplex_mode": "half_duplex"
             }),
             live_keys: json!({}),
+            live_base_urls: json!({}),
             live_running: false,
             live_camera_on: false,
             live_feature_ws: false,
             live_edits: BTreeMap::new(),
             live_edits_dirty: false,
             live_key_in: BTreeMap::new(),
+            live_base_url_in: BTreeMap::new(),
             autosave_at: BTreeMap::new(),
             cfg_endpoint: TextEdit::new(&ep),
             cfg_token: TextEdit::new(&tok).secure(),
@@ -394,14 +398,39 @@ impl DesktopState {
         }
     }
 
+    /// Active live label shown beside Copy/Quote on live assistant replies.
+    pub fn current_live_meta(&self) -> String {
+        let provider = self
+            .live_config
+            .get("provider")
+            .and_then(Value::as_str)
+            .unwrap_or("gemini");
+        if provider == "agent" {
+            let ag = self
+                .live_config
+                .get("agent")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("codex");
+            ag.to_string()
+        } else {
+            self.live_config
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("gemini-4-live")
+                .to_string()
+        }
+    }
+
     /// Upsert a streaming or finalized live transcript bubble keyed by `(turn_id, from_user)`.
     pub fn apply_live_transcript(&mut self, turn_id: u64, role: &str, text: &str, is_final: bool) {
         let from_user = role.eq_ignore_ascii_case("user");
         let meta = if from_user {
             if is_final { "live" } else { "live…" }.to_string()
         } else {
-            let model = self.live_config.get("model").and_then(Value::as_str).unwrap_or("gemini-4-live");
-            if is_final { model.to_string() } else { format!("{model}…") }
+            let model = self.current_live_meta();
+            if is_final { model } else { format!("{model}…") }
         };
         if let Some(existing) = self
             .messages
@@ -587,5 +616,22 @@ mod tests {
         assert_eq!(st.messages[1].turn_id, 7);
         assert_eq!(st.messages[2].text, "Stop");
         assert_eq!(st.messages[2].turn_id, 8);
+    }
+
+    #[test]
+    fn live_transcript_meta_uses_active_agent_when_provider_is_agent() {
+        let (rpc, tx, rx) = crate::rpc::spawn_rpc();
+        let mut st = DesktopState::new_with_tx(rpc, rx, tx);
+        st.live_config = json!({
+            "provider": "agent",
+            "agent": "agy",
+            "model": "gemini-4-live"
+        });
+        st.apply_live_transcript(1, "model", "Done.", true);
+        assert_eq!(st.messages[0].meta, "agy");
+
+        st.live_config["provider"] = json!("gemini");
+        st.apply_live_transcript(2, "model", "Hello", false);
+        assert_eq!(st.messages[1].meta, "gemini-4-live…");
     }
 }

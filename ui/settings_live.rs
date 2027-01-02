@@ -53,6 +53,12 @@ const API_KEYS: &[(&str, &str, &str)] = &[
     ("OPENAI_API_KEY", "OpenAI Realtime", "Used by gpt-realtime-2.1 & gpt-realtime-2.1-mini"),
     ("SARVAM_API_KEY", "Sarvam Voice (STT/TTS)", "Used when Sarvam is selected in Voice"),
 ];
+const BASE_URLS: &[(&str, &str, &str, &str)] = &[
+    ("GEMINI_BASE_URL", "Gemini Live base URL", "Optional wss:// proxy or custom Bidi endpoint", "wss://generativelanguage.googleapis.com"),
+    ("OPENAI_BASE_URL", "OpenAI Realtime base URL", "Optional wss:// endpoint override", "wss://api.openai.com/v1/realtime"),
+    ("OLLAMA_HOST", "Ollama base URL", "Local or LAN Ollama server URL", "http://127.0.0.1:11434"),
+    ("SARVAM_BASE_URL", "Sarvam base URL", "Optional https:// endpoint override", "https://api.sarvam.ai"),
+];
 
 fn live_str(s: &DesktopState, key: &str, default: &str) -> String {
     s.live_config.get(key).and_then(Value::as_str).unwrap_or(default).to_string()
@@ -269,6 +275,57 @@ pub fn render_api_keys_pane(s: &DesktopState) -> El {
         );
     }
 
+    let mut url_rows = Vec::new();
+    for &(name, title, desc, placeholder) in BASE_URLS {
+        let info = s.live_base_urls.get(name);
+        let status = info.and_then(|v| v.get("status")).and_then(Value::as_str).unwrap_or("unset");
+        let armed = s.confirm_state.is_armed(&format!("clr-url-{name}"), s.now);
+        let n_edit = name.to_string();
+        let n_save = name.to_string();
+        let n_clear = name.to_string();
+        let n_arm = format!("clr-url-{name}");
+        let tmp = TextEdit::new("");
+        let ed_ref = s.live_base_url_in.get(name).unwrap_or(&tmp);
+        let input = input_box(ed_ref, format!("lv-url-{name}"), title, placeholder)
+            .on_edit(move |st: &mut DesktopState| {
+                st.live_base_url_in.entry(n_edit.clone()).or_insert_with(|| TextEdit::new(""))
+            });
+        url_rows.push(
+            col().w_full().py(12.0).gap(8.0)
+                .child(
+                    row().w_full().center_y().gap(10.0)
+                        .child(
+                            col().grow(1.0).min_w(0.0).gap(2.0)
+                                .child(crate::theme::lbl_b(format!("{title} ({name})"), 13.2, text_col()))
+                                .child(crate::theme::lbl(desc, 11.4, muted())),
+                        )
+                        .child(key_badge(status)),
+                )
+                .child(
+                    row().w_full().center_y().gap(8.0)
+                        .child(input.grow(1.0))
+                        .child(secondary_pill(format!("lv-usave-{name}"), "Save", accent()).on_press(
+                            move |st: &mut DesktopState| {
+                                let val = st.live_base_url_in.get(&n_save).map(|e| e.text.trim().to_string()).unwrap_or_default();
+                                if val.is_empty() {
+                                    st.show_toast(format!("Enter a URL for {n_save} or use Clear"));
+                                    return;
+                                }
+                                st.send_rpc(RpcCmd::SetApiKey { name: n_save.clone(), value: val });
+                            },
+                        ))
+                        .child(confirm_pill(format!("lv-uclr-{name}"), "Clear", "Confirm?", armed).on_press(
+                            move |st: &mut DesktopState, tx: &mut rune::Tx| {
+                                if st.confirm_state.press(&n_arm, st.now, tx) {
+                                    st.send_rpc(RpcCmd::SetApiKey { name: n_clear.clone(), value: String::new() });
+                                    st.live_base_url_in.insert(n_clear.clone(), TextEdit::new(""));
+                                }
+                            },
+                        )),
+                ),
+        );
+    }
+
     col()
         .w_full()
         .gap(18.0)
@@ -276,10 +333,12 @@ pub fn render_api_keys_pane(s: &DesktopState) -> El {
             "Keys",
             None,
             vec![secondary_pill("keys-refresh", "Refresh", text_col()).on_press(|st: &mut DesktopState| {
+                st.live_base_url_in.clear();
                 st.send_rpc(RpcCmd::GetLiveConfig);
             })],
         ))
         .child(col().w_full().child(group_heading("Secrets")).child(settings_group(rows)))
+        .child(col().w_full().child(group_heading("Base URLs (optional)")).child(settings_group(url_rows)))
 }
 
 pub fn render_live(s: &DesktopState) -> El {

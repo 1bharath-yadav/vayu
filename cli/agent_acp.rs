@@ -136,6 +136,10 @@ pub fn parse_acp_update(obj: &Value) -> Option<AgentEvent> {
 }
 
 impl WarmAcpSession {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn spawn_and_init(agent: &str, bin: &Path, cwd: &Path) -> Result<Self> {
         let mut cmd = Command::new(bin);
         cmd.arg("acp")

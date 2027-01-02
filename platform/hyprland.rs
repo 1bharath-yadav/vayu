@@ -106,7 +106,9 @@ fn lua_quote(s: &str) -> String {
 fn dispatch_dual(lua_cmd: &str, legacy_cmd: &str) -> Result<()> {
     match dispatch(lua_cmd) {
         Ok(()) => Ok(()),
-        Err(lua_err) => dispatch(legacy_cmd).map_err(|_| lua_err),
+        Err(lua_err) => dispatch(legacy_cmd).map_err(|legacy_err| {
+            VayuError::Runtime(format!("hyprland dispatch failed; lua: {lua_err}; legacy: {legacy_err}"))
+        }),
     }
 }
 

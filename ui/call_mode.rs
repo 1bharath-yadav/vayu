@@ -81,13 +81,27 @@ fn live_energy(levels: &[f32]) -> f32 {
 }
 
 fn live_model_options(s: &DesktopState) -> (String, Vec<SelectOption>) {
-    let cur = s.live_config.get("model").and_then(Value::as_str).unwrap_or("gemini-4-live").trim().to_string();
+    let prov = s.live_config.get("provider").and_then(Value::as_str).unwrap_or("gemini");
+    let model = s.live_config.get("model").and_then(Value::as_str).unwrap_or("gemini-4-live").trim().to_string();
+    let ag = s.live_config.get("agent").and_then(Value::as_str).unwrap_or("codex").trim().to_string();
+    let cur = if prov == "agent" {
+        format!("agent:{ag}")
+    } else {
+        model.clone()
+    };
     let mut opts: Vec<SelectOption> = LIVE_MODEL_PRESETS
         .iter()
         .map(|&(id, short, desc)| SelectOption::new(id, short, desc))
         .collect();
-    if !cur.is_empty() && !opts.iter().any(|o| o.value == cur) {
-        opts.insert(0, SelectOption::new(cur.clone(), short_live_model(&cur), "Configured Live model"));
+    if !model.is_empty() && !LIVE_MODEL_PRESETS.iter().any(|&(id, _, _)| id == model) {
+        opts.insert(0, SelectOption::new(model.clone(), short_live_model(&model), "Configured Live model"));
+    }
+    for &agent_id in crate::state::AGENTS {
+        opts.push(SelectOption::new(
+            format!("agent:{agent_id}"),
+            format!("agent: {agent_id}"),
+            format!("Live Agent · {agent_id} over Voice STT/TTS"),
+        ));
     }
     (cur, opts)
 }

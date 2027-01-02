@@ -36,9 +36,111 @@ struct WarmEntry {
 struct PoolState {
     clients: HashMap<(String, String), WarmEntry>,
     pinned: HashSet<String>,
+    /// Keys owned by a running spawn or turn; background pre-warm skips them.
+    in_flight: HashSet<(String, String)>,
+    /// Process groups of clients checked out for a turn, so shutdown can reach them.
+    busy_pids: HashSet<u32>,
+    shutting_down: bool,
+}
+
+/// Ownership of an `in_flight` key; released on every exit path, including unwind.
+struct InFlightGuard((String, String));
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut state) = pool().lock() {
+            state.in_flight.remove(&self.0);
+        }
+    }
+}
+
+/// Claim `key` for a background spawn. `None` when already warm, in flight, or shutting down.
+fn claim_spawn(key: &(String, String)) -> Option<InFlightGuard> {
+    let mut state = pool().lock().ok()?;
+    if state.shutting_down || state.clients.contains_key(key) || !state.in_flight.insert(key.clone()) {
+        return None;
+    }
+    Some(InFlightGuard(key.clone()))
+}
+
+/// Registration of a checked-out client's process group. `None` once shutdown started.
+struct BusyPid(u32);
+
+impl BusyPid {
+    fn register(pid: u32) -> Option<Self> {
+        let mut state = pool().lock().ok()?;
+        if state.shutting_down {
+            return None;
+        }
+        state.busy_pids.insert(pid);
+        Some(Self(pid))
+    }
+}
+
+impl Drop for BusyPid {
+    fn drop(&mut self) {
+        if let Ok(mut state) = pool().lock() {
+            state.busy_pids.remove(&self.0);
+        }
+    }
+}
+
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        if let Ok(pid) = i32::try_from(pid)
+            && pid > 1
+        {
+            // SIGKILL to the process group, matching `kill_child_group` on drop.
+            unsafe {
+                kill(-pid, 9);
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+fn is_shutting_down() -> bool {
+    pool().lock().is_ok_and(|s| s.shutting_down)
+}
+
+fn shutdown_error() -> vayu_core::VayuError {
+    vayu_core::VayuError::Runtime("daemon shutting down".into())
+}
+
+/// Terminate every warm agent, idle or mid-turn, and refuse new ones. Waits at most `wait`.
+pub fn shutdown_all(wait: Duration) -> usize {
+    let (clients, busy) = {
+        let mut state = pool().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.shutting_down = true;
+        // Killed under the lock: an owner cannot reap (and free the PID) before `BusyPid` drops.
+        state.busy_pids.iter().copied().for_each(kill_group);
+        (std::mem::take(&mut state.clients), state.busy_pids.len())
+    };
+    let count = clients.len() + busy;
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(clients);
+        let _ = done_tx.send(());
+    });
+    if done_rx.recv_timeout(wait).is_err() {
+        tracing::warn!("warm agent teardown exceeded the shutdown budget");
+    }
+    count
 }
 
 impl WarmClient {
+    fn pid(&self) -> u32 {
+        match self {
+            WarmClient::Acp(s) => s.pid(),
+            WarmClient::Codex(s) => s.pid(),
+        }
+    }
+
     fn is_alive(&mut self) -> bool {
         match self {
             WarmClient::Acp(s) => s.is_alive(),
@@ -194,21 +296,36 @@ pub fn try_run_warm_turn_tagged(
 
     evict_idle();
     // Take ownership out of the map so concurrent turns on different agents never block each other.
-    let mut client = {
+    // Spawning happens outside the lock: a cold start takes seconds.
+    let (cached, _claim) = {
         let mut state = pool().lock().ok()?;
-        match state.clients.remove(&key) {
-            Some(mut entry) => {
-                if entry.client.is_alive() { entry.client } else { spawn_client(cfg, agent, &work_dir)? }
-            }
-            None => spawn_client(cfg, agent, &work_dir)?,
+        if state.shutting_down {
+            return Some(Err(shutdown_error()));
         }
+        let cached = state.clients.remove(&key);
+        let claim = state.in_flight.insert(key.clone()).then(|| InFlightGuard(key.clone()));
+        (cached, claim)
+    };
+    let mut client = match cached {
+        Some(mut entry) => {
+            if entry.client.is_alive() { entry.client } else { spawn_client(cfg, agent, &work_dir)? }
+        }
+        None => spawn_client(cfg, agent, &work_dir)?,
+    };
+    let Some(_busy) = BusyPid::register(client.pid()) else {
+        return Some(Err(shutdown_error()));
     };
 
     let res = client.run_turn(prompt, timeout, cancel, on_event, on_approval);
+    // A turn killed by shutdown must not fall back to a new cold subprocess.
+    if !matches!(&res, Ok(reply) if !reply.is_empty()) && is_shutting_down() {
+        return Some(Err(shutdown_error()));
+    }
     match res {
         Ok(reply) if !reply.is_empty() => {
             if client.is_alive()
                 && let Ok(mut state) = pool().lock()
+                && !state.shutting_down
             {
                 state.clients.insert(key, WarmEntry { client, last_used: Instant::now() });
             }
@@ -223,6 +340,7 @@ pub fn try_run_warm_turn_tagged(
             if msg.contains("aborted by user") {
                 if client.is_alive()
                     && let Ok(mut state) = pool().lock()
+                    && !state.shutting_down
                 {
                     state.clients.insert(key, WarmEntry { client, last_used: Instant::now() });
                 }
@@ -236,14 +354,15 @@ pub fn try_run_warm_turn_tagged(
 
 fn spawn_warm_bg(cfg: Config, agent: String, pool_tag: Option<String>, cwd: PathBuf, label: &'static str) {
     let key = pool_key(&agent, pool_tag.as_deref(), &cwd);
-    let already = pool().lock().ok().is_some_and(|s| s.clients.contains_key(&key));
-    if already {
+    let Some(claim) = claim_spawn(&key) else {
         return;
-    }
+    };
     std::thread::spawn(move || {
+        let _claim = claim;
         let t0 = Instant::now();
         if let Some(client) = spawn_client(&cfg, &agent, &cwd)
             && let Ok(mut state) = pool().lock()
+            && !state.shutting_down
         {
             tracing::info!(
                 agent = %agent,
@@ -303,6 +422,33 @@ pub fn prewarm_live_agent(cfg: Config, agent: String, pool_tag: Option<String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_spawn_claims_for_one_key_admit_exactly_one() {
+        let key = ("test#claim".to_string(), "/nonexistent".to_string());
+        let barrier = std::sync::Barrier::new(8);
+        let held: Vec<Option<InFlightGuard>> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        claim_spawn(&key)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().expect("claim thread")).collect()
+        });
+        assert_eq!(held.iter().filter(|g| g.is_some()).count(), 1);
+        assert!(claim_spawn(&key).is_none());
+        drop(held);
+        // Released on drop, including unwind out of a failed spawn.
+        let unwound = std::panic::catch_unwind(|| {
+            let _claim = claim_spawn(&key).expect("released after drop");
+            panic!("simulated spawn failure");
+        });
+        assert!(unwound.is_err());
+        assert!(claim_spawn(&key).is_some());
+    }
 
     #[test]
     fn pins_selected_chat_and_live_agents_and_enforces_10m_cooldown() {

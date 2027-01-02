@@ -243,7 +243,50 @@ pub const ALLOWED_API_KEYS: &[&str] = &[
     "SARVAM_API_KEY",
 ];
 
+pub const ALLOWED_BASE_URLS: &[&str] = &[
+    "GEMINI_BASE_URL",
+    "OPENAI_BASE_URL",
+    "OLLAMA_HOST",
+    "SARVAM_BASE_URL",
+];
+
+pub fn validate_base_url(name: &str, raw: &str) -> Result<()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(VayuError::InvalidArgs(format!("{name} cannot contain whitespace or control chars")));
+    }
+    let valid_scheme = match name {
+        "GEMINI_BASE_URL" | "OPENAI_BASE_URL" => {
+            trimmed.starts_with("wss://") || trimmed.starts_with("ws://")
+        }
+        "SARVAM_BASE_URL" => trimmed.starts_with("https://") || trimmed.starts_with("http://"),
+        "OLLAMA_HOST" => {
+            trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || trimmed.contains(':')
+        }
+        _ => false,
+    };
+    if !valid_scheme {
+        let hint = match name {
+            "GEMINI_BASE_URL" | "OPENAI_BASE_URL" => "use ws:// or wss://",
+            "OLLAMA_HOST" => "use http://host:port or host:port",
+            _ => "use http:// or https://",
+        };
+        return Err(VayuError::InvalidArgs(format!("invalid {name} '{trimmed}' ({hint})")));
+    }
+    Ok(())
+}
+
 pub fn live_config_snapshot_json(state: &DaemonState) -> Value {
+    let base_url_entry = |name: &str| {
+        let status = vayu_core::config::api_key_status(name);
+        let value = vayu_core::config::resolve_env_value(&[name]).unwrap_or_default();
+        json!({ "status": status, "value": value })
+    };
     json!({
         "live": state.cfg.live,
         "feature_live_ws": true,
@@ -255,6 +298,12 @@ pub fn live_config_snapshot_json(state: &DaemonState) -> Value {
             "VAYU_LIVE_API_KEY": vayu_core::config::api_key_status("VAYU_LIVE_API_KEY"),
             "OPENAI_API_KEY": vayu_core::config::api_key_status("OPENAI_API_KEY"),
             "SARVAM_API_KEY": vayu_core::config::api_key_status("SARVAM_API_KEY"),
+        },
+        "base_urls": {
+            "GEMINI_BASE_URL": base_url_entry("GEMINI_BASE_URL"),
+            "OPENAI_BASE_URL": base_url_entry("OPENAI_BASE_URL"),
+            "OLLAMA_HOST": base_url_entry("OLLAMA_HOST"),
+            "SARVAM_BASE_URL": base_url_entry("SARVAM_BASE_URL"),
         },
     })
 }

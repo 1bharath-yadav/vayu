@@ -790,12 +790,19 @@ impl SessionWorker {
             if let Some(tts) = self.speech.tts.clone() {
                 let gen_ref = self.turn_gen.clone();
                 let ev_tx = self.ev_tx.clone();
-                for chunk in split_tts_sentences(&reply.content, 6) {
+                let synth = |chunk: String| {
+                    let tts_fn = tts.clone();
+                    tokio::task::spawn_blocking(move || tts_fn(&chunk))
+                };
+                // Synthesize one sentence ahead; emit strictly in order.
+                let mut chunks = split_tts_sentences(&reply.content, 6).into_iter();
+                let mut next = chunks.next().map(&synth);
+                while let Some(job) = next.take() {
                     if gen_ref.load(Ordering::Acquire) != my_gen {
                         break;
                     }
-                    let tts_fn = tts.clone();
-                    if let Ok(Ok(pcm24k)) = tokio::task::spawn_blocking(move || tts_fn(&chunk)).await
+                    next = chunks.next().map(&synth);
+                    if let Ok(Ok(pcm24k)) = job.await
                         && !pcm24k.is_empty()
                         && gen_ref.load(Ordering::Acquire) == my_gen
                     {

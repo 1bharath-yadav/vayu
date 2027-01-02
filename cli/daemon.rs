@@ -29,6 +29,8 @@ pub struct DaemonState {
     pub session_title: String,
     pub project_id: String,
     pub history: Vec<(String, String)>,
+    /// Parallel to `history`: who answered each turn.
+    pub turn_meta: Vec<String>,
     pub persist_session: bool,
     pub ducked: bool,
     pub aborted: bool,
@@ -70,6 +72,7 @@ impl DaemonState {
             session_title: "New chat".into(),
             project_id: String::new(),
             history: Vec::new(),
+            turn_meta: Vec::new(),
             persist_session: false,
             ducked: false,
             aborted: false,
@@ -160,17 +163,21 @@ impl DaemonState {
             self.project_id = pid.to_string();
         }
         if let Some(arr) = val.get("history").and_then(Value::as_array) {
-            self.history = arr
+            let meta = val.get("turn_meta").and_then(Value::as_array);
+            (self.history, self.turn_meta) = arr
                 .iter()
-                .filter_map(|e| {
+                .enumerate()
+                .filter_map(|(i, e)| {
                     let u = e.get(0)?.as_str()?;
                     let a = e.get(1)?.as_str()?;
-                    Some((u.to_string(), a.to_string()))
+                    let by = meta.and_then(|m| m.get(i)).and_then(Value::as_str).unwrap_or_default();
+                    Some(((u.to_string(), a.to_string()), by.to_string()))
                 })
-                .collect();
+                .unzip();
             if self.history.len() > MAX_SESSION_TURNS {
                 let drop_n = self.history.len() - MAX_SESSION_TURNS;
                 self.history.drain(..drop_n);
+                self.turn_meta.drain(..drop_n);
             }
         }
     }
@@ -189,6 +196,7 @@ impl DaemonState {
             "title": self.session_title,
             "project_id": self.project_id,
             "history": self.history,
+            "turn_meta": self.turn_meta,
         });
         if let Ok(bytes) = serde_json::to_vec(&payload)
             && std::fs::write(&tmp, bytes).is_ok()
@@ -206,6 +214,7 @@ impl DaemonState {
                 notes: prev.as_ref().map(|p| p.notes.clone()).unwrap_or_default(),
                 updated_at: crate::sessions::now_ms(),
                 history: self.history.clone(),
+                turn_meta: self.turn_meta.clone(),
             });
         }
     }
@@ -224,6 +233,7 @@ impl DaemonState {
             self.project_id = pid.trim().to_string();
         }
         self.history.clear();
+        self.turn_meta.clear();
         self.swarm_links.clear();
         self.last_text = "New session".into();
         self.hub_seq += 1;
@@ -233,6 +243,11 @@ impl DaemonState {
     }
 
     pub fn record_turn(&mut self, user: &str, reply: &str) {
+        self.record_turn_by(user, reply, "");
+    }
+
+    /// `record_turn` that also remembers which provider/model/agent produced `reply`.
+    pub fn record_turn_by(&mut self, user: &str, reply: &str, by: &str) {
         let clip = |s: &str| -> String {
             let trimmed = s.trim();
             if trimmed.chars().count() <= MAX_TURN_CHARS {
@@ -245,10 +260,13 @@ impl DaemonState {
         if self.history.is_empty() || self.session_title == "New chat" {
             self.session_title = crate::sessions::title_from_prompt(user);
         }
+        self.turn_meta.resize(self.history.len(), String::new());
         self.history.push((clip(user), clip(reply)));
+        self.turn_meta.push(by.to_string());
         if self.history.len() > MAX_SESSION_TURNS {
             let drop_n = self.history.len() - MAX_SESSION_TURNS;
             self.history.drain(..drop_n);
+            self.turn_meta.drain(..drop_n);
         }
         self.save_session();
     }

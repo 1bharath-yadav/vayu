@@ -188,6 +188,18 @@
     }
 
     #[test]
+    fn turn_meta_stays_aligned_with_history() {
+        let mut st = DaemonState::new(Config::default());
+        st.history.push(("legacy q".into(), "legacy a".into()));
+        st.record_turn_by("q", "a", "gemini/live");
+        assert_eq!(st.turn_meta, vec!["".to_string(), "gemini/live".to_string()]);
+        for i in 0..40 {
+            st.record_turn_by(&format!("q{i}"), "a", "agy");
+        }
+        assert_eq!(st.turn_meta.len(), st.history.len());
+    }
+
+    #[test]
     fn get_history_returns_saved_turns() {
         let mut st = paired_state(Config::default());
         st.record_turn("ping?", "pong!");
@@ -495,4 +507,12 @@
             false,
         );
         assert!(!bad_key.ok);
+
+        assert!(validate_base_url("GEMINI_BASE_URL", "wss://proxy.example.com/ws").is_ok());
+        assert!(validate_base_url("OPENAI_BASE_URL", "ws://127.0.0.1:8080/v1/realtime").is_ok());
+        assert!(validate_base_url("OLLAMA_HOST", "127.0.0.1:11434").is_ok());
+        assert!(validate_base_url("SARVAM_BASE_URL", "https://sarvam.internal").is_ok());
+        assert!(validate_base_url("GEMINI_BASE_URL", "https://not-ws.example.com").is_err());
+        assert!(validate_base_url("SARVAM_BASE_URL", "ftp://bad").is_err());
+        assert!(validate_base_url("OPENAI_BASE_URL", "wss://bad url").is_err());
     }

@@ -57,7 +57,7 @@ fn session_row(s: &DesktopState, sess: &SessionItem) -> El {
     let arm_key = format!("sess-del-{}", sess.id);
     let armed = s.confirm_state.is_armed(&arm_key, s.now);
     let active = sid == s.active_session_id && s.active_tab == ActiveTab::Chat;
-    let max_chars = if armed { 11 } else if sess.has_memory { 18 } else { 20 };
+    let max_chars = if armed { 14 } else if sess.has_memory { 22 } else { 24 };
     let short = if sess.title.chars().count() > max_chars {
         let cut: String = sess.title.chars().take(max_chars.saturating_sub(1)).collect();
         format!("{}…", cut.trim_end())

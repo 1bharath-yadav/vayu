@@ -105,8 +105,9 @@ pub fn decode_wav_to_pcm24k(wav: &[u8]) -> Result<Vec<u8>> {
     Ok(f32_to_pcm16_le(&resampled))
 }
 
-/// Compact (~120-token) live system prompt for local Ollama VLMs so prompt + 13 tools + 1024px
-/// frame stay around ~2.3k tokens inside Ollama's 4096 default context window.
+/// Compact live system prompt (<150 tokens before the window list) for local Ollama VLMs so
+/// prompt + compact tools + 1024px frame fit Ollama's 4096 default context window.
+/// Cites only tools from `live_tools_compact_for_platform`.
 pub fn build_compact_ollama_prompt(
     platform: &str,
     windows: &[vayu_core::WindowInfo],
@@ -114,10 +115,11 @@ pub fn build_compact_ollama_prompt(
 ) -> String {
     let win_list: Vec<String> = windows
         .iter()
-        .take(5)
+        .take(3)
         .map(|w| {
-            let title: String = w.title.chars().take(40).collect();
-            format!("{} ({title})", w.app)
+            let title: String = w.title.chars().take(24).collect();
+            let mark = if w.focused { "*" } else { "" };
+            format!("{mark}{} ({title})", w.app)
         })
         .collect();
     let open = if win_list.is_empty() {
@@ -125,12 +127,17 @@ pub fn build_compact_ollama_prompt(
     } else {
         win_list.join("; ")
     };
+    let extra = match crate::live_context_store::normalize_platform(platform) {
+        "linux" => ", focus_window, switch_workspace",
+        "windows" => ", focus_window",
+        _ => "",
+    };
     format!(
-        "You are Vayu, a concise live voice and vision assistant on {platform} ({}x{}). \
-         Frames carry [0..1000] border rulers (x: left->right, y: top->bottom). \
-         Reply in one short spoken sentence. Call matching tools immediately when asked. \
-         Confirm before payments, deleting files, sending messages, or system changes. \
-         Open windows: {open}.",
+        "You are Vayu, live voice assistant on {platform} ({}x{}). Reply in 1-2 short plain sentences. \
+         Prefer one call: press_key (shortcut), open_app{extra}; else click_text; click (x,y in 0..1000) only for unlabeled targets. \
+         Slow work: say \"Starting that now.\" and call delegate_task; never wait inline. \
+         Say done only after a screenshot confirms. Check the focused window before closing. \
+         Confirm before payments, deletes, sends, power or system changes. Open (*=focused): {open}.",
         size.0, size.1
     )
 }
@@ -138,7 +145,8 @@ pub fn build_compact_ollama_prompt(
 /// Build STT/TTS hooks honoring `[voice]`/`[tts]` config (`sherpa-onnx` default for non-audio VLMs
 /// such as `qwen3-vl:4b-instruct`, or `ollama` / `sarvam` when explicitly selected).
 pub fn build_ollama_speech_hooks(cfg: &Config, platform: &str) -> OllamaSpeechHooks {
-    let ollama_url = vayu_live::ollama::resolve_ollama_url("");
+    let ollama_explicit = vayu_core::config::resolve_ollama_base_url().unwrap_or_default();
+    let ollama_url = vayu_live::ollama::resolve_ollama_url(&ollama_explicit);
     let stt_provider = cfg.voice.stt_provider.trim().to_ascii_lowercase();
     let vad_mode = cfg.voice.vad.trim().to_ascii_lowercase();
     let use_silero_vad = !matches!(vad_mode.as_str(), "off" | "energy" | "none");

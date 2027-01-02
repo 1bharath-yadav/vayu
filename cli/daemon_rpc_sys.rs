@@ -378,12 +378,15 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
         }
         "set_api_key" => {
             let name = req.params.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            if !ALLOWED_API_KEYS.contains(&name) {
+            let is_base_url = ALLOWED_BASE_URLS.contains(&name);
+            if !ALLOWED_API_KEYS.contains(&name) && !is_base_url {
+                let mut allowed = ALLOWED_API_KEYS.to_vec();
+                allowed.extend_from_slice(ALLOWED_BASE_URLS);
                 return Some(RpcResponse::err(
                     &req.id,
                     "invalid_args",
-                    format!("unsupported API key '{name}'"),
-                    Some(format!("Allowed: {}", ALLOWED_API_KEYS.join(", "))),
+                    format!("unsupported API key or base URL '{name}'"),
+                    Some(format!("Allowed: {}", allowed.join(", "))),
                 ));
             }
             let clear = req.params.get("clear").and_then(Value::as_bool).unwrap_or(false);
@@ -392,6 +395,12 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             } else {
                 req.params.get("value").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
             };
+            if is_base_url
+                && let Some(v) = value
+                && let Err(e) = validate_base_url(name, v)
+            {
+                return Some(RpcResponse::err(&req.id, e.code(), e.to_string(), None));
+            }
             let path = vayu_core::config::env_file_path();
             if let Err(e) = vayu_core::config::set_env_file_key_at(&path, name, value) {
                 return Some(RpcResponse::err(&req.id, "io_error", format!("failed to save env file: {e}"), None));

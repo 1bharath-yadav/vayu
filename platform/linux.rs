@@ -211,15 +211,85 @@ pub fn build_ydotool_wheel_args(dx: i32, dy: i32) -> Vec<String> {
     vec!["mousemove".into(), "--wheel".into(), "--".into(), s(dx), s(dy)]
 }
 
+/// Map common aliases onto exact XKB keysym names for `wtype -k`
+/// (`esc`, `enter`, `super`, `pageup` and literal punctuation are not keysyms).
+pub fn normalize_wtype_key(key: &str) -> String {
+    let lower = key.to_ascii_lowercase();
+    let canonical = match lower.as_str() {
+        "esc" | "escape" => "Escape",
+        "enter" | "return" => "Return",
+        "tab" => "Tab",
+        "space" | "spacebar" => "space",
+        "backspace" | "bs" => "BackSpace",
+        "delete" | "del" => "Delete",
+        "insert" | "ins" => "Insert",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "page_up" | "pgup" | "prior" => "Prior",
+        "pagedown" | "page_down" | "pgdn" | "next" => "Next",
+        "up" => "Up",
+        "down" => "Down",
+        "left" => "Left",
+        "right" => "Right",
+        "print" | "prtsc" | "printscreen" => "Print",
+        "grave" | "backtick" | "`" => "grave",
+        "comma" | "," => "comma",
+        "period" | "dot" | "." => "period",
+        "slash" | "/" => "slash",
+        "backslash" | "\\" => "backslash",
+        "semicolon" | ";" => "semicolon",
+        "apostrophe" | "quote" | "'" => "apostrophe",
+        "bracketleft" | "[" => "bracketleft",
+        "bracketright" | "]" => "bracketright",
+        "equal" | "=" => "equal",
+        "minus" | "-" => "minus",
+        "plus" | "+" => "plus",
+        "super" | "meta" | "win" | "logo" => "Super_L",
+        f if f.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=24).contains(&n)) => {
+            return f.to_ascii_uppercase();
+        }
+        _ => return key.to_string(),
+    };
+    canonical.to_string()
+}
+
+/// Map modifier aliases onto the names `wtype -M` accepts.
+pub fn normalize_wtype_mod(modifier: &str) -> String {
+    let canonical = match modifier.to_ascii_lowercase().as_str() {
+        "super" | "meta" | "cmd" | "command" | "logo" | "mod4" => "logo",
+        "control" | "ctrl" => "ctrl",
+        "alt" | "option" | "mod1" => "alt",
+        "shift" => "shift",
+        "win" => "win",
+        "altgr" => "altgr",
+        "capslock" => "capslock",
+        _ => return modifier.to_string(),
+    };
+    canonical.to_string()
+}
+
+/// Split `"super+shift+w"` into modifiers and key; a literal `+` key stays a key.
+pub fn split_key_chord(chord: &str) -> (Vec<&str>, &str) {
+    let (mods, key) = if let Some(mods) = chord.strip_suffix("++") {
+        (mods, "+")
+    } else {
+        match chord.rsplit_once('+') {
+            Some((mods, key)) if !key.trim().is_empty() => (mods, key.trim()),
+            _ => return (Vec::new(), chord),
+        }
+    };
+    (mods.split('+').map(str::trim).filter(|m| !m.is_empty()).collect(), key)
+}
+
 /// Build `wtype` arguments for a modifier chord plus key.
 pub fn build_wtype_combo_args(mods: &[&str], key: &str) -> Vec<String> {
     let mut args = Vec::with_capacity(mods.len() * 4 + 2);
     for m in mods {
-        args.extend(["-M".into(), (*m).to_string()]);
+        args.extend(["-M".into(), normalize_wtype_mod(m)]);
     }
-    args.extend(["-k".into(), key.to_string()]);
+    args.extend(["-k".into(), normalize_wtype_key(key)]);
     for m in mods.iter().rev() {
-        args.extend(["-m".into(), (*m).to_string()]);
+        args.extend(["-m".into(), normalize_wtype_mod(m)]);
     }
     args
 }
@@ -447,7 +517,11 @@ impl PlatformBackend for LinuxBackend {
     }
 
     fn press_key(&self, key: &str) -> Result<()> {
-        if Self::has_tool("wtype") { Self::run("wtype", &["-k".into(), key.into()], &[]).map(|_| ()) }
+        let (mods, base) = split_key_chord(key);
+        if !mods.is_empty() {
+            return self.key_combo(&mods, base);
+        }
+        if Self::has_tool("wtype") { Self::run("wtype", &["-k".into(), normalize_wtype_key(key)], &[]).map(|_| ()) }
         else { Self::run("xdotool", &["key".into(), key.into()], &[]).map(|_| ()) }
     }
 
@@ -497,6 +571,27 @@ mod tests {
         assert_eq!(build_ydotool_click_args(MouseButton::Middle, 1), vec!["click", "--repeat", "1", "0xC2"]);
         assert_eq!(build_ydotool_wheel_args(0, -3), vec!["mousemove", "--wheel", "--", "0", "-3"]);
         assert_eq!(build_wtype_combo_args(&["ctrl", "shift"], "c"), vec!["-M", "ctrl", "-M", "shift", "-k", "c", "-m", "shift", "-m", "ctrl"]);
+    }
+
+    #[test]
+    fn normalizes_wtype_aliases_and_splits_chords() {
+        for (raw, want) in [
+            ("esc", "Escape"), ("ENTER", "Return"), ("print", "Print"), ("pgdn", "Next"), ("`", "grave"),
+            (",", "comma"), ("[", "bracketleft"), ("=", "equal"), ("super", "Super_L"), ("f9", "F9"),
+            ("a", "a"), ("A", "A"), ("XF86AudioPlay", "XF86AudioPlay"), ("f99", "f99"),
+        ] {
+            assert_eq!(normalize_wtype_key(raw), want, "{raw}");
+        }
+        assert_eq!(normalize_wtype_mod("Super"), "logo");
+        assert_eq!(normalize_wtype_mod("control"), "ctrl");
+        assert_eq!(split_key_chord("super+shift+w"), (vec!["super", "shift"], "w"));
+        assert_eq!(split_key_chord("ctrl++"), (vec!["ctrl"], "+"));
+        assert_eq!(split_key_chord("+"), (vec![], "+"));
+        assert_eq!(split_key_chord("Return"), (vec![], "Return"));
+        assert_eq!(
+            build_wtype_combo_args(&["super"], "enter"),
+            vec!["-M", "logo", "-k", "Return", "-m", "logo"]
+        );
     }
 
     #[test]

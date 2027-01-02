@@ -7,9 +7,16 @@ use serde_json::json;
 use vayu_core::config::{TtsConfig, VoiceConfig};
 use vayu_core::{Result, VayuError};
 
+pub const SARVAM_BASE_URL: &str = "https://api.sarvam.ai";
 pub const SARVAM_STT_URL: &str = "https://api.sarvam.ai/speech-to-text";
 pub const SARVAM_TTS_URL: &str = "https://api.sarvam.ai/text-to-speech";
 pub const SARVAM_TTS_STREAM_URL: &str = "https://api.sarvam.ai/text-to-speech/stream";
+
+fn sarvam_endpoint(path: &str) -> String {
+    let base = vayu_core::config::resolve_sarvam_base_url()
+        .unwrap_or_else(|| SARVAM_BASE_URL.to_string());
+    format!("{}{path}", base.trim().trim_end_matches('/'))
+}
 
 const DEFAULT_STT_MODEL: &str = "saaras:v4";
 const DEFAULT_STT_MODE: &str = "codemix";
@@ -43,13 +50,10 @@ fn parse_env_key(content: &str, key_name: &str) -> Option<String> {
     None
 }
 
-/// Resolve `SARVAM_API_KEY` from process environment or `~/.env` without ever logging it.
+/// Resolve `SARVAM_API_KEY` from process environment, `~/.config/vayu/env`, or `~/.env` without ever logging it.
 pub fn resolve_sarvam_api_key() -> Option<String> {
-    if let Ok(val) = std::env::var("SARVAM_API_KEY") {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
-        }
+    if let Some(val) = vayu_core::config::resolve_env_value(&["SARVAM_API_KEY"]) {
+        return Some(val);
     }
     let home = std::env::var_os("HOME")?;
     let content = std::fs::read_to_string(Path::new(&home).join(".env")).ok()?;
@@ -81,7 +85,7 @@ pub fn build_stt_curl_args(audio_path: &Path, cfg: &VoiceConfig, api_key: &str) 
         "20".into(),
         "-X".into(),
         "POST".into(),
-        SARVAM_STT_URL.into(),
+        sarvam_endpoint("/speech-to-text"),
         "-H".into(),
         format!("api-subscription-key: {api_key}"),
         "-F".into(),
@@ -127,7 +131,7 @@ pub fn build_tts_curl_args(text: &str, cfg: &TtsConfig, api_key: &str) -> Vec<St
         "30".into(),
         "-X".into(),
         "POST".into(),
-        SARVAM_TTS_URL.into(),
+        sarvam_endpoint("/text-to-speech"),
         "-H".into(),
         format!("api-subscription-key: {api_key}"),
         "-H".into(),

@@ -331,6 +331,15 @@ pub fn live_tools_compact_for_platform(platform: &str) -> Vec<(String, String, V
             }),
         ),
         (
+            "press_key".into(),
+            "Press a key or chord, e.g. Return, ctrl+l, super+w.".into(),
+            json!({
+                "type": "OBJECT",
+                "properties": { "key": { "type": "STRING" } },
+                "required": ["key"]
+            }),
+        ),
+        (
             "open_app".into(),
             "Open an app or URL.".into(),
             json!({
@@ -404,22 +413,23 @@ mod tests {
     #[test]
     fn compact_tools_strictly_gate_by_platform() {
         let lin = compact_names("linux-hyprland");
-        assert_eq!(lin.len(), 10);
+        assert_eq!(lin.len(), 11);
         assert!(lin.iter().any(|n| n == "focus_window"));
         assert!(lin.iter().any(|n| n == "switch_workspace"));
+        assert!(lin.iter().any(|n| n == "press_key"));
 
         let win = compact_names("windows");
-        assert_eq!(win.len(), 9);
+        assert_eq!(win.len(), 10);
         assert!(win.iter().any(|n| n == "focus_window"));
         assert!(!win.iter().any(|n| n == "switch_workspace"));
 
         let android = compact_names("android");
-        assert_eq!(android.len(), 8);
+        assert_eq!(android.len(), 9);
         assert!(!android.iter().any(|n| n == "focus_window"));
         assert!(!android.iter().any(|n| n == "switch_workspace"));
 
         let unknown = compact_names("macos");
-        assert_eq!(unknown.len(), 8);
+        assert_eq!(unknown.len(), 9);
         assert!(!unknown.iter().any(|n| n == "focus_window"));
         assert!(!unknown.iter().any(|n| n == "switch_workspace"));
     }

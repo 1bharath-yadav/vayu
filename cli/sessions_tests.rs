@@ -25,7 +25,7 @@
             summary: String::new(),
             notes: Vec::new(),
             updated_at: 99_999_999_999_999,
-            history: vec![("q".into(), "a".into())],
+            history: vec![("q".into(), "a".into())], turn_meta: vec![],
         };
         let s2 = SavedSession {
             id: "s-2".into(),
@@ -35,7 +35,7 @@
             summary: String::new(),
             notes: Vec::new(),
             updated_at: 20,
-            history: vec![],
+            history: vec![], turn_meta: vec![],
         };
         save_session_at(&dir, &s1).unwrap();
         save_session_at(&dir, &s2).unwrap();
@@ -91,12 +91,12 @@
         save_session_at(&dir, &SavedSession {
             id: "a1".into(), title: "First".into(), project_id: String::new(),
             pinned: false, summary: String::new(), notes: Vec::new(),
-            updated_at: 100, history: vec![("vulkan question".into(), "use mesa anv".into())],
+            updated_at: 100, history: vec![("vulkan question".into(), "use mesa anv".into())], turn_meta: vec![],
         }).unwrap();
         save_session_at(&dir, &SavedSession {
             id: "a2".into(), title: "Second".into(), project_id: String::new(),
             pinned: false, summary: String::new(), notes: Vec::new(),
-            updated_at: 200, history: vec![("hello".into(), "hi".into())],
+            updated_at: 200, history: vec![("hello".into(), "hi".into())], turn_meta: vec![],
         }).unwrap();
 
         pin_session_at(&dir, "a1", true).unwrap();
@@ -118,4 +118,16 @@
         assert!(format_attachments_block("claude", &att).contains("@/tmp/ui.png"));
         assert!(format_attachments_block("codex", &att).contains("<attached_files>"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_sessions_without_turn_meta_still_load() {
+        let legacy = r#"{"id":"s-1","title":"t","updated_at":1,"history":[["q","a"]]}"#;
+        let mut rec: SavedSession = serde_json::from_str(legacy).expect("legacy session");
+        assert_eq!(rec.history, vec![("q".to_string(), "a".to_string())]);
+        assert!(rec.turn_meta.is_empty());
+        assert!(!serde_json::to_string(&rec).expect("json").contains("turn_meta"));
+        rec.turn_meta = vec!["gemini/live".into()];
+        let back: SavedSession = serde_json::from_str(&serde_json::to_string(&rec).expect("json")).expect("roundtrip");
+        assert_eq!(back, rec);
     }

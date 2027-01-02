@@ -293,6 +293,15 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         st.live_running = true;
         (st.cfg.clone(), api_key, provider, rx)
     };
+    // Stored with each turn so reloaded history names who actually answered.
+    let turn_by = match (provider.as_str(), cfg.live.model.trim(), cfg.live.agent.trim()) {
+        ("agent", _, "") => "codex".to_string(),
+        ("agent", _, agent) => agent.to_ascii_lowercase(),
+        ("", "", _) => "gemini".to_string(),
+        (p, "", _) => p.to_string(),
+        ("", model, _) => format!("gemini/{model}"),
+        (p, model, _) => format!("{p}/{model}"),
+    };
     let full_duplex = cfg.live.duplex_mode.eq_ignore_ascii_case("full_duplex");
 
     // Start audio bridge / device init in parallel with display probe + WS connect.
@@ -341,9 +350,15 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         crate::live_context::build_live_system_prompt(&cfg, &platform_name, &init_windows, disp_size)
     };
     let t_conn = Instant::now();
+    let base_url = match provider.as_str() {
+        "ollama" => vayu_core::config::resolve_ollama_base_url().unwrap_or_default(),
+        "openai" => vayu_core::config::resolve_openai_base_url().unwrap_or_default(),
+        "gemini" | "" => vayu_core::config::resolve_live_base_url().unwrap_or_default(),
+        _ => String::new(),
+    };
     let live_cfg = LiveSessionConfig {
         api_key,
-        base_url: String::new(),
+        base_url,
         model: cfg.live.model.clone(),
         thinking_level: cfg.live.thinking_level.clone(),
         system_instruction: sys_prompt,
@@ -505,6 +520,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
         let mut empty_turn_retried = false;
         let mut last_cam_at = Instant::now() - Duration::from_secs(2);
         let mut last_spk_level = Instant::now() - Duration::from_millis(100);
+        let mut last_cap_err: Option<(String, Instant)> = None;
         let action_lock = Arc::new(Mutex::new(()));
         let harness = Arc::new(Mutex::new(crate::live_harness::HarnessTracker::default()));
 
@@ -553,12 +569,27 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                         last_cam_at = Instant::now();
                     } else if let Some(force) = gate.should_poll_frame(Instant::now(), proactive || local_speaking) {
                         match capture_live_frame(&st_loop, &encoder, force).await {
-                            Ok(Some(frame)) => match session.send_frame(&frame.jpeg).await {
-                                Ok(()) => gate.mark_sent(Instant::now()),
-                                Err(e) => tracing::warn!(error = %e, "live poll frame send failed"),
-                            },
-                            Ok(None) => gate.mark_sent(Instant::now()),
-                            Err(e) => tracing::warn!(error = %e, "live poll frame capture failed"),
+                            Ok(Some(frame)) => {
+                                last_cap_err = None;
+                                match session.send_frame(&frame.jpeg).await {
+                                    Ok(()) => gate.mark_sent(Instant::now()),
+                                    Err(e) => tracing::warn!(error = %e, "live poll frame send failed"),
+                                }
+                            }
+                            Ok(None) => {
+                                last_cap_err = None;
+                                gate.mark_sent(Instant::now());
+                            }
+                            Err(e) => {
+                                let msg = e.to_string();
+                                let should_log = last_cap_err.as_ref().is_none_or(|(prev, at)| {
+                                    prev != &msg || at.elapsed() >= Duration::from_secs(15)
+                                });
+                                if should_log {
+                                    tracing::warn!(error = %msg, "live poll frame capture failed (throttled 15s)");
+                                    last_cap_err = Some((msg, Instant::now()));
+                                }
+                            }
                         }
                     }
                 }
@@ -621,7 +652,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                     });
                                 }
                                 if !user_buf.trim().is_empty() && !model_buf.trim().is_empty() {
-                                    st.record_turn(user_buf.trim(), model_buf.trim());
+                                    st.record_turn_by(user_buf.trim(), model_buf.trim(), &turn_by);
                                 }
                                 user_buf.clear();
                                 model_buf.clear();
@@ -805,7 +836,7 @@ pub async fn start_live_session(state: &Arc<Mutex<DaemonState>>) -> Result<Value
                                 });
                             }
                             if !u.is_empty() || !m.is_empty() {
-                                st.record_turn(if u.is_empty() { "(voice)" } else { &u }, &m);
+                                st.record_turn_by(if u.is_empty() { "(voice)" } else { &u }, &m, &turn_by);
                                 user_buf.clear();
                                 model_buf.clear();
                                 turn_id = turn_id.saturating_add(1);

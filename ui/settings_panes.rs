@@ -436,7 +436,7 @@ pub(super) fn render_safety(s: &DesktopState, ctx: UiContext) -> El {
                     None,
                     Some(&IC_SHIELD),
                     "Gate mode",
-                    "Prompt before destructive or sensitive UI clicks",
+                    "Confirm destructive actions and high-risk OS shortcuts (even in autonomous mode)",
                     muted(),
                     gate_seg,
                 ),

@@ -29,11 +29,51 @@ pub fn print_output_with_help(value: &Value, helps: &[&str], as_json: bool) {
     }
 }
 
+fn enforce_gate_decision(
+    decision: vayu_core::GateDecision,
+    cmd: &str,
+    app: &str,
+    skip_ask: bool,
+) -> Result<()> {
+    match decision.action {
+        GateAction::Allow => {
+            record_audit(cmd, app, "allow");
+            Ok(())
+        }
+        GateAction::Ask if skip_ask => {
+            record_audit(cmd, app, "ask_approved_yes");
+            Ok(())
+        }
+        GateAction::Ask => {
+            record_audit(cmd, app, "ask_denied");
+            Err(VayuError::Denied(format!(
+                "confirmation required ({}) — pass --yes only when explicitly approved",
+                decision.reason
+            )))
+        }
+        GateAction::Deny => {
+            record_audit(cmd, app, "deny");
+            Err(VayuError::Denied(decision.reason))
+        }
+    }
+}
+
 pub fn check_action_gate(
     cfg: &Config,
     backend: &dyn PlatformBackend,
     cmd: &str,
     text: &str,
+) -> Result<()> {
+    check_action_gate_opt(cfg, backend, cmd, text, false)
+}
+
+/// Evaluate the safety gate; when `skip_ask` is true (`--yes`), bypasses only `Ask`, never `Deny`.
+pub fn check_action_gate_opt(
+    cfg: &Config,
+    backend: &dyn PlatformBackend,
+    cmd: &str,
+    text: &str,
+    skip_ask: bool,
 ) -> Result<()> {
     let (app, title) = backend
         .list_windows()
@@ -42,22 +82,23 @@ pub fn check_action_gate(
         .map(|w| (w.app, w.title))
         .unwrap_or_default();
     let decision = SafetyPolicy::new(cfg.gate.clone()).evaluate(&app, &title, cmd, text);
-    match decision.action {
-        GateAction::Allow => {
-            record_audit(cmd, &app, "allow");
-            Ok(())
-        }
-        GateAction::Ask => {
-            record_audit(cmd, &app, "ask_denied");
-            Err(VayuError::Denied(format!(
-                "confirmation required ({}) — pass --yes only when explicitly approved",
-                decision.reason
-            )))
-        }
-        GateAction::Deny => {
-            record_audit(cmd, &app, "deny");
-            Err(VayuError::Denied(decision.reason))
-        }
+    enforce_gate_decision(decision, cmd, &app, skip_ask)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yes_skips_ask_but_never_deny() {
+        let pol = SafetyPolicy::new(Config::default().gate);
+        let deny = pol.evaluate("1Password", "Vault", "click", "");
+        assert!(enforce_gate_decision(deny.clone(), "click", "1Password", false).is_err());
+        assert!(enforce_gate_decision(deny, "click", "1Password", true).is_err());
+
+        let ask = pol.evaluate("Foot", "Shell", "combo", "ctrl+alt+del");
+        assert!(enforce_gate_decision(ask.clone(), "combo", "Foot", false).is_err());
+        assert!(enforce_gate_decision(ask, "combo", "Foot", true).is_ok());
     }
 }
 

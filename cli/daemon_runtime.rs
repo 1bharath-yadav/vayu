@@ -156,6 +156,9 @@ pub async fn run_daemon(mut cfg: Config, tcp_override: Option<String>, allow_tcp
         t.abort();
     }
     warm_sweeper.abort();
+    // The pool is a static, so nothing drops it. Stay well inside systemd's stop timeout.
+    let stopped = crate::agent_pool::shutdown_all(std::time::Duration::from_millis(750));
+    tracing::info!(stopped, "warm agents stopped");
     let recorded = std::fs::read_to_string(pid_file_path()).unwrap_or_default();
     if recorded.trim() == my_pid {
         let _ = std::fs::remove_file(pid_file_path());

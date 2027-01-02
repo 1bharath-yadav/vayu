@@ -21,6 +21,24 @@ pub struct WarmCodexSession {
     next_id: u64,
     thread_id: String,
     active_turn_id: Option<String>,
+    /// Latency settings sent with every `turn/start` (`thread/start` does not accept them).
+    turn_overrides: Vec<(&'static str, String)>,
+}
+
+/// Non-empty `effort` / `summary` / `serviceTier` overrides from the codex config.
+fn codex_turn_overrides(cfg: &vayu_core::config::CodexAgentConfig) -> Vec<(&'static str, String)> {
+    let effort = cfg.effort.trim();
+    // Same normalization as Live profiles: some models reject `minimal`.
+    let effort = if effort.eq_ignore_ascii_case("minimal") { "low" } else { effort };
+    [
+        ("effort", effort),
+        ("summary", cfg.reasoning_summary.trim()),
+        ("serviceTier", cfg.service_tier.trim()),
+    ]
+    .into_iter()
+    .filter(|(_, v)| !v.is_empty())
+    .map(|(k, v)| (k, v.to_string()))
+    .collect()
 }
 
 impl Drop for WarmCodexSession {
@@ -198,6 +216,10 @@ pub fn parse_codex_event(obj: &Value) -> Option<AgentEvent> {
 }
 
 impl WarmCodexSession {
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn spawn_and_init(
         bin: &Path,
         cwd: &Path,
@@ -234,6 +256,7 @@ impl WarmCodexSession {
             next_id: 1,
             thread_id: String::new(),
             active_turn_id: None,
+            turn_overrides: codex_turn_overrides(codex_cfg),
         };
         sess.rpc_call(
             "initialize",
@@ -318,14 +341,18 @@ impl WarmCodexSession {
     ) -> Result<String> {
         let rid = self.next_id;
         self.next_id += 1;
+        let mut params = json!({
+            "threadId": self.thread_id,
+            "input": [{ "type": "text", "text": prompt }],
+        });
+        for (key, value) in &self.turn_overrides {
+            params[*key] = json!(value);
+        }
         self.send_json(&json!({
             "jsonrpc": "2.0",
             "id": rid,
             "method": "turn/start",
-            "params": {
-                "threadId": self.thread_id,
-                "input": [{ "type": "text", "text": prompt }],
-            }
+            "params": params,
         }))?;
         let deadline = Instant::now() + timeout;
         let mut reply = String::new();

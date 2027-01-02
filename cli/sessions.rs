@@ -34,6 +34,9 @@ pub struct SavedSession {
     pub updated_at: u64,
     #[serde(default)]
     pub history: Vec<(String, String)>,
+    /// Provider/model that answered each `history` turn (`""` = unknown). Absent in legacy files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turn_meta: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -233,12 +233,21 @@ impl DesktopState {
                         self.sync_swarm_edits();
                     }
                 }
-                UiEvent::LiveConfig { live, keys, running, camera_on, feature_live_ws } => {
+                UiEvent::LiveConfig { live, keys, base_urls, running, camera_on, feature_live_ws } => {
                     // Preserve unsaved live form edits across background SyncAll / LiveStart / LiveCamera refreshes.
                     if !self.live_edits_dirty {
                         self.live_config = live;
                     }
                     self.live_keys = keys;
+                    if let Some(map) = base_urls.as_object() {
+                        for (name, info) in map {
+                            let val = info.get("value").and_then(Value::as_str).unwrap_or("");
+                            self.live_base_url_in
+                                .entry(name.clone())
+                                .or_insert_with(|| TextEdit::new(val));
+                        }
+                    }
+                    self.live_base_urls = base_urls;
                     self.live_running = running;
                     if self.voice_state.eq_ignore_ascii_case("CONNECTING") {
                         self.voice_state = if running { "LISTENING" } else { "IDLE" }.into();
@@ -416,7 +425,7 @@ impl DesktopState {
                     self.chat_mode = "chat".into();
                     tx.scroll_to_bottom("chat-messages");
                 }
-                UiEvent::SessionHistory { session_id, title, pinned, summary, notes, turns } => {
+                UiEvent::SessionHistory { session_id, title, pinned, summary, notes, turns, turn_meta } => {
                     let switching_session = !self.active_session_id.is_empty() && self.active_session_id != session_id;
                     self.active_session_id = session_id;
                     self.active_session_title = title.clone();
@@ -435,9 +444,10 @@ impl DesktopState {
                     self.sess_rename_in = TextEdit::new(&title);
                     self.sess_summary_in = TextEdit::new(&summary);
                     self.messages.clear();
-                    for (u, a) in turns {
+                    for (i, (u, a)) in turns.into_iter().enumerate() {
+                        let by = turn_meta.get(i).filter(|m| !m.is_empty()).cloned();
                         if !u.is_empty() { self.messages.push(ChatMessage { from_user: true, sender: String::new(), text: u, meta: String::new(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
-                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, sender: String::new(), text: a, meta: self.active_agent(), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
+                        if !a.is_empty() { self.messages.push(ChatMessage { from_user: false, sender: String::new(), text: a, meta: by.unwrap_or_else(|| self.active_agent()), turn_id: 0, attachments: Vec::new(), tools: Vec::new(), thought: String::new(), duration_ms: 0, out_tokens: 0 }); }
                     }
                     self.active_tab = ActiveTab::Chat;
                     self.chat_mode = "chat".into();

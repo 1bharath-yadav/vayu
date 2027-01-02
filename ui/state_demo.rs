@@ -14,6 +14,7 @@ use crate::swarm_view::WorkerNode;
 impl DesktopState {
     pub fn seed_demo(&mut self, tab: &str) {
         self.online = true;
+        self.live_feature_ws = true;
         self.status_note = "Connected".into();
         self.voice_state = "IDLE".into();
         self.sessions = vec![
@@ -163,6 +164,11 @@ impl DesktopState {
                 self.chat_mode = "chat".into();
                 self.messages.clear();
                 self.active_project_id = "p1".into();
+                self.live_running = true;
+            }
+            "call-mode" => {
+                self.active_tab = ActiveTab::Chat;
+                self.overlays.call_mode_open = true;
                 self.live_running = true;
             }
             "comp-busy" => {

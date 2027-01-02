@@ -7,7 +7,7 @@
 //! - Streaming speculative sentence-chunked TTS (`split_tts_sentences`) + cancellation
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use serde_json::Value;
 use tokio::sync::{Mutex, mpsc};
@@ -32,21 +32,24 @@ const VAD_MAX_SPEECH_MS: u64 = 10_000;
 const AGENT_TIMEOUT_SEC: u64 = 90;
 
 /// Compute the warm-pool tag for Live Agent mode:
-/// - `None` when live overrides match the base agent config (shares chat's warm process).
-/// - `Some("live:...")` when live overrides pin a different model so chat isn't clobbered.
+/// - `None` when the effective model and latency settings match chat's (shares its warm process).
+/// - `Some("live:...")` when any differ, so chat's settings are never silently reused.
 fn live_pool_tag(base: &Config, patched: &Config, agent: &str) -> Option<String> {
-    let (bm, pm) = match agent {
-        "codex" => (base.agents.codex.model.trim(), patched.agents.codex.model.trim()),
-        "omp" => (base.agents.omp.model.trim(), patched.agents.omp.model.trim()),
-        "opencode" => (base.agents.opencode.model.trim(), patched.agents.opencode.model.trim()),
-        "agy" => (base.agents.agy.model.trim(), patched.agents.agy.model.trim()),
-        _ => return None,
+    let settings = |cfg: &Config| -> Option<String> {
+        let a = &cfg.agents;
+        let parts: Vec<&str> = match agent {
+            "codex" => vec![&a.codex.model, &a.codex.effort, &a.codex.service_tier, &a.codex.reasoning_summary],
+            "omp" => vec![&a.omp.model, &a.omp.thinking],
+            "opencode" => {
+                vec![&a.opencode.model, &a.opencode.effort, if a.opencode.thinking { "thinking" } else { "" }]
+            }
+            "agy" => vec![&a.agy.model, &a.agy.effort],
+            _ => return None,
+        };
+        Some(parts.iter().map(|p| p.trim()).collect::<Vec<_>>().join("|"))
     };
-    if bm == pm {
-        None
-    } else {
-        Some(format!("live:{pm}"))
-    }
+    let live = settings(patched)?;
+    (settings(base)? != live).then(|| format!("live:{live}"))
 }
 
 /// True when `extra_args` only contains flags already honored by warm sessions (`--ephemeral` or empty).
@@ -143,12 +146,39 @@ pub fn apply_live_agent_overrides(cfg: &Config, agent: &str) -> Config {
     out
 }
 
+/// Full rules: sent on the first turn and whenever the warm thread may not hold them yet.
+const AGENT_SPEECH_RULES: &str = "\
+Reply in 1–2 short plain English sentences unless the user asked for another language; no markdown, code or diffs. \
+For slow or background work, first say \"I am starting that right now.\" on its own line, then call `delegate_task` \
+(if you lack that tool, run it detached) and end the turn. No sleeps or full dumps. \
+Without live tools, act with `vayu act combo|click-text|type`, `vayu window focus <id>` or (Linux) `vayu workspace switch <n>`; \
+prefer a shortcut over clicking. Check the focused window before closing anything. \
+Confirm destructive, payment or send actions first. Say done only after a fresh screenshot shows it.\n";
+
+/// One-line stand-in once a warm session already holds `AGENT_SPEECH_RULES`.
+const AGENT_SPEECH_REMINDER: &str = "Same live voice rules: 1–2 short spoken sentences; \
+confirm destructive, payment or send actions first; say done only after a fresh screenshot.\n";
+
+/// Shortest first TTS chunk, so cues like "Starting that now." speak immediately.
+const FIRST_CHUNK_MIN_WORDS: usize = 2;
+const NEXT_CHUNK_MIN_WORDS: usize = 8;
+/// Sentences synthesized ahead of the one being emitted.
+const TTS_PREFETCH: usize = 1;
+
+static NEXT_FRAME_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_frame_path() -> std::path::PathBuf {
+    let id = NEXT_FRAME_ID.fetch_add(1, Ordering::Relaxed);
+    vayu_core::config::writable_temp_dir().join(format!("vayu-live-agent-frame-{}-{id}.jpg", std::process::id()))
+}
+
 /// Build an asymmetric compact voice prompt sharing the same live system context
 /// and latest captured screen/camera frame as Gemini Live / OpenAI Realtime.
 pub fn build_agent_live_prompt(
     platform: &str,
     system_instruction: &str,
     include_full_context: bool,
+    rules_primed: bool,
     frame_info: Option<(&std::path::Path, u64)>,
     context_notes: &[String],
     history: &[(String, String)],
@@ -156,17 +186,12 @@ pub fn build_agent_live_prompt(
 ) -> String {
     let mut out = if include_full_context && !system_instruction.trim().is_empty() {
         format!(
-            "{}\n\n[LIVE AGENT SPEECH MODE]\n\
-             Reply in 1–3 concise plain spoken sentences without markdown, code blocks, or raw diffs. \
-             Never fabricate completed actions.\n",
+            "{}\n\n[LIVE AGENT SPEECH MODE]\n{AGENT_SPEECH_RULES}",
             system_instruction.trim()
         )
     } else {
-        format!(
-            "Live voice mode on {platform}. Default to English unless the user explicitly asks for Telugu or another language. \
-             Reply in 1–3 concise plain spoken sentences without markdown, code blocks, or raw diffs. \
-             Never fabricate completed actions.\n"
-        )
+        let rules = if rules_primed { AGENT_SPEECH_REMINDER } else { AGENT_SPEECH_RULES };
+        format!("Live voice mode on {platform}. {rules}")
     };
     if let Some((path, age_sec)) = frame_info {
         out.push_str(&format!(
@@ -200,8 +225,12 @@ fn drain_complete_sentences(buf: &mut String, min_words: usize) -> Vec<String> {
     let mut cut_at = 0usize;
     let mut iter = buf.char_indices().peekable();
     while let Some((idx, ch)) = iter.next() {
-        let next_is_ws = iter.peek().is_some_and(|(_, n)| n.is_whitespace());
-        if matches!(ch, '.' | '?' | '!' | '\n' | '।') && next_is_ws {
+        // At end-of-buffer a `.` may still be a decimal point, so only unambiguous marks close.
+        let at_boundary = match iter.peek() {
+            Some((_, n)) => ch == '\n' || n.is_whitespace(),
+            None => matches!(ch, '\n' | '?' | '!' | '।'),
+        };
+        if matches!(ch, '.' | '?' | '!' | '\n' | '।') && at_boundary {
             let end = idx + ch.len_utf8();
             let piece = buf[cut_at..end].trim();
             if piece.split_whitespace().count() >= min_w {
@@ -356,6 +385,8 @@ struct AgentWorker {
     context_notes: Mutex<Vec<String>>,
     frame: std::sync::Mutex<FrameSlot>,
     sent_full_context: AtomicBool,
+    /// True while the last turn ran in a warm session, which therefore holds the speech rules.
+    warm_primed: AtomicBool,
     speaking: AtomicBool,
     cancel: std::sync::Mutex<Arc<AtomicBool>>,
 }
@@ -472,6 +503,7 @@ impl AgentWorker {
                 &self.platform,
                 &self.system_instruction,
                 include_full,
+                self.warm_primed.load(Ordering::SeqCst),
                 frame_ref,
                 &notes,
                 &hist,
@@ -490,6 +522,21 @@ impl AgentWorker {
         let ev_tts = ev_tx.clone();
         let speaking_ref = self.clone();
         let tts_task = tokio::spawn(async move {
+            // Synthesis runs ahead of emission; the queue keeps playback order.
+            let (queue, mut queued) = mpsc::channel::<tokio::task::JoinHandle<Result<Vec<u8>>>>(TTS_PREFETCH);
+            let cancel_emit = cancel_tts.clone();
+            let emitter = tokio::spawn(async move {
+                while let Some(job) = queued.recv().await {
+                    if cancel_emit.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let wav = job.await;
+                    if cancel_emit.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    emit_synthesized(&ev_tts, wav, &speaking_ref);
+                }
+            });
             let mut buf = String::new();
             let mut first = true;
             while let Some(tok) = chunk_rx.recv().await {
@@ -497,16 +544,17 @@ impl AgentWorker {
                     return;
                 }
                 buf.push_str(&tok);
-                let min_w = if first { 6 } else { 8 };
-                let sentences = drain_complete_sentences(&mut buf, min_w);
-                for sentence in sentences {
+                let min_w = if first { FIRST_CHUNK_MIN_WORDS } else { NEXT_CHUNK_MIN_WORDS };
+                for sentence in drain_complete_sentences(&mut buf, min_w) {
                     first = false;
-                    synthesize_and_emit(&ev_tts, tts.as_ref(), &sentence, &cancel_tts, &speaking_ref).await;
+                    queue_synthesis(&queue, tts.as_ref(), sentence).await;
                 }
             }
             if !cancel_tts.load(Ordering::SeqCst) && !buf.trim().is_empty() {
-                synthesize_and_emit(&ev_tts, tts.as_ref(), buf.trim(), &cancel_tts, &speaking_ref).await;
+                queue_synthesis(&queue, tts.as_ref(), buf.trim().to_string()).await;
             }
+            drop(queue);
+            let _ = emitter.await;
         });
 
         let cancel_agent = cancel.clone();
@@ -514,7 +562,10 @@ impl AgentWorker {
         let streamed_any = Arc::new(AtomicBool::new(false));
         let streamed_flag = streamed_any.clone();
         let sink: crate::agent_stream::EventSink = Arc::new(move |ev: crate::agent_stream::AgentEvent| {
-            if let crate::agent_stream::AgentEvent::Chunk(txt) = ev {
+            // A tool call ends the spoken cue even if the agent streamed no trailing newline.
+            if matches!(ev, crate::agent_stream::AgentEvent::ToolCall { .. }) {
+                let _ = chunk_tx.send("\n".into());
+            } else if let crate::agent_stream::AgentEvent::Chunk(txt) = ev {
                 let clean = crate::agent::strip_ansi(&txt);
                 if !clean.is_empty() && !cancel_agent.load(Ordering::SeqCst) {
                     streamed_flag.store(true, Ordering::SeqCst);
@@ -529,6 +580,7 @@ impl AgentWorker {
             }
         });
         let cancel_turn = cancel.clone();
+        let primed = self.clone();
         let agent_res = tokio::task::spawn_blocking(move || {
             let t0 = std::time::Instant::now();
             if use_warm
@@ -545,6 +597,7 @@ impl AgentWorker {
                     None,
                 )
             {
+                primed.warm_primed.store(warm_res.is_ok(), Ordering::SeqCst);
                 tracing::info!(
                     agent = %agent_name,
                     warm = true,
@@ -554,6 +607,7 @@ impl AgentWorker {
                 );
                 return warm_res;
             }
+            primed.warm_primed.store(false, Ordering::SeqCst);
             let cold_res = crate::agent::run_agent_prompt_cold_events(
                 &cfg,
                 Some(&agent_name),
@@ -613,22 +667,23 @@ impl AgentWorker {
     }
 }
 
-async fn synthesize_and_emit(
-    ev_tx: &mpsc::UnboundedSender<LiveEvent>,
+async fn queue_synthesis(
+    queue: &mpsc::Sender<tokio::task::JoinHandle<Result<Vec<u8>>>>,
     tts: Option<&vayu_live::ollama::TtsHook>,
-    sentence: &str,
-    cancel: &AtomicBool,
-    worker: &Arc<AgentWorker>,
+    sentence: String,
 ) {
     let Some(tts_fn) = tts.cloned() else { return };
-    if cancel.load(Ordering::SeqCst) {
-        return;
+    // Reserve first so at most `TTS_PREFETCH` jobs run ahead of the one being awaited.
+    if let Ok(slot) = queue.reserve().await {
+        slot.send(tokio::task::spawn_blocking(move || tts_fn(&sentence)));
     }
-    let text = sentence.to_string();
-    let wav = tokio::task::spawn_blocking(move || tts_fn(&text)).await;
-    if cancel.load(Ordering::SeqCst) {
-        return;
-    }
+}
+
+fn emit_synthesized(
+    ev_tx: &mpsc::UnboundedSender<LiveEvent>,
+    wav: std::result::Result<Result<Vec<u8>>, tokio::task::JoinError>,
+    worker: &AgentWorker,
+) {
     match wav {
         Ok(Ok(pcm24k)) if !pcm24k.is_empty() => {
             worker.speaking.store(true, Ordering::SeqCst);
@@ -637,6 +692,16 @@ async fn synthesize_and_emit(
         Ok(Ok(_)) => {}
         Ok(Err(e)) => tracing::warn!(error = %e, "live agent TTS failed"),
         Err(e) => tracing::warn!(error = %e, "live agent TTS task failed"),
+    }
+}
+
+impl Drop for AgentWorker {
+    fn drop(&mut self) {
+        // `AgentLiveTx` clones outlive the session and may rewrite the frame after it drops.
+        if let Ok(slot) = self.frame.get_mut() {
+            let _ = std::fs::remove_file(&slot.path);
+            let _ = std::fs::remove_file(slot.path.with_extension("jpg.tmp"));
+        }
     }
 }
 
@@ -703,8 +768,7 @@ impl AgentLiveSession {
             let tag = live_pool_tag(&cfg, &patched, &agent);
             crate::agent_pool::prewarm_live_agent(patched, agent.clone(), tag);
         }
-        let frame_path = vayu_core::config::writable_temp_dir()
-            .join(format!("vayu-live-agent-frame-{}.jpg", std::process::id()));
+        let frame_path = next_frame_path();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         let worker = Arc::new(AgentWorker {
             cfg,
@@ -719,6 +783,7 @@ impl AgentLiveSession {
             context_notes: Mutex::new(Vec::new()),
             frame: std::sync::Mutex::new(FrameSlot { path: frame_path, updated_at: None }),
             sent_full_context: AtomicBool::new(false),
+            warm_primed: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
             cancel: std::sync::Mutex::new(Arc::new(AtomicBool::new(false))),
         });
@@ -818,6 +883,7 @@ mod tests {
             "linux-hyprland",
             "[ROLE & VOICE]\nVayu live context rules",
             true,
+            false,
             Some((frame, 2)),
             &notes,
             &hist,
@@ -892,6 +958,61 @@ mod tests {
             LiveAgentProfile { model: "o4-mini".into(), effort: String::new(), fast: true, extra_args: vec![] },
         );
         let diff = apply_live_agent_overrides(&base, "codex");
-        assert_eq!(live_pool_tag(&base, &diff, "codex").as_deref(), Some("live:o4-mini"));
+        assert_eq!(live_pool_tag(&base, &diff, "codex").as_deref(), Some("live:o4-mini|low|fast|none"));
+    }
+
+    #[test]
+    fn live_pool_tag_separates_latency_settings_with_same_model() {
+        for (agent, profile_effort, fast) in
+            [("codex", "", true), ("agy", "high", false), ("omp", "low", false), ("opencode", "low", false)]
+        {
+            let mut base = Config::default();
+            base.live.agent_profiles.insert(
+                agent.into(),
+                LiveAgentProfile { model: String::new(), effort: profile_effort.into(), fast, extra_args: vec![] },
+            );
+            let patched = apply_live_agent_overrides(&base, agent);
+            assert!(live_pool_tag(&base, &patched, agent).is_some(), "{agent} must not reuse chat's slot");
+            // Chat configured identically: share one warm process.
+            assert_eq!(live_pool_tag(&patched, &patched, agent), None, "{agent}");
+        }
+    }
+
+    #[test]
+    fn short_spoken_cue_drains_on_newline_but_not_on_a_bare_period() {
+        let mut buf = "Starting that now.".to_string();
+        assert!(drain_complete_sentences(&mut buf, FIRST_CHUNK_MIN_WORDS).is_empty());
+        buf.push('\n');
+        assert_eq!(drain_complete_sentences(&mut buf, FIRST_CHUNK_MIN_WORDS), vec!["Starting that now."]);
+        assert!(buf.is_empty());
+        let mut decimal = "Version is 3.".to_string();
+        assert!(drain_complete_sentences(&mut decimal, FIRST_CHUNK_MIN_WORDS).is_empty());
+        let mut question = "Close it?".to_string();
+        assert_eq!(drain_complete_sentences(&mut question, FIRST_CHUNK_MIN_WORDS), vec!["Close it?"]);
+    }
+
+    #[test]
+    fn follow_up_prompt_shrinks_only_when_the_warm_thread_holds_the_rules() {
+        let prompt = |primed| build_agent_live_prompt("linux", "ctx", false, primed, None, &[], &[], "hi");
+        assert!(prompt(false).contains(AGENT_SPEECH_RULES));
+        assert!(prompt(true).contains(AGENT_SPEECH_REMINDER));
+        assert!(prompt(true).len() < prompt(false).len());
+    }
+
+    #[test]
+    fn frame_paths_are_unique_and_removed_with_the_worker() {
+        assert_ne!(next_frame_path(), next_frame_path());
+        let mut cfg = Config::default();
+        cfg.live.agent = "claude".into(); // not warmable: connect spawns nothing
+        let session =
+            AgentLiveSession::connect(cfg, "linux".into(), String::new(), false, OllamaSpeechHooks::default())
+                .expect("connect");
+        let tx = session.tx_session();
+        drop(session);
+        tx.0.store_frame(b"late frame");
+        let path = tx.0.frame.lock().expect("frame slot").path.clone();
+        assert!(path.is_file());
+        drop(tx);
+        assert!(!path.exists());
     }
 }

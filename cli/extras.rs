@@ -11,7 +11,7 @@ use vayu_core::{Config, MouseButton, Result, VayuError};
 use vayu_platform::PlatformBackend;
 
 use crate::audit::{read_tail, record_audit_with_args};
-use crate::commands::check_action_gate;
+use crate::commands::check_action_gate_opt;
 
 /// Check whether a cell like `"B2"` lies inside a cell (`"B2"`) or range (`"A1:C4"`).
 pub fn cell_in_region(cell: &str, region: &str) -> bool {
@@ -149,9 +149,7 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
         let yes = step.get("yes").and_then(Value::as_bool).unwrap_or(false);
         match op {
             "click" | "dblclick" => {
-                if !yes {
-                    check_action_gate(cfg, backend, op, "")?;
-                }
+                check_action_gate_opt(cfg, backend, op, "", yes)?;
                 let x = step.get("x").and_then(Value::as_i64).ok_or_else(|| {
                     VayuError::InvalidArgs(format!("step {idx} missing integer x"))
                 })? as i32;
@@ -163,9 +161,7 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
                 backend.click(x, y, btn, clicks)?;
             }
             "drag" => {
-                if !yes {
-                    check_action_gate(cfg, backend, "drag", "")?;
-                }
+                check_action_gate_opt(cfg, backend, "drag", "", yes)?;
                 let x1 = step.get("x1").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing x1")))? as i32;
                 let y1 = step.get("y1").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing y1")))? as i32;
                 let x2 = step.get("x2").and_then(Value::as_i64).ok_or_else(|| VayuError::InvalidArgs(format!("step {idx} missing x2")))? as i32;
@@ -181,30 +177,22 @@ pub fn run_batch_actions(cfg: &Config, backend: &dyn PlatformBackend, raw_json: 
             }
             "type" => {
                 let text = step.get("text").and_then(Value::as_str).unwrap_or("");
-                if !yes {
-                    check_action_gate(cfg, backend, "type", text)?;
-                }
+                check_action_gate_opt(cfg, backend, "type", text, yes)?;
                 backend.type_text(text)?;
             }
             "paste" => {
                 let text = step.get("text").and_then(Value::as_str).unwrap_or("");
-                if !yes {
-                    check_action_gate(cfg, backend, "paste", text)?;
-                }
+                check_action_gate_opt(cfg, backend, "paste", text, yes)?;
                 clipboard_paste(backend, text)?;
             }
             "press" => {
                 let key = step.get("key").and_then(Value::as_str).unwrap_or("");
-                if !yes {
-                    check_action_gate(cfg, backend, "press", key)?;
-                }
+                check_action_gate_opt(cfg, backend, "press", key, yes)?;
                 backend.press_key(key)?;
             }
             "combo" => {
                 let chord = step.get("chord").and_then(Value::as_str).unwrap_or("");
-                if !yes {
-                    check_action_gate(cfg, backend, "combo", chord)?;
-                }
+                check_action_gate_opt(cfg, backend, "combo", chord, yes)?;
                 let parts: Vec<&str> = chord.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
                 if parts.len() < 2 {
                     return Err(VayuError::InvalidArgs(format!("step {idx} invalid combo '{chord}'")));

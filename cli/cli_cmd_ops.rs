@@ -55,18 +55,14 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
             let backend = default_backend();
             match action {
                 ActCmd::Click { x, y, button, clicks, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "click", "")?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "click", "", yes)?;
                     let btn = parse_button(&button)?;
                     backend.click(x, y, btn, clicks)?;
                     audit::record_audit_with_args("click", "", "ok", Some(json!({"op":"click","x":x,"y":y,"button":button,"clicks":clicks})));
                     Ok((json!({ "ok": true, "x": x, "y": y, "button": button, "clicks": clicks }), vec![]))
                 }
                 ActCmd::Drag { x1, y1, x2, y2, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", "")?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "drag", "", yes)?;
                     let speed = vayu_core::cursor_geom::CursorSpeed::parse(&cfg.execution.action_speed);
                     let pts: Vec<(i32, i32, u64)> = vayu_core::cursor_geom::sample_minimum_jerk(
                         &[(x1 as f64, y1 as f64), (x2 as f64, y2 as f64)],
@@ -83,42 +79,32 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     Ok((json!({ "ok": true, "x": x, "y": y, "dx": dx, "dy": dy }), vec![]))
                 }
                 ActCmd::Type { text, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "type", &text)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "type", &text, yes)?;
                     backend.type_text(&text)?;
                     audit::record_audit_with_args("type", "", "ok", Some(json!({"op":"type","text":text})));
                     Ok((json!({ "ok": true, "chars": text.chars().count() }), vec![]))
                 }
                 ActCmd::Press { key, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "press", &key)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "press", &key, yes)?;
                     backend.press_key(&key)?;
                     audit::record_audit_with_args("press", "", "ok", Some(json!({"op":"press","key":key})));
                     Ok((json!({ "ok": true, "key": key }), vec![]))
                 }
                 ActCmd::Dblclick { x, y, button, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "dblclick", "")?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "dblclick", "", yes)?;
                     let btn = parse_button(&button)?;
                     backend.click(x, y, btn, 2)?;
                     audit::record_audit_with_args("dblclick", "", "ok", Some(json!({"op":"dblclick","x":x,"y":y,"button":button})));
                     Ok((json!({ "ok": true, "x": x, "y": y, "button": button, "clicks": 2 }), vec![]))
                 }
                 ActCmd::Paste { text, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "paste", &text)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "paste", &text, yes)?;
                     let res = extras::clipboard_paste(backend.as_ref(), &text)?;
                     audit::record_audit_with_args("paste", "", "ok", Some(json!({"op":"paste","text":text})));
                     Ok((res, vec![]))
                 }
                 ActCmd::Combo { chord, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "combo", &chord)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "combo", &chord, yes)?;
                     let parts: Vec<&str> = chord.split('+').map(str::trim).filter(|s| !s.is_empty()).collect();
                     if parts.len() < 2 {
                         return Err(VayuError::InvalidArgs(
@@ -131,9 +117,7 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     Ok((json!({ "ok": true, "chord": chord }), vec![]))
                 }
                 ActCmd::ClickText { text, button, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "click", &text)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "click", &text, yes)?;
                     let btn = parse_button(&button)?;
                     let (used_provider, matched, cx, cy) = capture::locate_text_element(backend.as_ref(), &text)?;
                     backend.click(cx, cy, btn, 1)?;
@@ -151,9 +135,7 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     ))
                 }
                 ActCmd::Draw { shape, x, y, w, h, x2, y2, sides, start_deg, end_deg, points, svg, speed, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", &shape)?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "drag", &shape, yes)?;
                     let subpaths = if let Some(d) = svg.as_deref() {
                         let mut sp = vayu_core::cursor_geom::parse_svg_path_subpaths(d)?;
                         vayu_core::cursor_geom::fit_subpaths_to_bounds(&mut sp, (x, y, x + w, y + h));
@@ -181,9 +163,7 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     Ok((json!({ "ok": true, "shape": shape, "strokes": subpaths.len(), "points": total_pts }), vec![]))
                 }
                 ActCmd::Handwrite { text, x, y, w, h, style, align, speed, seed, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", "handwrite")?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "drag", "handwrite", yes)?;
                     let subpaths = vayu_core::stroke_font::layout_handwriting(&text, (x, y, w, h), &style, &align, seed)?;
                     let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
                     let mut total_pts = 0usize;
@@ -197,9 +177,7 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
                     Ok((json!({ "ok": true, "style": style, "strokes": subpaths.len(), "points": total_pts }), vec![]))
                 }
                 ActCmd::Math { latex, x, y, w, h, style, align, speed, yes } => {
-                    if !yes {
-                        commands::check_action_gate(&cfg, backend.as_ref(), "drag", "math")?;
-                    }
+                    commands::check_action_gate_opt(&cfg, backend.as_ref(), "drag", "math", yes)?;
                     let subpaths = vayu_core::math_strokes::layout_math(&latex, (x, y, w, h), &style, &align)?;
                     let spd = vayu_core::cursor_geom::CursorSpeed::parse(&speed);
                     let mut total_pts = 0usize;
@@ -573,7 +551,10 @@ pub fn run_extended(command: Commands, cfg: Config) -> Result<(Value, Vec<String
             DaemonCmd::Start { tcp, allow_prompt } => {
                 let rt = tokio::runtime::Runtime::new()
                     .map_err(|e| VayuError::Runtime(e.to_string()))?;
-                rt.block_on(daemon::run_daemon(cfg, tcp, allow_prompt))?;
+                let run = rt.block_on(daemon::run_daemon(cfg, tcp, allow_prompt));
+                // Plain drop waits for every blocking task (agent turns, STT, audio).
+                rt.shutdown_timeout(std::time::Duration::from_millis(500));
+                run?;
                 Ok((json!({ "ok": true, "stopped": true }), vec![]))
             }
             DaemonCmd::Stop => {

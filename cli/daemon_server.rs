@@ -734,7 +734,7 @@ async fn handle_prompt_rpc(
     match outcome {
         Ok(Ok((resolved_agent, reply))) => {
             let mut st = state.lock().await;
-            st.record_turn(&prompt_text, &reply);
+            st.record_turn_by(&prompt_text, &reply, &resolved_agent);
             let preview = preview_for_hud(&reply);
             let _ = st.fsm.transition(vayu_core::VoiceState::Idle, Some(VoicePhase::Idle), &preview);
             st.last_text = preview.clone();

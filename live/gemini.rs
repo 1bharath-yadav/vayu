@@ -15,6 +15,25 @@ use vayu_core::{Result, VayuError};
 
 use crate::{LiveEvent, LiveFut, LiveSessionConfig, RealtimeSession, normalize_model_name};
 
+const GEMINI_API_KEY_PATH: &str =
+    "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+fn resolve_gemini_endpoint(base_url: &str) -> gemini_live::transport::Endpoint {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return gemini_live::transport::Endpoint::GeminiApi;
+    }
+    let full = if let Some((_, rest)) = trimmed.split_once("://")
+        && !rest.contains('/')
+        && !rest.contains('?')
+    {
+        format!("{trimmed}{GEMINI_API_KEY_PATH}")
+    } else {
+        trimmed.to_string()
+    };
+    gemini_live::transport::Endpoint::Custom(full)
+}
+
 fn build_system_instruction(text: String) -> Option<Content> {
     if text.trim().is_empty() {
         None
@@ -89,8 +108,10 @@ impl GeminiLiveSession {
             output_audio_transcription: Some(AudioTranscriptionConfig::default()),
             ..Default::default()
         };
+        let endpoint = resolve_gemini_endpoint(&cfg.base_url);
         let session = Session::connect(SessionConfig {
             transport: TransportConfig {
+                endpoint,
                 auth: Auth::ApiKey(cfg.api_key),
                 ..Default::default()
             },
@@ -275,6 +296,24 @@ mod tests {
         assert_eq!(content.role, None);
         assert_eq!(content.parts[0].text.as_deref(), Some("system-only context"));
         assert!(build_system_instruction("  ".into()).is_none());
+    }
+
+    #[test]
+    fn resolves_custom_gemini_endpoint_preserving_explicit_path() {
+        assert_eq!(
+            resolve_gemini_endpoint(""),
+            gemini_live::transport::Endpoint::GeminiApi
+        );
+        assert_eq!(
+            resolve_gemini_endpoint("wss://proxy.example.com/"),
+            gemini_live::transport::Endpoint::Custom(format!(
+                "wss://proxy.example.com{GEMINI_API_KEY_PATH}"
+            ))
+        );
+        assert_eq!(
+            resolve_gemini_endpoint("wss://proxy.example.com/custom/ws"),
+            gemini_live::transport::Endpoint::Custom("wss://proxy.example.com/custom/ws".into())
+        );
     }
     use std::time::Duration;
 

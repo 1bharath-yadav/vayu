@@ -133,14 +133,39 @@ pub fn api_key_status(name: &str) -> &'static str {
     }
 }
 
+/// Resolve any env value from process env first, then `~/.config/vayu/env` (`0600`).
+pub fn resolve_env_value(names: &[&str]) -> Option<String> {
+    resolve_api_key(names).map(|(v, _)| v)
+}
+
 /// Resolve the live WebSocket API key from process env or `0600` `~/.config/vayu/env` (never `config.toml` or logs).
 pub fn resolve_live_api_key() -> Option<String> {
-    resolve_api_key(&["VAYU_LIVE_API_KEY", "GEMINI_API_KEY"]).map(|(v, _)| v)
+    resolve_env_value(&["VAYU_LIVE_API_KEY", "GEMINI_API_KEY"])
+}
+
+/// Resolve optional custom Gemini Live WebSocket base URL.
+pub fn resolve_live_base_url() -> Option<String> {
+    resolve_env_value(&["GEMINI_BASE_URL"])
 }
 
 /// Resolve OpenAI Realtime API key from process env or `0600` `~/.config/vayu/env`.
 pub fn resolve_openai_api_key() -> Option<String> {
-    resolve_api_key(&["OPENAI_API_KEY"]).map(|(v, _)| v)
+    resolve_env_value(&["OPENAI_API_KEY"])
+}
+
+/// Resolve optional custom OpenAI Realtime WebSocket base URL.
+pub fn resolve_openai_base_url() -> Option<String> {
+    resolve_env_value(&["OPENAI_BASE_URL"])
+}
+
+/// Resolve optional Ollama host/base URL from process env or `0600` `~/.config/vayu/env`.
+pub fn resolve_ollama_base_url() -> Option<String> {
+    resolve_env_value(&["OLLAMA_HOST"])
+}
+
+/// Resolve optional Sarvam AI API base URL from process env or `0600` `~/.config/vayu/env`.
+pub fn resolve_sarvam_base_url() -> Option<String> {
+    resolve_env_value(&["SARVAM_BASE_URL"])
 }
 
 

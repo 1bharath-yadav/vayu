@@ -130,6 +130,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                 "project_id": state.project_id,
                 "turns": state.history.len(),
                 "history": state.history,
+                "turn_meta": state.turn_meta,
             }),
         ),
         "list_sessions" => {
@@ -145,6 +146,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                     state.session_title = rec.title;
                     state.project_id = rec.project_id;
                     state.history = rec.history;
+                    state.turn_meta = rec.turn_meta;
                     state.swarm_links.clear();
                     state.last_text = state.session_title.clone();
                     state.hub_seq += 1;
@@ -161,6 +163,7 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
                         "notes": rec.notes,
                         "turns": state.history.len(),
                         "history": state.history,
+                        "turn_meta": state.turn_meta,
                     }))
                 }
                 None => RpcResponse::err(&req.id, "not_found", format!("session '{id}' not found"), None),
@@ -390,7 +393,6 @@ pub fn handle(state: &mut DaemonState, req: &RpcRequest) -> Option<RpcResponse> 
             RpcResponse::ok(&req.id, json!({ "agent": agent, "models": models, "count": models.len() }))
         }
         "get_agent_config" => {
-            crate::agent_pool::sync_pinned_and_warm(&state.cfg);
             let installed: Vec<&str> = crate::agent::SUPPORTED_AGENTS
                 .iter()
                 .copied()
