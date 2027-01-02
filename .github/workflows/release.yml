@@ -452,17 +452,18 @@ jobs:
             Release artifacts for Linux (`x86_64`, `aarch64` `.tar.gz` and `.deb`, including `vayu` CLI and `vayu-ui`), Termux/Android bionic (`aarch64-linux-android.tar.gz`, no `glibc-runner` needed), Windows (`x86_64` `.zip`, `vayu.exe` CLI), and Android (`vayu-*-android.apk`), plus `SHA256SUMS.txt` and `B2SUMS.txt`.
           files: artifacts/*
 
-  publish-aur:
-    name: Publish to AUR (vayu-bin)
-    needs: [plan, publish]
-    if: needs.plan.outputs.do_publish == 'true' && vars.AUR_PUBLISH_ENABLED == 'true'
-    uses: ./.github/workflows/aur.yml
-    with:
-      version: v${{ needs.plan.outputs.version }}
-    secrets:
-      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-      AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
-      AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+  # Disabled: AUR registrations are closed. Re-enable once AUR SSH access is configured.
+  # publish-aur:
+  #   name: Publish to AUR (vayu-bin)
+  #   needs: [plan, publish]
+  #   if: needs.plan.outputs.do_publish == 'true' && vars.AUR_PUBLISH_ENABLED == 'true'
+  #   uses: ./.github/workflows/aur.yml
+  #   with:
+  #     version: v${{ needs.plan.outputs.version }}
+  #   secrets:
+  #     AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+  #     AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+  #     AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
 
   sync-aur-manifest:
     name: Sync PKGBUILD & .SRCINFO on main
