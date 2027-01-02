@@ -502,11 +502,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Install git before checkout so actions/checkout@v4 clones .git/ instead of
+      # falling back to a REST API tarball (archlinux:base-devel ships without git).
+      - name: Install Arch packaging tools
+        run: pacman -Syu --noconfirm --needed git curl github-cli
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Install Arch packaging tools
-        run: pacman -Syu --noconfirm --needed git curl github-cli
       - name: Update PKGBUILD b2sums, upload to release, and sync .SRCINFO
         env:
           VER: ${{ needs.plan.outputs.version }}

@@ -41,8 +41,8 @@ source_x86_64=(
 source_aarch64=(
   "${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/${_pkgname}-${pkgver}-aarch64-unknown-linux-gnu.tar.gz"
 )
-b2sums_x86_64=('7fc5e1ab821e09cadbe6cad5fcfbfb3be2cf92ea10c9b0ce2de6fbb15dfe31f9711c78e5e985558498d98c36dc0a5b3c1948ad4077c8e751b15f6e28757eb910')
-b2sums_aarch64=('950454a334c6c4af4bee94788f8b682e6d1b8c4b17126f773576ce3750998807ecefce43519c07995d2e707bb0e64f8fdc34e9128e7d7aafa8a0f7268f3d4609')
+b2sums_x86_64=('d88eb69113791eee33b3609b85e67251a1c3442d470134bf762174b8402b4b6c649f6a7876e39b77a85d0c22b8301eeb69cda401ba72f47940b0bec2b8f955f2')
+b2sums_aarch64=('fb44d4f64f7bf71cdbe9e6fa1476fc065b43951d425538d5d57dfb6d1ae9178501566630bf4bd28a96699527eb888208578121f237db937bdd20591375d38e80')
 
 package() {
   local _arch_dir="${_pkgname}-${pkgver}-${CARCH}-unknown-linux-gnu"
